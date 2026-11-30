@@ -443,8 +443,8 @@ public final class DagRuntime {
                     batchKernelId, new BatchOperatorCall(layout, arguments), plannedKind);
         } catch (BatchOperatorEvaluationException error) {
             int originalRow = layout.originalRowIndex(error.rowIndex());
-            throw batchRowFailure(
-                    operatorName, domain, originalRow, context, error.getCause());
+            throw EvaluationFailure.batchRowException(
+                    operatorName, evaluationLocation(domain, originalRow, context), error.getCause());
         } catch (RuntimeException error) {
             throw new IllegalArgumentException(
                     "Operator " + operatorName + " failed for "
@@ -467,26 +467,13 @@ public final class DagRuntime {
                     originalRow,
                     error == null
                             ? result.values().valueAt(localRow)
-                            // 行失败与抛出路径保持同一消息格式，recovering 不得丢失算子与位置上下文。
-                            : EvaluationFailure.batch(
+                            // C10：可恢复行先传播原始失败，走到无 dft 的特征边界时才包装异常。
+                            : EvaluationFailure.operatorRow(
                                     node.physicalNodeId(),
                                     evaluationLocation(domain, originalRow, context),
-                                    batchRowFailure(operatorName, domain, originalRow, context, error)));
+                                    operatorName, error));
         }
         return merged;
-    }
-
-    private static IllegalArgumentException batchRowFailure(
-            String operatorName,
-            EvaluationDomain domain,
-            int rowIndex,
-            ExecutionContext context,
-            Throwable cause) {
-        return new IllegalArgumentException(
-                "Operator " + operatorName + " failed for "
-                        + evaluationLocation(domain, rowIndex, context)
-                        + ": " + cause.getMessage(),
-                cause);
     }
 
     private static String batchLocation(EvaluationDomain domain) {
@@ -813,9 +800,7 @@ public final class DagRuntime {
         if (handle instanceof FailedValueHandle failed) {
             EvaluationFailure failure = failed.failure();
             if (defaultValue == null) {
-                throw new FeatureEvaluationException(
-                        featureName, failure.physicalNodeId(),
-                        failure.location(), failure.cause());
+                throw failure.toFeatureException(featureName);
             }
             state.setFallbackUsed(true);
             state.addFallbacks(1);
@@ -823,9 +808,7 @@ public final class DagRuntime {
         }
         EvaluationFailure batchFailure = context.firstBatchFailure(handle);
         if (batchFailure != null && defaultValue == null) {
-            throw new FeatureEvaluationException(
-                    featureName, batchFailure.physicalNodeId(),
-                    batchFailure.location(), batchFailure.cause());
+            throw batchFailure.toFeatureException(featureName);
         }
         if (defaultValue == null) return handle;
 

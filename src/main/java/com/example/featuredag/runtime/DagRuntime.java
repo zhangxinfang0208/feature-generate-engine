@@ -21,6 +21,7 @@ import com.example.featuredag.physical.PhysicalPlan;
 import com.example.featuredag.physical.SequenceViewInputMode;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -35,6 +36,7 @@ import java.util.function.UnaryOperator;
  * 执行阶段、模式、缓存策略及专用执行器均由物理层给定，运行时不再临时决策（C10）。
  */
 public final class DagRuntime {
+    private final boolean propagateMissingInputs;
     private final OperatorRegistry operatorRegistry;
     private final PhysicalExecutorRegistry executorRegistry;
 
@@ -47,6 +49,12 @@ public final class DagRuntime {
     public DagRuntime(
             OperatorRegistry operatorRegistry,
             PhysicalExecutorRegistry executorRegistry) {
+        this(operatorRegistry, executorRegistry, false);
+    }
+
+    public DagRuntime(OperatorRegistry operatorRegistry, PhysicalExecutorRegistry executorRegistry,
+            boolean propagateMissingInputs) {
+        this.propagateMissingInputs = propagateMissingInputs;
         this.operatorRegistry = Objects.requireNonNull(operatorRegistry, "operatorRegistry");
         this.executorRegistry = Objects.requireNonNull(executorRegistry, "executorRegistry");
     }
@@ -91,26 +99,101 @@ public final class DagRuntime {
         state.markRunning();
         long start = System.nanoTime();
         try {
-            ValueHandle result = switch (node.executorType()) {
-                case SOURCE_BINDING -> executeSource(node, context);
-                case LITERAL -> wrap(
-                        node.executorConfig().get("value"),
-                        node.logicalValueShape(),
-                        context.executionId());
-                case FEATURE_OUTPUT -> executeFeatureOutput(node, context, state);
-                case GENERIC_OPERATOR -> executeGenericOperator(node, context, state);
-                case SPECIALIZED -> {
-                    state.recordOperatorInvocation(
-                            OperatorInvocationKind.SPECIALIZED, null, 0);
-                    yield executorRegistry.require(node.executorId()).execute(node, context, state);
-                }
-            };
+            MissingRows missing = null;
+            if (propagateMissingInputs && context.hasMissingSlots() && !node.inputSlots().isEmpty()) {
+                missing = inheritedMissing(node, context);
+                context.setMissingRows(node.outputSlot(), missing);
+            }
+            ValueHandle result;
+            if (missing == MissingRows.ALL && (node.executorType() == ExecutorType.GENERIC_OPERATOR
+                    || node.executorType() == ExecutorType.SPECIALIZED)) {
+                result = missingValue(node, context);
+            } else {
+                result = switch (node.executorType()) {
+                    case SOURCE_BINDING -> propagateMissingInputs
+                            ? bindNullableSource(node, context) : executeSource(node, context);
+                    case LITERAL -> wrap(
+                            node.executorConfig().get("value"),
+                            node.logicalValueShape(),
+                            context.executionId());
+                    case FEATURE_OUTPUT -> executeFeatureOutput(node, context, state);
+                    case GENERIC_OPERATOR -> executeGenericOperator(node, context, state);
+                    case SPECIALIZED -> {
+                        state.recordOperatorInvocation(
+                                OperatorInvocationKind.SPECIALIZED, null, 0);
+                        yield executorRegistry.require(node.executorId()).execute(node, context, state);
+                    }
+                };
+            }
             context.resultSlots().put(node.outputSlot(), result);
             state.markSuccess(result, System.nanoTime() - start);
         } catch (RuntimeException error) {
             state.markFailure(error, System.nanoTime() - start);
             throw error;
         }
+    }
+
+    private static int domainSize(PhysicalNode node, ExecutionContext context) {
+        if (context.isOfflineBatch()) return context.offlineBatchSize();
+        if (node.executionStage() == ExecutionStage.CANDIDATE_BATCH) return context.candidateCount();
+        return context.isOnlineBatch() ? context.onlineGroupCount() : 1;
+    }
+
+    private static MissingRows inheritedMissing(PhysicalNode node, ExecutionContext context) {
+        int size = domainSize(node, context);
+        if (size == 0) return null;
+        MissingRows merged = null;
+        for (String slot : node.inputSlots()) {
+            MissingRows input = context.missingRows(slot);
+            if (input == null) continue;
+            if (context.isOnlineBatch() && node.executionStage() == ExecutionStage.CANDIDATE_BATCH
+                    && requireSlot(context, slot) instanceof RequestBatchValue) {
+                input = input.broadcastGroups(context);
+            }
+            merged = MissingRows.union(merged, input, size);
+            if (merged == MissingRows.ALL) break;
+        }
+        return merged;
+    }
+
+    private static ValueHandle missingValue(PhysicalNode node, ExecutionContext context) {
+        return domainValue(node, context, Collections.nCopies(domainSize(node, context), null));
+    }
+
+    private static ValueHandle domainValue(PhysicalNode node, ExecutionContext context, List<Object> values) {
+        ValueShape shape = node.logicalValueShape();
+        if (context.isOfflineBatch()) return OfflineBatchValue.owned(values, shape);
+        if (node.executionStage() == ExecutionStage.CANDIDATE_BATCH) {
+            return context.isOnlineBatch() ? CandidateBatchValue.owned(values, shape) : new CandidateVectorValue(values);
+        }
+        if (context.isOnlineBatch()) return RequestBatchValue.owned(values, shape);
+        return wrapSource(values.getFirst(), shape, context);
+    }
+
+    /** C9/C10：只在首次缺失时分配位图；共享单值直接记录 ALL。 */
+    private static ValueHandle bindNullableSource(PhysicalNode node, ExecutionContext context) {
+        String name = (String) node.executorConfig().get("sourceBinding");
+        List<Map<String, Object>> rows;
+        if (context.isOfflineBatch()) rows = context.offlineRows();
+        else if (node.executionStage() == ExecutionStage.CANDIDATE_BATCH) rows = context.candidates();
+        else if (context.isOnlineBatch()) rows = context.onlineSharedGroups();
+        else {
+            Object value = context.sharedSourceValues().get(name);
+            context.setMissingRows(node.outputSlot(), value == null ? MissingRows.ALL : null);
+            return wrapSource(value, node.logicalValueShape(), context);
+        }
+        List<Object> values = new ArrayList<>(rows.size());
+        BitSet missing = null;
+        for (int index = 0; index < rows.size(); index++) {
+            Object value = rows.get(index).get(name);
+            if (value == null) {
+                if (missing == null) missing = new BitSet();
+                missing.set(index);
+            }
+            values.add(value);
+        }
+        context.setMissingRows(node.outputSlot(), MissingRows.owned(missing, rows.size()));
+        return domainValue(node, context, values);
     }
 
     /**
@@ -257,7 +340,7 @@ public final class DagRuntime {
             RuntimeNodeState state,
             ValueShape logicalValueShape) {
         for (ValueHandle inputHandle : inputHandles) {
-            if (inputHandle instanceof FailedValueHandle failed) {
+            if (inputHandle instanceof FailedValueHandle failed && context.missingRows(node.outputSlot()) == null) {
                 return new FailedValueHandle(logicalValueShape, failed.failure());
             }
         }
@@ -371,17 +454,21 @@ public final class DagRuntime {
             }
         }
         // C10：所有批输入已验证成功时，直接使用连续布局；失败时沿用原投影/散射语义。
-        if (inheritedFailures) {
+        MissingRows missing = context.missingRows(node.outputSlot());
+        if (inheritedFailures || missing != null) {
             for (int originalRow = 0; originalRow < originalSize; originalRow++) {
+                boolean skipMissing = missing != null && missing.contains(originalRow);
                 EvaluationFailure inherited = null;
-                for (ValueHandle inputHandle : inputHandles) {
-                    Object argument = argumentAt(inputHandle, domain, originalRow, context);
-                    if (argument instanceof EvaluationFailure failure) {
-                        inherited = failure;
-                        break;
+                if (!skipMissing && inheritedFailures) {
+                    for (ValueHandle inputHandle : inputHandles) {
+                        Object argument = argumentAt(inputHandle, domain, originalRow, context);
+                        if (argument instanceof EvaluationFailure failure) {
+                            inherited = failure;
+                            break;
+                        }
                     }
                 }
-                if (inherited == null) {
+                if (!skipMissing && inherited == null) {
                     if (healthyRows != null) healthyRows.add(originalRow);
                 } else {
                     if (healthyRows == null) {
@@ -389,7 +476,7 @@ public final class DagRuntime {
                         for (int previous = 0; previous < originalRow; previous++) healthyRows.add(previous);
                         merged = new ArrayList<>(Collections.nCopies(originalSize, null));
                     }
-                    merged.set(originalRow, inherited);
+                    if (inherited != null) merged.set(originalRow, inherited);
                 }
             }
         }
@@ -752,18 +839,40 @@ public final class DagRuntime {
      * 在此转换为可定位的 FeatureEvaluationException。默认值替换先于数值定宽，
      * 确保 BIGINT/DOUBLE 的整数配置值对外得到声明对应的 Long/Double（C6/C10）。
      */
-    private static ValueHandle executeFeatureOutput(
+    private ValueHandle executeFeatureOutput(
             PhysicalNode node,
             ExecutionContext context,
             RuntimeNodeState state) {
-        ValueHandle value = applyFeatureDefault(
-                requireSingleInput(node, context),
-                String.valueOf(node.executorConfig().get("featureName")),
-                node.executorConfig().get("defaultValue"),
-                node.logicalValueShape(),
-                context.executionId(),
-                state,
-                context);
+        String name = (String) node.executorConfig().get("featureName");
+        Object defaultValue = node.executorConfig().get("defaultValue");
+        MissingRows missing = context.missingRows(node.outputSlot());
+        ValueHandle input = requireSingleInput(node, context);
+        if (missing != null) {
+            defaultValue = node.executorConfig().getOrDefault("missingDefault", defaultValue);
+            if (defaultValue == null && Boolean.TRUE.equals(node.executorConfig().get("isRoot"))) {
+                int row = missing.first();
+                EvaluationDomain domain = evaluationDomain(List.of(input));
+                String location = evaluationLocation(domain, row, context);
+                throw new FeatureEvaluationException(name, node.physicalNodeId(), location,
+                        new IllegalArgumentException("Missing BASE input and no output dft for " + name));
+            }
+            if (missing == MissingRows.ALL) {
+                // C9：整域缺失时不扫描元素；仅根输出需要物化模型默认值。
+                if (!Boolean.TRUE.equals(node.executorConfig().get("isRoot"))) return input;
+                int size = domainSize(node, context);
+                state.setFallbackUsed(true);
+                state.addFallbacks(size);
+                ValueHandle fallback = normalizeFeatureOutput(node,
+                        defaultHandle(defaultValue, node.logicalValueShape(), context.executionId()));
+                return domainValue(node, context, Collections.nCopies(size, fallback.raw()));
+            }
+        }
+        ValueHandle value = applyFeatureDefault(input, name, defaultValue, node.logicalValueShape(),
+                context.executionId(), state, context, missing, propagateMissingInputs);
+        return normalizeFeatureOutput(node, value);
+    }
+
+    private static ValueHandle normalizeFeatureOutput(PhysicalNode node, ValueHandle value) {
         value = normalizeIntegralFeatureOutput(
                 value,
                 node.executorConfig().get("widenIntegralToBigint"),
@@ -781,7 +890,7 @@ public final class DagRuntime {
             ValueShape logicalValueShape,
             String alignmentId,
             RuntimeNodeState state,
-            ExecutionContext context) {
+            ExecutionContext context, MissingRows missing, boolean preserveEmptySequences) {
         if (handle instanceof FailedValueHandle failed) {
             EvaluationFailure failure = failed.failure();
             if (defaultValue == null) {
@@ -802,11 +911,11 @@ public final class DagRuntime {
         if (defaultValue == null) return handle;
 
         DefaultApplication application = switch (handle) {
-            case ScalarValue scalar -> isEmptyFeatureValue(scalar.value())
+            case ScalarValue scalar -> missing != null || isEmptyFeatureValue(scalar.value())
                     ? new DefaultApplication(
                             defaultHandle(defaultValue, logicalValueShape, alignmentId), 1)
                     : new DefaultApplication(handle, 0);
-            case ListSequenceValue sequence -> sequence.size() == 0
+            case ListSequenceValue sequence -> missing != null || (!preserveEmptySequences && sequence.size() == 0)
                     ? new DefaultApplication(
                             defaultHandle(
                                     defaultValue,
@@ -814,13 +923,13 @@ public final class DagRuntime {
                                     sequence.alignmentId()),
                             1)
                     : new DefaultApplication(handle, 0);
-            case SequenceValue sequence -> sequence.size() == 0
+            case SequenceValue sequence -> missing != null || (!preserveEmptySequences && sequence.size() == 0)
                     ? new DefaultApplication(
                             defaultHandle(defaultValue, ValueShape.SEQUENCE, alignmentId), 1)
                     : new DefaultApplication(handle, 0);
             case CandidateVectorValue vector -> {
                 ElementReplacement replaced = replaceEmptyElements(
-                        vector.values(), defaultValue, logicalValueShape);
+                        vector.values(), defaultValue, logicalValueShape, missing, preserveEmptySequences);
                 if (replaced.replacementCount() == 0) {
                     yield new DefaultApplication(handle, 0);
                 }
@@ -832,7 +941,7 @@ public final class DagRuntime {
             }
             case OfflineBatchValue batch -> {
                 ElementReplacement replaced = replaceEmptyElements(
-                        batch.values(), defaultValue, batch.elementShape());
+                        batch.values(), defaultValue, batch.elementShape(), missing, preserveEmptySequences);
                 if (replaced.replacementCount() == 0) {
                     yield new DefaultApplication(handle, 0);
                 }
@@ -844,7 +953,7 @@ public final class DagRuntime {
             }
             case RequestBatchValue batch -> {
                 ElementReplacement replaced = replaceEmptyElements(
-                        batch.values(), defaultValue, batch.elementShape());
+                        batch.values(), defaultValue, batch.elementShape(), missing, preserveEmptySequences);
                 if (replaced.replacementCount() == 0) {
                     yield new DefaultApplication(handle, 0);
                 }
@@ -856,7 +965,7 @@ public final class DagRuntime {
             }
             case CandidateBatchValue batch -> {
                 ElementReplacement replaced = replaceEmptyElements(
-                        batch.values(), defaultValue, batch.elementShape());
+                        batch.values(), defaultValue, batch.elementShape(), missing, preserveEmptySequences);
                 if (replaced.replacementCount() == 0) {
                     yield new DefaultApplication(handle, 0);
                 }
@@ -879,13 +988,15 @@ public final class DagRuntime {
     private static ElementReplacement replaceEmptyElements(
             List<?> values,
             Object defaultValue,
-            ValueShape elementShape) {
+            ValueShape elementShape, MissingRows missing, boolean preserveEmptySequences) {
         List<Object> replaced = null;
         Object replacement = null;
         int replacementCount = 0;
         for (int index = 0; index < values.size(); index++) {
             Object value = values.get(index);
-            boolean empty = value instanceof EvaluationFailure || isEmptyFeatureValue(value);
+            boolean empty = (missing != null && missing.contains(index)) || value instanceof EvaluationFailure
+                    || value == null || ((!preserveEmptySequences || elementShape != ValueShape.SEQUENCE)
+                            && isEmptyFeatureValue(value));
             if (empty && replacement == null) {
                 replacement = defaultRawValue(defaultValue, elementShape);
             }

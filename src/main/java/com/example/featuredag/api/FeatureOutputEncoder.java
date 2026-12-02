@@ -25,9 +25,11 @@ final class FeatureOutputEncoder {
             Integer sequenceMaxLength) {}
 
     private final Map<String, OutputSpec> outputSpecs;
+    private final boolean preserveEmptySequences;
     private final ExternalValueMaterializer materializer = new ExternalValueMaterializer();
 
-    private FeatureOutputEncoder(Map<String, OutputSpec> outputSpecs) {
+    private FeatureOutputEncoder(Map<String, OutputSpec> outputSpecs, boolean preserveEmptySequences) {
+        this.preserveEmptySequences = preserveEmptySequences;
         this.outputSpecs = Map.copyOf(outputSpecs);
     }
 
@@ -38,6 +40,11 @@ final class FeatureOutputEncoder {
     static FeatureOutputEncoder from(
             LogicalDag dag,
             List<FeatureOutputDescriptor> outputs) {
+        return from(dag, outputs, false);
+    }
+
+    static FeatureOutputEncoder from(LogicalDag dag, List<FeatureOutputDescriptor> outputs,
+            boolean preserveEmptySequences) {
         Map<String, Integer> sequenceMaxLengths = new LinkedHashMap<>();
         for (FeatureOutputDescriptor output : outputs) {
             sequenceMaxLengths.put(output.featureName(), output.sequenceMaxLength());
@@ -61,7 +68,7 @@ final class FeatureOutputEncoder {
                             dag.featureOutput(featureName).defaultValue(),
                             sequenceMaxLength));
         });
-        return new FeatureOutputEncoder(specs);
+        return new FeatureOutputEncoder(specs, preserveEmptySequences);
     }
 
     List<?> encode(String featureName, ValueHandle handle) {
@@ -104,6 +111,7 @@ final class FeatureOutputEncoder {
                 throw new IllegalStateException(
                         "Sequence output did not materialize as List: " + featureName);
             }
+            if (preserveEmptySequences && list.isEmpty()) return list;
             return normalizeSequence(list, spec);
         }
         return FeatureValueCollections.singleton(value);

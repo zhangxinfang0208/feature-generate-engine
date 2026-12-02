@@ -31,6 +31,23 @@ public final class ExecutionContext {
     private final Map<String, ValueHandle> resultSlots = new LinkedHashMap<>();
     private final RuntimeCache runtimeCache = new RuntimeCache();
     private final Map<String, RuntimeNodeState> nodeStates = new LinkedHashMap<>();
+    private Map<String, MissingRows> missingSlots;
+
+    MissingRows missingRows(String slot) {
+        return missingSlots == null ? null : missingSlots.get(slot);
+    }
+
+    void setMissingRows(String slot, MissingRows rows) {
+        if (rows != null) {
+            if (missingSlots == null) missingSlots = new LinkedHashMap<>();
+            missingSlots.put(slot, rows);
+        } else if (missingSlots != null) {
+            missingSlots.remove(slot);
+        }
+    }
+
+    boolean hasMissingSlots() { return missingSlots != null && !missingSlots.isEmpty(); }
+
     private static final Object NO_BATCH_FAILURE = new Object();
     // 只在当前请求存活，以 identity 为键，避免 record.hashCode 遍历整个向量。
     private IdentityHashMap<ValueHandle, Object> batchFailureChecks;
@@ -232,6 +249,7 @@ public final class ExecutionContext {
 
     /** 同时清除槽、状态和失败检查缓存持有的引用，保留状态元数据。 */
     void releaseIntermediate(String slot, String physicalNodeId) {
+        if (missingSlots != null) missingSlots.remove(slot);
         ValueHandle value = resultSlots.remove(slot);
         RuntimeNodeState state = nodeStates.get(physicalNodeId);
         if (state != null) state.releaseResult();

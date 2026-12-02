@@ -18,6 +18,7 @@ import java.util.Objects;
 import java.util.Set;
 
 public final class InitOptions {
+    private final boolean propagateMissingInputs;
     private final ExecutionEnvironment environment;
     private final String planId;
     private final Set<String> targetFeatures;
@@ -29,6 +30,7 @@ public final class InitOptions {
     private final List<OperatorDefinition> operatorExtensions;
 
     private InitOptions(Builder builder) {
+        this.propagateMissingInputs = builder.propagateMissingInputs;
         this.environment = Objects.requireNonNull(builder.environment, "environment");
         this.planId = blankToNull(builder.planId);
         this.targetFeatures = Collections.unmodifiableSet(
@@ -62,6 +64,7 @@ public final class InitOptions {
     }
 
     public ExecutionEnvironment environment() { return environment; }
+    public boolean propagateMissingInputs() { return propagateMissingInputs; }
     public String planId() { return planId; }
     public Set<String> targetFeatures() { return targetFeatures; }
     public Map<String, Set<EntityScope>> rawFeatureScopes() { return rawFeatureScopes; }
@@ -97,7 +100,15 @@ public final class InitOptions {
     }
 
     public static final class Builder {
+        private boolean propagateMissingInputs;
         private ExecutionEnvironment environment;
+
+        /** 模型级策略：缺失 BASE 短路，成功得到的空序列保留；默认沿用历史回退。 */
+        public Builder propagateMissingInputs(boolean enabled) {
+            this.propagateMissingInputs = enabled;
+            return this;
+        }
+
         private String planId;
         private final Set<String> targetFeatures = new LinkedHashSet<>();
         private final Map<String, Set<EntityScope>> rawFeatureScopes = new LinkedHashMap<>();

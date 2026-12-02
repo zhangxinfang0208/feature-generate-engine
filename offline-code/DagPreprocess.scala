@@ -35,6 +35,7 @@ class DagPreprocess(taskMeta: TaskMetaData)
     // 默认兼容原来的 trim + filter；位置对齐序列应离在线同时启用 preserve。
     val preserveEmptyTokens = parameter.getBoolean("dagPreserveEmptyTokens", Some(false))
     val splitSingletonString = parameter.getBoolean("dagSplitSingletonString", Some(true))
+    val propagateMissing = parameter.getBoolean("dagPropagateMissingInputs", Some(false))
     val strictOutput = parameter.getBoolean("dagStrictOutput", Some(false))
     val resultKeyMode = textOrDefault(
       parameter.getString("dagResultKeyMode", Some("storeName")), "storeName")
@@ -91,7 +92,7 @@ class DagPreprocess(taskMeta: TaskMetaData)
     val outputStorageLevel = OfflineSparkSupport.dagStorageLevel(
       parameter.getString("dagOutputStorageLevel", Some("NONE")))
 
-    val driverEngine = FeatureDagEngine.init(configJson, InitOptions.offline(planId))
+    val driverEngine = FeatureDagEngine.init(configJson, offlineOptions(planId, propagateMissing))
     val requiredNames = try {
       driverEngine.requiredInputNames().asScala.toSet
     } finally {
@@ -122,13 +123,14 @@ class DagPreprocess(taskMeta: TaskMetaData)
       val dft = Option(f.defaultValue()).map(_.toString.trim).filter(_.nonEmpty)
         .getOrElse(if (isNumeric(featureType)) "0" else "missing")
       convertValue(dft, featureType) // Driver 预校验，避免每个 task 重试同一坏配置。
-      SourceSpec(name, shape, featureType, sepByName.getOrElse(name, seqSep), dft)
+      val adapter = if (propagateMissing) new com.example.featuredag.api.BaseInputAdapter(f, seqSep) else null
+      SourceSpec(name, shape, featureType, sepByName.getOrElse(name, seqSep), dft, adapter)
     }.toArray
     val unmapped = requiredNames -- sources.map(_.name).toSet
     require(unmapped.isEmpty, s"Required DAG inputs have no enabled BASE binding: ${unmapped.toSeq.sorted.mkString(",")}")
 
     val spec = DagExecutionSpec(configJson, planId, seqSep, batchSize,
-      preserveEmptyTokens, splitSingletonString, strictOutput, sources, outputs)
+      preserveEmptyTokens, splitSingletonString, strictOutput, propagateMissing, sources, outputs)
     val bcSpec = spark.sparkContext.broadcast(spec)
     ownedBroadcasts += bcSpec
     val result = mutable.LinkedHashMap.empty[String, DataFrame]
@@ -268,12 +270,12 @@ class DagPreprocess(taskMeta: TaskMetaData)
 
 object DagPreprocess {
   private case class SourceSpec(name: String, shape: String, featureType: String,
-    sep: String, defaultValue: String) extends Serializable
+    sep: String, defaultValue: String, adapter: com.example.featuredag.api.BaseInputAdapter) extends Serializable
   private case class OutputSpec(resultKey: String, columnName: String, shape: String,
     featureType: String, defaultValue: String, arrayOutput: Boolean) extends Serializable
   private case class DagExecutionSpec(configJson: String, planId: String, seqSep: String,
     batchSize: Int, preserveEmptyTokens: Boolean, splitSingletonString: Boolean,
-    strictOutput: Boolean, sources: Array[SourceSpec], outputs: Array[OutputSpec]) extends Serializable
+    strictOutput: Boolean, propagateMissing: Boolean, sources: Array[SourceSpec], outputs: Array[OutputSpec]) extends Serializable
   private case class RuntimeSource(spec: SourceSpec, index: Int, pattern: Pattern, defaultValue: AnyRef) {
     // 每分区、每字段判断一次；空分隔符和 UTF-16 代理项保留原正则边界语义。
     val useLiteralScan: Boolean = {
@@ -286,6 +288,10 @@ object DagPreprocess {
       supported
     }
   }
+
+  private def offlineOptions(planId: String, propagateMissing: Boolean): InitOptions =
+    InitOptions.builder().environment(com.example.featuredag.physical.ExecutionEnvironment.OFFLINE)
+      .planId(planId).propagateMissingInputs(propagateMissing).build()
 
   private def textOrDefault(value: String, fallback: String): String =
     Option(value).map(_.trim).filter(_.nonEmpty).getOrElse(fallback)
@@ -316,7 +322,7 @@ object DagPreprocess {
   private def runPartition(iter: Iterator[Row], spec: DagExecutionSpec,
     indices: Array[Int], dataKey: String): Iterator[Row] = {
     if (!iter.hasNext) return Iterator.empty
-    val engine = FeatureDagEngine.init(spec.configJson, InitOptions.offline(spec.planId))
+    val engine = FeatureDagEngine.init(spec.configJson, offlineOptions(spec.planId, spec.propagateMissing))
     val task = TaskContext.get()
     if (task != null) task.addTaskCompletionListener[Unit] { _ => closeEngine(engine.asInstanceOf[AnyRef]) }
     val runtimeSources = new Array[RuntimeSource](math.min(spec.sources.length, indices.length))
@@ -443,6 +449,23 @@ object DagPreprocess {
 
   private def buildRowMap(row: Row, sources: Array[RuntimeSource], spec: DagExecutionSpec, rowMapCapacity: Int)
       : util.LinkedHashMap[String, util.List[_]] = {
+    if (spec.propagateMissing) {
+      val inputs = new util.LinkedHashMap[String, util.List[_]](rowMapCapacity)
+      var index = 0
+      while (index < sources.length) {
+        val source = sources(index)
+        if (source.index >= 0 && !row.isNullAt(source.index)) {
+          val raw = row.get(source.index) match {
+            case seq: Seq[_] => seq.asJava
+            case other => other
+          }
+          val values = source.spec.adapter.normalize(raw.asInstanceOf[AnyRef])
+          if (values != null) inputs.put(source.spec.name, values)
+        }
+        index += 1
+      }
+      return inputs
+    }
     val rowMap = new util.LinkedHashMap[String, util.List[_]](rowMapCapacity)
     var i = 0
     while (i < sources.length) {
@@ -509,7 +532,9 @@ object DagPreprocess {
         s"DAG output key missing: ${output.resultKey} (column=${output.columnName})")
       val list = features.get(output.resultKey)
       val empty = list == null || list.isEmpty
-      values(inputWidth + j) = if (output.arrayOutput) {
+      values(inputWidth + j) = if (spec.propagateMissing && list != null && list.isEmpty) {
+        if (output.arrayOutput) Array.empty[AnyRef] else ""
+      } else if (output.arrayOutput) {
         val size = if (empty) 1 else list.size()
         val array = new Array[AnyRef](size)
         val stringOutput = elementType(output.featureType) == StringType

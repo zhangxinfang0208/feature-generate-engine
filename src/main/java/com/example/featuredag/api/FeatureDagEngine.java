@@ -692,10 +692,10 @@ public final class FeatureDagEngine {
             executors.validate(plan);
             FeatureInputDecoder inputDecoder = FeatureInputDecoder.from(dag);
             FeatureOutputEncoder outputEncoder = FeatureOutputEncoder.from(
-                    dag, mapped.outputs());
+                    dag, mapped.outputs(), options.propagateMissingInputs());
             return new FeatureDagEngine(
                     options.environment(), mapped, planId, dag, plan,
-                    new DagRuntime(operators, executors),
+                    new DagRuntime(operators, executors, options.propagateMissingInputs()),
                     inputDecoder,
                     outputEncoder,
                     options.observabilityController(),

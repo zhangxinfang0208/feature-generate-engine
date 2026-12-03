@@ -126,7 +126,7 @@ public final class SequenceKeyCountFailureRecoveryTest {
                 .execute(plan, context);
     }
 
-    private static PhysicalPlan plan() {
+    static PhysicalPlan plan() {
         PhysicalNode specialized = new PhysicalNode(
                 "physical:specialized",
                 List.of("operator:filter", "operator:count"),
@@ -173,7 +173,7 @@ public final class SequenceKeyCountFailureRecoveryTest {
         return result.nodeStates().get("physical:output");
     }
 
-    private static SequenceBlock sequence(String id) {
+    static SequenceBlock sequence(String id) {
         return new SequenceBlock(
                 id,
                 1L,

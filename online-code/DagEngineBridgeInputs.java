@@ -34,7 +34,9 @@ public final class DagEngineBridgeInputs {
         for (String name : required) {
             FeatureConfig source = sources.get(name);
             if (source == null) throw new IllegalArgumentException("No BASE definition for " + name);
-            inputs.add(new Input(name, fieldNames.getOrDefault(name, name), new BaseInputAdapter(source, separator)));
+            String fieldName = fieldNames.get(name);
+            if (fieldName == null || fieldName.isBlank()) fieldName = name;
+            inputs.add(new Input(name, fieldName, new BaseInputAdapter(source, separator)));
         }
         return List.copyOf(inputs);
     }
@@ -42,7 +44,8 @@ public final class DagEngineBridgeInputs {
     public OnlineGenerateRequest toOnlineRequest(String executionId, Map<String, Object> userFeatures,
             Map<String, Map<String, Object>> itemFeatures, List<String> candidateIds) {
         List<Map<String, List<?>>> candidates = new ArrayList<>(candidateIds.size());
-        for (String id : candidateIds) {
+        for (int index = 0; index < candidateIds.size(); index++) {
+            String id = requireCandidateId(candidateIds.get(index), index);
             candidates.add(convert(itemFeatures == null ? null : itemFeatures.get(id), item));
         }
         return OnlineGenerateRequest.borrowed(executionId, convert(userFeatures, shared), candidates);
@@ -50,11 +53,20 @@ public final class DagEngineBridgeInputs {
 
     private static Map<String, List<?>> convert(Map<String, Object> raw, List<Input> inputs) {
         if (raw == null || raw.isEmpty() || inputs.isEmpty()) return Map.of();
-        Map<String, List<?>> values = HashMap.newHashMap(inputs.size());
+        Map<String, List<?>> values = null;
         for (Input input : inputs) {
             List<?> list = input.adapter.normalize(raw.get(input.fieldName));
-            if (list != null) values.put(input.name, list);
+            if (list == null) continue;
+            if (values == null) values = HashMap.newHashMap(Math.min(raw.size(), inputs.size()));
+            values.put(input.name, list);
         }
-        return values;
+        return values == null ? Map.of() : values;
+    }
+
+    static String requireCandidateId(String id, int index) {
+        if (id == null || id.isBlank()) {
+            throw new IllegalArgumentException("Candidate ID is blank at index " + index);
+        }
+        return id;
     }
 }

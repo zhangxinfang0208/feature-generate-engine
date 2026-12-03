@@ -1,23 +1,37 @@
 # 在线接入 BASE 缺失传播
 
-训练与服务使用同一版引擎 JAR。启用缺失传播时，在离线适配层设置 `dagPropagateMissingInputs=true`，在在线初始化中设置 `propagateMissingInputs(true)`。两端默认关闭。将本目录的 `DagEngineBridgeInputs.java` 复制到在线工程并补上业务包名。
+使用 #59 的引擎 JAR。将 `DagEngineBridgeInputs.java` 放入在线工程，与 `DagEngineBridge` 使用同一包名。训练端与在线端按同一模型版本开启缺失传播，两个开关默认关闭。
 
-在 `AdsSysConfig.init` 加载模型时，将开关加到现有的 `InitOptions.Builder`，保留原有的 planId、实体域和观测配置。用同一份特征集 JSON 建立桥接对象，随引擎一起发布。
+## AdsSysConfig.init 与 PreparedPlan
 
-```java
-FeatureDagEngine engine = FeatureDagEngine.init(modelJson,
-        optionsBuilder.propagateMissingInputs(true).build());
-DagEngineBridgeInputs bridgeInputs = new DagEngineBridgeInputs(
-        FeatureConfigLoader.load(modelJson), engine, reverseFeatureNameMapping, "^");
-```
-
-`reverseFeatureNameMapping` 的方向是 DAG 的 `name → 业务 fieldName`。第四个参数是默认序列分隔符，须与离线 `sequenceSep` 一致。在 `doExecute` 中把原始共享特征、候选特征和稳定候选顺序传给新入口。同步 `generate` 返回前保持这些输入只读。原有的结果合并可继续使用。
+模型加载时只构造一次 `InitOptions`。把同一个对象交给引擎和桥接计划，沿用现有的实体域、观测选项与输出绑定。以下变量沿用业务侧已有配置，`defaultSequenceSeparator` 与 Spark 的 `sequenceSep` 使用同一值（默认 `^`）。
 
 ```java
-OnlineGenerateRequest request = bridgeInputs.toOnlineRequest(
-        executionId, userFeatures, itemFeatures, candidateSet);
-GenerateResult result = engine.generate(request);
+InitOptions options = optionsBuilder.propagateMissingInputs(enabledForModel).build();
+FeatureDagEngine engine = FeatureDagEngine.init(modelJson, options);
+DagEngineBridge.PreparedPlan plan = dagBridge.prepare(
+        engine, FeatureConfigLoader.load(modelJson), options, inputKeyByName,
+        listSplitByName, typeByName, dftByName, defaultSequenceSeparator);
 ```
+
+在现有的 `DagEngineBridge.prepare` 里完成以下接入。
+
+1. 沿用 `mapped.outputs()` 和逻辑 DAG 构造输出绑定。给 `PreparedPlan` 增加只读字段 `DagEngineBridgeInputs missingAwareInputs`，和对应引擎一起发布到 `DagConfiguration`。
+2. 当 `options.propagateMissingInputs()` 为 true，用 `new DagEngineBridgeInputs(config, engine, inputKeyByName, defaultSequenceSeparator)` 构造该字段，两组旧输入绑定使用空列表。开关关闭时沿用原来的 `prepareInputs`，该字段设为 null。计划里的共享与候选输入数量可从引擎的两个 `required*InputNames()` 集合获取。
+3. 保留原有七参数 `prepare` 入口，将它委托给带默认分隔符的新重载，默认传 `"^"`。自定义分隔符的模型调用八参数重载。字段级 `list_separator` 和 `sequence_sep` 由公共适配器从特征集读取。
+
+## FeatureGenerateTaskImpl.doExecute
+
+保留从 `snapshot.getPreparedPlan()` 取计划及调用 `dagBridge.toOnlineRequest(..., plan)` 的代码。在现有的 `DagEngineBridge.toOnlineRequest` 内校验本次计划和候选列表后，加入以下分支，其余逻辑继续服务于关闭开关的模型。
+
+```java
+if (plan.missingAwareInputs != null) {
+    return plan.missingAwareInputs.toOnlineRequest(
+            executionId, userFeatures, itemFeatures, candidateSet);
+}
+```
+
+新路径在组装请求时检查每个候选 ID，并保留原始 ID 和位置。共享输入和候选输入均读取原始业务字段，映射方向为 DAG 名称到业务字段名。同步 `generate` 返回前保持借用的输入只读。继续使用现有 `mergeResultInPlace` 和 `writeBackFeatures`，以 `store_name` 写回标量和完整序列。
 
 ## 输入约定
 

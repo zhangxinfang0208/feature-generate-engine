@@ -4,6 +4,7 @@ import com.example.featuredag.physical.PhysicalNode;
 import com.example.featuredag.physical.PhysicalPlan;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -86,6 +87,17 @@ public final class RuntimeTracePrinter {
                         .append(" cacheHit=")
                         .append(state.cacheHit())
                         .append('\n');
+                if (state.operatorFailureCount() > 0) {
+                    builder.append("  operatorFailureCount=").append(state.operatorFailureCount());
+                    EvaluationFailure first = firstLocalFailure(state);
+                    if (first != null) {
+                        builder.append(" firstFailureLocation=").append(singleLine(first.location(), maxValueLength))
+                                .append(" cause=").append(first.cause().getClass().getName());
+                        String message = first.cause().getMessage();
+                        if (message != null) builder.append(": ").append(singleLine(message, maxValueLength));
+                    }
+                    builder.append('\n');
+                }
                 if (state.error() != null) {
                     builder.append("  error=")
                             .append(state.error().getClass().getName())
@@ -96,6 +108,28 @@ public final class RuntimeTracePrinter {
             }
         }
         return builder.toString();
+    }
+
+    // 批输出可能同时包含上游失败和本节点失败，按原行顺序只取本节点的首例。
+    private static EvaluationFailure firstLocalFailure(RuntimeNodeState state) {
+        if (state.resultHandle() == null) return null;
+        Object raw = state.resultHandle().raw();
+        if (raw instanceof EvaluationFailure failure) {
+            return failure;
+        }
+        if (raw instanceof List<?> rows) {
+            for (Object row : rows) {
+                if (row instanceof EvaluationFailure failure
+                        && state.physicalNodeId().equals(failure.physicalNodeId())) {
+                    return failure;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String singleLine(String text, int maxLength) {
+        return truncate(text, maxLength).replace('\r', ' ').replace('\n', ' ');
     }
 
     private static String formatValue(ValueHandle handle, int maxValueLength) {
@@ -109,7 +143,10 @@ public final class RuntimeTracePrinter {
                     ? "<" + handle.getClass().getSimpleName() + ">"
                     : raw;
         }
-        String text = String.valueOf(value);
+        return truncate(String.valueOf(value), maxValueLength);
+    }
+
+    private static String truncate(String text, int maxValueLength) {
         if (text.length() <= maxValueLength) return text;
         return text.substring(0, maxValueLength)
                 + "...<truncated, totalChars=" + text.length() + ">";

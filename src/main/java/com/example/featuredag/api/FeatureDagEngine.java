@@ -796,7 +796,7 @@ public final class FeatureDagEngine {
                     dag, mapped.outputs());
             return new FeatureDagEngine(
                     options.environment(), mapped, planId, dag, plan,
-                    new DagRuntime(operators, executors),
+                    new DagRuntime(operators, executors, options.propagateMissingInputs()),
                     inputDecoder,
                     outputEncoder,
                     options.observabilityController(),

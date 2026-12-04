@@ -18,7 +18,7 @@ import java.util.RandomAccess;
 /**
  * 输入解码器（对外契约适配）：把调用方提供的「外部 List 值」转换为内部源值——
  * SEQUENCE 形状保留完整 List，标量形状取首元素；
- * 在线模式按实体域拆分：非 ITEM 源值进共享输入，ITEM 源值逐候选解码；
+ * 在线模式按实体域拆分：按请求共享、task 和候选三层解码；
  * 分组 Batch 保留相同拆分规则，并由执行上下文维护 group/candidate 边界。
  */
 final class FeatureInputDecoder {
@@ -26,17 +26,20 @@ final class FeatureInputDecoder {
             String sourceBinding,
             DataType dataType,
             ValueShape shape,
-            boolean itemScoped) {}
+            EntityScope.OnlineLevel level) {}
 
     private final List<SourceSpec> sources;
     private final List<SourceSpec> sharedSources;
     private final List<SourceSpec> itemSources;
+    private final List<SourceSpec> taskSources;
 
     private FeatureInputDecoder(List<SourceSpec> sources) {
         this.sources = List.copyOf(sources);
         // C1/C10：实体域来自已验证的逻辑源节点，初始化时固化在线解码分组。
-        this.sharedSources = this.sources.stream().filter(source -> !source.itemScoped()).toList();
-        this.itemSources = this.sources.stream().filter(SourceSpec::itemScoped).toList();
+        this.sharedSources = this.sources.stream()
+                .filter(source -> source.level() == EntityScope.OnlineLevel.REQUEST).toList();
+        this.itemSources = this.sources.stream().filter(source -> source.level() == EntityScope.OnlineLevel.CANDIDATE).toList();
+        this.taskSources = this.sources.stream().filter(source -> source.level() == EntityScope.OnlineLevel.TASK).toList();
     }
 
     static FeatureInputDecoder from(LogicalDag dag) {
@@ -48,7 +51,7 @@ final class FeatureInputDecoder {
                         source.sourceBinding(),
                         source.outputType(),
                         source.valueShape(),
-                        source.entityScopes().contains(EntityScope.ITEM)))
+                        EntityScope.onlineLevel(source.entityScopes())))
                 .toList();
         return new FeatureInputDecoder(sources);
     }
@@ -145,6 +148,14 @@ final class FeatureInputDecoder {
         return groups.stream()
                 .map(group -> decodeOnlineShared(group.sharedValues()))
                 .toList();
+    }
+
+    Map<String, Object> decodeOnlineTaskReadOnly(Map<String, List<?>> external) {
+        return decode(external, taskSources, true);
+    }
+
+    Map<String, Object> decodeOnlineCandidateReadOnly(Map<String, List<?>> external) {
+        return decode(external, itemSources, true);
     }
 
     List<Map<String, Object>> decodeOnlineCandidates(

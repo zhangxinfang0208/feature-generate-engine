@@ -161,11 +161,30 @@ public final class DagRuntime {
                                 "Missing source feature " + featureName
                                         + " for online batch group " + groupIndex
                                         + " (" + context.onlineGroupExecutionId(groupIndex) + ")"
-                                        + ", candidate "
-                                        + context.candidateIndexInGroup(candidateIndex));
+                                        + (context.isOnlineTaskBatch()
+                                        ? ", task " + context.taskId(context.candidateTaskIndex(candidateIndex))
+                                                + " [" + context.taskIndexInGroup(context.candidateTaskIndex(candidateIndex))
+                                                + "], candidate " + context.candidateIndexInTask(candidateIndex)
+                                        : ", candidate " + context.candidateIndexInGroup(candidateIndex)));
                     }
                 }
                 return CandidateBatchValue.owned(values, node.logicalValueShape());
+            }
+            if (context.isOnlineTaskBatch() && scopes.contains("TASK")) {
+                List<Object> values = new ArrayList<>(context.taskCount());
+                for (int taskIndex = 0; taskIndex < context.taskCount(); taskIndex++) {
+                    Map<String, Object> task = context.tasks().get(taskIndex);
+                    if (task.containsKey(featureName)) values.add(task.get(featureName));
+                    else if (defaultValue != null) values.add(defaultValue);
+                    else {
+                        int group = context.taskGroupIndex(taskIndex);
+                        throw new IllegalArgumentException("Missing source feature " + featureName
+                                + " for online batch group " + group + " ("
+                                + context.onlineGroupExecutionId(group) + "), task "
+                                + context.taskId(taskIndex) + " [" + context.taskIndexInGroup(taskIndex) + "]");
+                    }
+                }
+                return TaskBatchValue.owned(values, node.logicalValueShape());
             }
             // USER/SCENE 等非 ITEM 源值每组一份，形成 RequestBatchValue，后续可广播到组内候选。
             List<Object> values = new ArrayList<>(context.onlineGroupCount());
@@ -284,12 +303,19 @@ public final class DagRuntime {
             ExecutionContext context,
             RuntimeNodeState state,
             ValueShape logicalValueShape) {
-        for (ValueHandle inputHandle : inputHandles) {
-            if (inputHandle instanceof FailedValueHandle failed) {
-                return new FailedValueHandle(logicalValueShape, failed.failure());
+        EvaluationDomain domain = evaluationDomain(inputHandles);
+        if (context.isOnlineTaskBatch()) {
+            // C10：扩展算子可仅从上层输入推断出 task 或候选域，由物理阶段决定广播行数。
+            if (node.executionStage() == ExecutionStage.TASK_BATCH) domain = EvaluationDomain.ONLINE_TASK;
+            if (node.executionStage() == ExecutionStage.CANDIDATE_BATCH) domain = EvaluationDomain.ONLINE_CANDIDATE;
+        }
+        if (!context.isOnlineTaskBatch() || domain == EvaluationDomain.NONE) {
+            for (ValueHandle inputHandle : inputHandles) {
+                if (inputHandle instanceof FailedValueHandle failed) {
+                    return new FailedValueHandle(logicalValueShape, failed.failure());
+                }
             }
         }
-        EvaluationDomain domain = evaluationDomain(inputHandles);
         if (domain == EvaluationDomain.NONE) {
             state.recordOperatorInvocation(OperatorInvocationKind.SINGLE, null, 0);
             SequenceViewInputMode sequenceMode = sequenceViewInputMode(node);
@@ -330,6 +356,7 @@ public final class DagRuntime {
             case SINGLE_CANDIDATE -> new CandidateVectorValue(result);
             case OFFLINE_ROW -> OfflineBatchValue.owned(result, logicalValueShape);
             case ONLINE_REQUEST -> RequestBatchValue.owned(result, logicalValueShape);
+            case ONLINE_TASK -> TaskBatchValue.owned(result, logicalValueShape);
             case ONLINE_CANDIDATE -> CandidateBatchValue.owned(result, logicalValueShape);
             case NONE -> throw new IllegalStateException("Missing evaluation domain");
         };
@@ -369,6 +396,7 @@ public final class DagRuntime {
             case SINGLE_CANDIDATE, ONLINE_CANDIDATE -> BatchDomain.ONLINE_CANDIDATE;
             case OFFLINE_ROW -> BatchDomain.OFFLINE_ROW;
             case ONLINE_REQUEST -> BatchDomain.ONLINE_REQUEST;
+            case ONLINE_TASK -> BatchDomain.ONLINE_TASK;
             case NONE -> throw new IllegalArgumentException("Scalar evaluation has no Batch domain");
         };
     }
@@ -481,6 +509,7 @@ public final class DagRuntime {
             case SINGLE_CANDIDATE, ONLINE_CANDIDATE -> "candidate batch";
             case OFFLINE_ROW -> "offline batch";
             case ONLINE_REQUEST -> "online request batch";
+            case ONLINE_TASK -> "online task batch";
             case NONE -> "scalar value";
         };
     }
@@ -490,20 +519,30 @@ public final class DagRuntime {
         boolean singleCandidate = false;
         boolean offlineRow = false;
         boolean onlineRequest = false;
+        boolean onlineTask = false;
         boolean onlineCandidate = false;
         for (ValueHandle handle : handles) {
-            if (handle instanceof CandidateVectorValue) singleCandidate = true;
-            else if (handle instanceof OfflineBatchValue) offlineRow = true;
-            else if (handle instanceof RequestBatchValue) onlineRequest = true;
-            else if (handle instanceof CandidateBatchValue) onlineCandidate = true;
+            switch (handle) {
+                case CandidateVectorValue value -> singleCandidate = true;
+                case OfflineBatchValue value -> offlineRow = true;
+                case RequestBatchValue value -> onlineRequest = true;
+                case TaskBatchValue value -> onlineTask = true;
+                case CandidateBatchValue value -> onlineCandidate = true;
+                case ScalarValue value -> { }
+                case SequenceValue value -> { }
+                case ListSequenceValue value -> { }
+                case IndexValue value -> { }
+                case FailedValueHandle value -> { }
+            }
         }
         int incompatibleDomains = (singleCandidate ? 1 : 0)
                 + (offlineRow ? 1 : 0)
-                + ((onlineRequest || onlineCandidate) ? 1 : 0);
+                + ((onlineRequest || onlineTask || onlineCandidate) ? 1 : 0);
         if (incompatibleDomains > 1) {
             throw new IllegalStateException("Cannot mix values from different batch domains");
         }
         if (onlineCandidate) return EvaluationDomain.ONLINE_CANDIDATE;
+        if (onlineTask) return EvaluationDomain.ONLINE_TASK;
         if (onlineRequest) return EvaluationDomain.ONLINE_REQUEST;
         if (offlineRow) return EvaluationDomain.OFFLINE_ROW;
         if (singleCandidate) return EvaluationDomain.SINGLE_CANDIDATE;
@@ -516,6 +555,7 @@ public final class DagRuntime {
             case SINGLE_CANDIDATE, ONLINE_CANDIDATE -> context.candidateCount();
             case OFFLINE_ROW -> context.offlineBatchSize();
             case ONLINE_REQUEST -> context.onlineGroupCount();
+            case ONLINE_TASK -> context.taskCount();
             case NONE -> 1;
         };
     }
@@ -527,18 +567,27 @@ public final class DagRuntime {
             ExecutionContext context,
             String operatorName) {
         // 在调用 Kernel 前统一检查列长，避免越界被误报为某个算子的业务异常。
-        if (handle instanceof CandidateVectorValue value) {
-            requireVectorSize(value.size(), evaluationSize, operatorName);
-        } else if (handle instanceof OfflineBatchValue value) {
-            requireVectorSize(value.size(), evaluationSize, operatorName);
-        } else if (handle instanceof RequestBatchValue value) {
-            requireVectorSize(value.size(), context.onlineGroupCount(), operatorName);
-        } else if (handle instanceof CandidateBatchValue value) {
-            if (domain != EvaluationDomain.ONLINE_CANDIDATE) {
-                throw new IllegalStateException(
-                        "Candidate batch value requires online candidate evaluation");
+        switch (handle) {
+            case CandidateVectorValue value -> requireVectorSize(value.size(), evaluationSize, operatorName);
+            case OfflineBatchValue value -> requireVectorSize(value.size(), evaluationSize, operatorName);
+            case RequestBatchValue value -> requireVectorSize(value.size(), context.onlineGroupCount(), operatorName);
+            case TaskBatchValue value -> {
+                if (!context.isOnlineTaskBatch() || context.environment() != ExecutionEnvironment.ONLINE) {
+                    throw new IllegalStateException("Task batch value requires an online task context");
+                }
+                requireVectorSize(value.size(), context.taskCount(), operatorName);
             }
-            requireVectorSize(value.size(), evaluationSize, operatorName);
+            case CandidateBatchValue value -> {
+                if (domain != EvaluationDomain.ONLINE_CANDIDATE) {
+                    throw new IllegalStateException("Candidate batch value requires online candidate evaluation");
+                }
+                requireVectorSize(value.size(), evaluationSize, operatorName);
+            }
+            case ScalarValue value -> { }
+            case SequenceValue value -> { }
+            case ListSequenceValue value -> { }
+            case IndexValue value -> { }
+            case FailedValueHandle value -> { }
         }
     }
 
@@ -547,17 +596,28 @@ public final class DagRuntime {
             EvaluationDomain domain,
             int index,
             ExecutionContext context) {
-        if (handle instanceof CandidateVectorValue value) return value.valueAt(index);
-        if (handle instanceof OfflineBatchValue value) return value.valueAt(index);
-        if (handle instanceof CandidateBatchValue value) return value.valueAt(index);
-        if (handle instanceof RequestBatchValue value) {
-            // 在线候选批中，共享请求值按 candidate → group 映射广播到所属候选行。
-            int groupIndex = domain == EvaluationDomain.ONLINE_CANDIDATE
-                    ? context.candidateGroupIndex(index)
-                    : index;
-            return value.valueAt(groupIndex);
-        }
-        return handle.raw();
+        return switch (handle) {
+            case CandidateVectorValue value -> value.valueAt(index);
+            case OfflineBatchValue value -> value.valueAt(index);
+            case CandidateBatchValue value -> value.valueAt(index);
+            case TaskBatchValue value -> {
+                int taskIndex = domain == EvaluationDomain.ONLINE_CANDIDATE
+                        ? context.candidateTaskIndex(index) : index;
+                yield value.valueAt(taskIndex);
+            }
+            case RequestBatchValue value -> {
+                // 在线候选批中，共享请求值按 candidate → group 映射广播到所属候选行。
+                int groupIndex = domain == EvaluationDomain.ONLINE_CANDIDATE
+                        ? context.candidateGroupIndex(index)
+                        : domain == EvaluationDomain.ONLINE_TASK ? context.taskGroupIndex(index) : index;
+                yield value.valueAt(groupIndex);
+            }
+            case ScalarValue value -> value.value();
+            case SequenceValue value -> value;
+            case IndexValue value -> value;
+            case ListSequenceValue value -> value.raw();
+            case FailedValueHandle value -> value.raw();
+        };
     }
 
     private static int evaluationGroupIndex(
@@ -568,6 +628,7 @@ public final class DagRuntime {
         return switch (domain) {
             case ONLINE_CANDIDATE -> context.candidateGroupIndex(index);
             case ONLINE_REQUEST -> index;
+            case ONLINE_TASK -> context.taskGroupIndex(index);
             case SINGLE_CANDIDATE -> 0;
             case OFFLINE_ROW, NONE -> -1;
         };
@@ -587,6 +648,13 @@ public final class DagRuntime {
                 yield "online batch group " + groupIndex + " ("
                         + context.onlineGroupExecutionId(groupIndex) + "), candidate "
                         + context.candidateIndexInGroup(index);
+            }
+            case ONLINE_TASK -> {
+                int groupIndex = context.taskGroupIndex(index);
+                yield "online batch group " + groupIndex + " ("
+                        + context.onlineGroupExecutionId(groupIndex) + "), task "
+                        + context.taskId(index) + " ["
+                        + context.taskIndexInGroup(index) + "]";
             }
             case NONE -> "scalar value";
         };
@@ -658,6 +726,7 @@ public final class DagRuntime {
             return switch (evaluationDomain) {
                 case SINGLE_CANDIDATE, OFFLINE_ROW -> originalRow;
                 case ONLINE_CANDIDATE -> context.candidateIndexInGroup(originalRow);
+                case ONLINE_TASK -> context.taskIndexInGroup(originalRow);
                 case ONLINE_REQUEST -> 0;
                 case NONE -> throw new IllegalStateException("Scalar evaluation has no Batch row");
             };
@@ -752,6 +821,7 @@ public final class DagRuntime {
         SINGLE_CANDIDATE,
         OFFLINE_ROW,
         ONLINE_REQUEST,
+        ONLINE_TASK,
         ONLINE_CANDIDATE
     }
 
@@ -877,7 +947,18 @@ public final class DagRuntime {
                         CandidateBatchValue.owned(objectValues, batch.elementShape()),
                         replaced.replacementCount());
             }
-            default -> new DefaultApplication(handle, 0);
+            case TaskBatchValue batch -> {
+                ElementReplacement replaced = replaceEmptyElements(
+                        batch.values(), defaultValue, batch.elementShape());
+                if (replaced.replacementCount() == 0) yield new DefaultApplication(handle, 0);
+                @SuppressWarnings("unchecked")
+                List<Object> objectValues = (List<Object>) replaced.values();
+                yield new DefaultApplication(
+                        TaskBatchValue.owned(objectValues, batch.elementShape()),
+                        replaced.replacementCount());
+            }
+            case IndexValue index -> new DefaultApplication(handle, 0);
+            case FailedValueHandle failed -> new DefaultApplication(handle, 0);
         };
         if (application.replacementCount() > 0) {
             state.setFallbackUsed(true);
@@ -978,6 +1059,9 @@ public final class DagRuntime {
                         ? new ListSequenceValue(sequence.alignmentId(), widened)
                         : handle;
             }
+            case SequenceValue sequence -> handle;
+            case IndexValue index -> handle;
+            case FailedValueHandle failed -> handle;
             case CandidateVectorValue vector -> {
                 List<?> widened = normalizeScalars(vector.values(), normalizer);
                 if (widened == vector.values()) yield handle;
@@ -1012,7 +1096,13 @@ public final class DagRuntime {
                 List<Object> objectValues = (List<Object>) widened;
                 yield CandidateBatchValue.owned(objectValues, batch.elementShape());
             }
-            default -> handle;
+            case TaskBatchValue batch -> {
+                List<?> widened = normalizeBatchValues(batch.values(), batch.elementShape(), normalizer);
+                if (widened == batch.values()) yield handle;
+                @SuppressWarnings("unchecked")
+                List<Object> objectValues = (List<Object>) widened;
+                yield TaskBatchValue.owned(objectValues, batch.elementShape());
+            }
         };
     }
 
@@ -1125,7 +1215,8 @@ public final class DagRuntime {
                             "Physical node " + node.physicalNodeId() + " has stage "
                                     + node.executionStage() + " but plan environment is OFFLINE");
                 }
-            } else if (node.executionStage() != ExecutionStage.CANDIDATE_BATCH
+            } else if (!(node.executionStage() == ExecutionStage.TASK_BATCH && context.isOnlineTaskBatch())
+                    && node.executionStage() != ExecutionStage.CANDIDATE_BATCH
                     && node.executionStage() != ExecutionStage.REQUEST_SHARED) {
                 throw new IllegalArgumentException(
                         "Physical node " + node.physicalNodeId() + " has stage "

@@ -4,5 +4,6 @@ public enum ExecutionStage {
     OFFLINE_BATCH,
     REQUEST_SHARED,
     CANDIDATE_BATCH,
-    CANDIDATE_SET
+    CANDIDATE_SET,
+    TASK_BATCH
 }

@@ -18,6 +18,10 @@ import com.example.featuredag.operator.OperatorSemantic;
 import com.example.featuredag.operator.SequenceCardinalitySemantic;
 import com.example.featuredag.operator.SequenceKeyDomains;
 import com.example.featuredag.physical.ExecutionEnvironment;
+import com.example.featuredag.physical.ExecutorType;
+import com.example.featuredag.physical.PhysicalPlanner;
+import com.example.featuredag.runtime.DagRuntime;
+import com.example.featuredag.runtime.ExecutionContext;
 import com.example.featuredag.planning.LogicalDagOptimizer;
 import com.example.featuredag.planning.OptimizedLogicalPlan;
 
@@ -29,8 +33,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertThrows;
 
 /**
  * 覆盖 CountAfterKeyedSequenceFilterRule 对 sequenceInput 实体域的校验：
@@ -129,10 +135,48 @@ public class CountAfterKeyedSequenceFilterRuleTest {
                 .match(optimized, aggregateNodeId, ExecutionEnvironment.ONLINE, registry);
     }
 
+    @Test
+    public void registeredRuleRejectsTaskSequencesIncludingMixedScopes() {
+        EntityScope task = EntityScope.TASK;
+        assertTrue(selectRewrites(false, Set.of(task)).isEmpty());
+        assertTrue(selectRewrites(false, Set.of(EntityScope.USER, task)).isEmpty());
+    }
+
     private static Map<String, PhysicalRewrite> selectRewrites(boolean withDefault) {
+        return selectRewrites(withDefault, Set.of(EntityScope.USER));
+    }
+
+    private static Map<String, PhysicalRewrite> selectRewrites(
+            boolean withDefault, Set<EntityScope> sequenceScopes) {
         OperatorRegistry registry = new OperatorRegistry()
                 .register(new FakeKeyedFilterOperator())
                 .register(new FakeCardinalityOperator());
+        return new PhysicalRewriteRegistry()
+                .register(new CountAfterKeyedSequenceFilterRule())
+                .select(optimized(registry, sequenceScopes, withDefault), ExecutionEnvironment.ONLINE, registry);
+    }
+
+    @Test
+    public void runsUnfusedTaskSequencesAgainstTheirOwnCandidates() {
+        OperatorRegistry registry = new OperatorRegistry()
+                .register(new FakeKeyedFilterOperator()).register(new FakeCardinalityOperator());
+        var rules = new PhysicalRewriteRegistry().register(new CountAfterKeyedSequenceFilterRule());
+        for (var scopes : List.of(Set.of(EntityScope.TASK), Set.of(EntityScope.USER, EntityScope.TASK))) {
+            var plan = new PhysicalPlanner(registry, rules).plan(
+                    optimized(registry, scopes, false), ExecutionEnvironment.ONLINE, "tasks");
+            assertFalse(plan.nodes().stream().anyMatch(node -> node.executorType() == ExecutorType.SPECIALIZED));
+            var context = ExecutionContext.onlineTaskBatch("request", List.of("g"), List.of(Map.of()), List.of(List.of("a", "b")),
+                    List.of(List.of(Map.of("seq", List.of("a", "a")), Map.of("seq", List.of("b")))),
+                    List.of(List.of(List.of(Map.of("cand_key", "a")), List.of(Map.of("cand_key", "a")))));
+            var runtime = new DagRuntime(registry);
+            assertEquals(List.of(2, 0), runtime.execute(plan, context).feature("result").raw());
+            assertThrows(IllegalArgumentException.class, () -> runtime.execute(plan,
+                    ExecutionContext.onlineRequest("legacy", Map.of("seq", List.of("a")), List.of())));
+        }
+    }
+
+    private static OptimizedLogicalPlan optimized(
+            OperatorRegistry registry, Set<EntityScope> sequenceScopes, boolean withDefault) {
         FeatureDefinition.Builder result = FeatureDefinition.builder()
                 .name("result")
                 .role(FeatureRole.DERIVED)
@@ -145,7 +189,7 @@ public class CountAfterKeyedSequenceFilterRuleTest {
                         .name("seq")
                         .role(FeatureRole.RAW)
                         .dataType(DataType.STRING)
-                        .addEntityScope(EntityScope.USER)
+                        .entityScopes(sequenceScopes)
                         .sourceBinding("seq")
                         .declaredValueShape(ValueShape.SEQUENCE)
                         .build(),
@@ -153,11 +197,7 @@ public class CountAfterKeyedSequenceFilterRuleTest {
                 result.build());
         LogicalDag dag = new LogicalDagBuilder(new ExpressionParser(), registry)
                 .build(definitions, Set.of("result"));
-        OptimizedLogicalPlan optimized = new LogicalDagOptimizer(registry).analyze(dag);
-
-        return new PhysicalRewriteRegistry()
-                .register(new CountAfterKeyedSequenceFilterRule())
-                .select(optimized, ExecutionEnvironment.ONLINE, registry);
+        return new LogicalDagOptimizer(registry).analyze(dag);
     }
 
     private static final class FakeKeyedFilterOperator implements OperatorDefinition {
@@ -182,7 +222,7 @@ public class CountAfterKeyedSequenceFilterRuleTest {
 
         @Override
         public Object evaluate(List<Object> arguments) {
-            throw new UnsupportedOperationException("not exercised by this test");
+            return ((List<?>) arguments.get(0)).stream().filter(arguments.get(1)::equals).toList();
         }
     }
 
@@ -206,7 +246,7 @@ public class CountAfterKeyedSequenceFilterRuleTest {
 
         @Override
         public Object evaluate(List<Object> arguments) {
-            throw new UnsupportedOperationException("not exercised by this test");
+            return ((List<?>) arguments.get(0)).size();
         }
     }
 }

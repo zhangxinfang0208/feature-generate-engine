@@ -8,6 +8,10 @@
 `price: [99, 50]` 这类按候选顺序排列的特征列；旧 `generate()` / `generateBatch()`
 调用保持不变。输入、默认值和借用约束见 [列式在线输入](docs/architecture/online-columnar-input.md)。
 
+同一份 USER/SCENE 快照下需要预测多个 task 的 items 时，可调用
+`generateTaskBatch`。TASK 特征每个 task 提供一次，候选按所属 task 取值。
+见[分层在线请求与离线对照](docs/architecture/online-task-batch.md)。
+
 ## 标准算子
 
 `OperatorRegistry.standard()` 注册以下 32 个算子：

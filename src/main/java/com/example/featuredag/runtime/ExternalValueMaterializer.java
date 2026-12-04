@@ -10,25 +10,18 @@ import java.util.Objects;
 public final class ExternalValueMaterializer {
     public Object materialize(ValueHandle handle) {
         Objects.requireNonNull(handle, "handle");
-        if (handle instanceof SequenceValue sequence) return materializeSequence(sequence);
-        if (handle instanceof ListSequenceValue sequence) {
-            return materializeList(sequence.values(), Integer.MAX_VALUE);
-        }
-        if (handle instanceof ScalarValue scalar) return materializeRaw(scalar.value());
-        if (handle instanceof CandidateVectorValue vector) {
-            return materializeList(vector.values(), Integer.MAX_VALUE);
-        }
-        if (handle instanceof OfflineBatchValue batch) {
-            return materializeList(batch.values(), Integer.MAX_VALUE);
-        }
-        if (handle instanceof RequestBatchValue batch) {
-            return materializeList(batch.values(), Integer.MAX_VALUE);
-        }
-        if (handle instanceof CandidateBatchValue batch) {
-            return materializeList(batch.values(), Integer.MAX_VALUE);
-        }
-        throw new IllegalArgumentException(
-                "Unsupported public output handle: " + handle.getClass().getName());
+        return switch (handle) {
+            case SequenceValue sequence -> materializeSequence(sequence);
+            case ListSequenceValue sequence -> materializeList(sequence.values(), Integer.MAX_VALUE);
+            case ScalarValue scalar -> materializeRaw(scalar.value());
+            case CandidateVectorValue vector -> materializeList(vector.values(), Integer.MAX_VALUE);
+            case OfflineBatchValue batch -> materializeList(batch.values(), Integer.MAX_VALUE);
+            case RequestBatchValue batch -> materializeList(batch.values(), Integer.MAX_VALUE);
+            case CandidateBatchValue batch -> materializeList(batch.values(), Integer.MAX_VALUE);
+            case TaskBatchValue batch -> materializeList(batch.values(), Integer.MAX_VALUE);
+            case IndexValue index -> throw new IllegalArgumentException("Index value is not a public output");
+            case FailedValueHandle failed -> throw failed.failure().toFeatureException("output");
+        };
     }
 
     public Object materializeRaw(Object value) {
@@ -73,6 +66,9 @@ public final class ExternalValueMaterializer {
             return materializeList(batch.values(), maxSequenceLength);
         }
         if (value instanceof CandidateBatchValue batch) {
+            return materializeList(batch.values(), maxSequenceLength);
+        }
+        if (value instanceof TaskBatchValue batch) {
             return materializeList(batch.values(), maxSequenceLength);
         }
         if (value instanceof List<?> list) return materializeList(list, maxSequenceLength);

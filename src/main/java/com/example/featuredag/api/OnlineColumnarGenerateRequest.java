@@ -1,8 +1,5 @@
 package com.example.featuredag.api;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -65,9 +62,9 @@ public final class OnlineColumnarGenerateRequest {
             }
         });
         this.sharedValues = borrowed
-                ? FeatureValueCollections.borrowedFeatureMap(sharedValues) : snapshot(sharedValues);
+                ? FeatureValueCollections.borrowedFeatureMap(sharedValues) : FeatureValueCollections.snapshotFeatureMap(sharedValues);
         this.candidateColumns = borrowed
-                ? FeatureValueCollections.borrowedFeatureMap(candidateColumns) : snapshot(candidateColumns);
+                ? FeatureValueCollections.borrowedFeatureMap(candidateColumns) : FeatureValueCollections.snapshotFeatureMap(candidateColumns);
     }
 
     public String executionId() { return executionId; }
@@ -75,30 +72,6 @@ public final class OnlineColumnarGenerateRequest {
     public List<String> candidateIds() { return candidateIds; }
     public int candidateCount() { return candidateIds.size(); }
     public Map<String, List<?>> candidateColumns() { return candidateColumns; }
-
-    private static Map<String, List<?>> snapshot(Map<String, ? extends List<?>> values) {
-        Objects.requireNonNull(values, "feature values");
-        Map<String, List<?>> copy = new LinkedHashMap<>(FeatureValueCollections.mapCapacity(values.size()));
-        values.forEach((name, list) -> copy.put(Objects.requireNonNull(name, "feature name"),
-                snapshotList(Objects.requireNonNull(list, "feature values"))));
-        return Collections.unmodifiableMap(copy);
-    }
-
-    private static List<?> snapshotList(List<?> values) {
-        List<Object> copy = new ArrayList<>(values.size());
-        for (Object value : values) copy.add(snapshotValue(value));
-        return Collections.unmodifiableList(copy);
-    }
-
-    private static Object snapshotValue(Object value) {
-        if (value instanceof List<?> list) return snapshotList(list);
-        if (value instanceof Map<?, ?> map) {
-            Map<Object, Object> copy = new LinkedHashMap<>(FeatureValueCollections.mapCapacity(map.size()));
-            map.forEach((key, nested) -> copy.put(key, snapshotValue(nested)));
-            return Collections.unmodifiableMap(copy);
-        }
-        return value;
-    }
 
     private static String requireText(String value, String field) {
         Objects.requireNonNull(value, field);

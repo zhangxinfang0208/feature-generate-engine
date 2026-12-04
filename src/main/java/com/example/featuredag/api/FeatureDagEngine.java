@@ -38,6 +38,7 @@ import com.example.featuredag.runtime.ObservationDetailLevel;
 import com.example.featuredag.runtime.OfflineBatchValue;
 import com.example.featuredag.runtime.PhysicalExecutorRegistry;
 import com.example.featuredag.runtime.RequestBatchValue;
+import com.example.featuredag.runtime.TaskBatchValue;
 import com.example.featuredag.runtime.RuntimeNodeExecutionException;
 import com.example.featuredag.runtime.RuntimeNodeState;
 import com.example.featuredag.runtime.RuntimeObservabilityController;
@@ -45,6 +46,9 @@ import com.example.featuredag.runtime.RuntimeObserver;
 import com.example.featuredag.runtime.RuntimeTraceObserver;
 import com.example.featuredag.runtime.SequenceIndexRegistry;
 import com.example.featuredag.runtime.SequenceValue;
+import com.example.featuredag.runtime.FailedValueHandle;
+import com.example.featuredag.runtime.IndexValue;
+import com.example.featuredag.runtime.ScalarValue;
 import com.example.featuredag.runtime.ValueHandle;
 
 import java.nio.file.Path;
@@ -57,6 +61,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.IntFunction;
 import java.util.function.Supplier;
 
 public final class FeatureDagEngine {
@@ -67,10 +72,13 @@ public final class FeatureDagEngine {
     private final List<FeatureOutputDescriptor> outputs;
     private final int sharedOutputCapacity;
     private final int candidateOutputCapacity;
+    private final int taskOutputCapacity;
     private final LogicalDag logicalDag;
     private final Set<String> requiredInputNames;
     private final Set<String> requiredSharedInputNames;
     private final Set<String> requiredCandidateInputNames;
+    private final Set<String> requiredTaskInputNames;
+    private final boolean requiresTaskLayout;
     private final PhysicalPlan plan;
     private final DagRuntime runtime;
     private final FeatureInputDecoder inputDecoder;
@@ -99,29 +107,41 @@ public final class FeatureDagEngine {
         this.logicalDag = Objects.requireNonNull(logicalDag, "logicalDag");
         // C3/C10：只读目标输出的实体域估算容器容量；实际路由仍由运行时句柄决定。
         int candidateOutputs = 0;
+        int taskOutputs = 0;
         if (environment == ExecutionEnvironment.ONLINE) {
             for (FeatureOutputDescriptor output : outputs) {
-                if (logicalDag.featureOutput(output.featureName()).entityScopes().contains(EntityScope.ITEM)) {
-                    candidateOutputs++;
+                switch (EntityScope.onlineLevel(logicalDag.featureOutput(output.featureName()).entityScopes())) {
+                    case CANDIDATE -> candidateOutputs++;
+                    case TASK -> taskOutputs++;
+                    case REQUEST -> { }
                 }
             }
         }
-        this.sharedOutputCapacity = FeatureValueCollections.mapCapacity(outputs.size() - candidateOutputs);
+        this.sharedOutputCapacity = FeatureValueCollections.mapCapacity(outputs.size() - candidateOutputs - taskOutputs);
+        this.taskOutputCapacity = FeatureValueCollections.mapCapacity(taskOutputs);
         this.candidateOutputCapacity = FeatureValueCollections.mapCapacity(candidateOutputs);
         Set<String> allInputs = new LinkedHashSet<>();
         Set<String> sharedInputs = new LinkedHashSet<>();
         Set<String> candidateInputs = new LinkedHashSet<>();
-        // C3/C7：只读已构建的可达源节点；与解码器一致，按 ITEM 域划分在线输入。
+        Set<String> taskInputs = new LinkedHashSet<>();
+        boolean taskLayout = false;
+        // C3/C7：只读已构建的可达源节点；与解码器使用同一层级分类。
         for (var node : logicalDag.orderedNodes()) {
             if (node instanceof SourceNode source) {
                 allInputs.add(source.sourceBinding());
-                (source.entityScopes().contains(EntityScope.ITEM) ? candidateInputs : sharedInputs)
-                        .add(source.sourceBinding());
+                switch (EntityScope.onlineLevel(source.entityScopes())) {
+                    case REQUEST -> sharedInputs.add(source.sourceBinding());
+                    case TASK -> taskInputs.add(source.sourceBinding());
+                    case CANDIDATE -> candidateInputs.add(source.sourceBinding());
+                }
             }
+            if (node.entityScopes().contains(EntityScope.TASK)) taskLayout = true;
         }
         this.requiredInputNames = Collections.unmodifiableSet(allInputs);
         this.requiredSharedInputNames = Collections.unmodifiableSet(sharedInputs);
         this.requiredCandidateInputNames = Collections.unmodifiableSet(candidateInputs);
+        this.requiredTaskInputNames = Collections.unmodifiableSet(taskInputs);
+        this.requiresTaskLayout = environment == ExecutionEnvironment.ONLINE && taskLayout;
         this.plan = plan;
         this.runtime = runtime;
         this.inputDecoder = inputDecoder;
@@ -169,6 +189,9 @@ public final class FeatureDagEngine {
         ExecutionObservation observation = startObservation(
                 request.executionId(), groupCount, candidateCount, offlineRowCount);
         try {
+            if (request instanceof OnlineGenerateRequest && requiresTaskLayout) {
+                throw legacyOnlineTaskLayout(request.executionId());
+            }
             if (environment == ExecutionEnvironment.OFFLINE) {
                 if (!(request instanceof OfflineGenerateRequest offline)) {
                     throw new IllegalArgumentException("OFFLINE engine requires OfflineGenerateRequest");
@@ -200,6 +223,7 @@ public final class FeatureDagEngine {
         ExecutionObservation observation = startObservation(
                 request.executionId(), 1, request.candidateCount(), 0);
         try {
+            rejectLegacyOnlineTaskLayout(request.executionId());
             if (environment != ExecutionEnvironment.ONLINE) {
                 throw new IllegalArgumentException("OFFLINE engine does not support OnlineColumnarGenerateRequest");
             }
@@ -228,6 +252,7 @@ public final class FeatureDagEngine {
         ExecutionObservation observation = startObservation(
                 request.executionId(), 1, request.candidateCount(), 0);
         try {
+            rejectLegacyOnlineTaskLayout(request.executionId());
             if (environment != ExecutionEnvironment.ONLINE) {
                 throw new IllegalArgumentException("OFFLINE engine does not support OnlineColumnarGenerateRequest");
             }
@@ -318,12 +343,38 @@ public final class FeatureDagEngine {
         ExecutionObservation observation = startObservation(
                 request.executionId(), request.groups().size(), candidateCount, 0);
         try {
+            rejectLegacyOnlineTaskLayout(request.executionId());
             if (environment != ExecutionEnvironment.ONLINE) {
                 throw new FeatureGenerationException(
                         "OFFLINE engine does not support OnlineBatchGenerateRequest",
                         planId, request.executionId(), null, null);
             }
             return generateOnlineBatch(request, observation);
+        } catch (FeatureGenerationException error) {
+            markFailure(observation, error);
+            throw error;
+        } catch (RuntimeException error) {
+            markFailure(observation, error);
+            throw generationFailure(request.executionId(), error);
+        } finally {
+            publishObservation(observation);
+        }
+    }
+
+    /** Hierarchical online request; one physical traversal serves groups, tasks and candidates. */
+    public OnlineTaskBatchGenerateResult generateTaskBatch(OnlineTaskBatchGenerateRequest request) {
+        Objects.requireNonNull(request, "request");
+        int taskCount = request.groups().stream().mapToInt(group -> group.tasks().size()).sum();
+        int candidateCount = request.groups().stream().flatMap(group -> group.tasks().stream())
+                .mapToInt(task -> task.candidates().size()).sum();
+        ExecutionObservation observation = startObservation(request.executionId(), request.groups().size(),
+                taskCount, candidateCount, 0);
+        try {
+            if (environment != ExecutionEnvironment.ONLINE) {
+                throw new FeatureGenerationException("OFFLINE engine does not support OnlineTaskBatchGenerateRequest",
+                        planId, request.executionId(), null, null);
+            }
+            return generateOnlineTaskBatch(request, observation);
         } catch (FeatureGenerationException error) {
             markFailure(observation, error);
             throw error;
@@ -347,11 +398,12 @@ public final class FeatureDagEngine {
      */
     public Set<String> requiredInputNames() { return requiredInputNames; }
 
-    /** 在线 sharedValues 使用的源输入键（不含 ITEM 域）；返回不可变集合。 */
+    /** 在线 sharedValues 使用的源输入键（USER/SCENE）；返回不可变集合。 */
     public Set<String> requiredSharedInputNames() { return requiredSharedInputNames; }
 
     /** 在线每个 candidate 使用的源输入键（包含 ITEM 域）；返回不可变集合。 */
     public Set<String> requiredCandidateInputNames() { return requiredCandidateInputNames; }
+    public Set<String> requiredTaskInputNames() { return requiredTaskInputNames; }
 
     /** 返回初始化后不可变的逻辑 DAG 文本，适合本地调测打印。 */
     public String describeLogicalDag() { return LogicalDagPrinter.print(logicalDag); }
@@ -533,46 +585,20 @@ public final class FeatureDagEngine {
                 try {
                     ValueHandle value = execution.feature(output.featureName());
                     FeatureOutputEncoder.OutputSpec outputSpec = outputEncoder.requireSpec(output.featureName());
-                    if (value instanceof RequestBatchValue batch) {
-                        if (batch.size() != groups.size()) {
-                            throw new IllegalStateException(
-                                    "Online request batch output size " + batch.size()
-                                            + " does not match group size " + groups.size());
-                        }
-                        for (int groupIndex = 0; groupIndex < batch.size(); groupIndex++) {
-                            sharedResults.get(groupIndex).put(
-                                    output.storeName(),
-                                    outputEncoder.encodeValue(
-                                            output.featureName(), batch.valueAt(groupIndex), outputSpec));
-                        }
-                    } else if (value instanceof CandidateBatchValue batch) {
-                        if (batch.size() != context.candidateCount()) {
-                            throw new IllegalStateException(
-                                    "Online candidate batch output size " + batch.size()
-                                            + " does not match candidate size "
-                                            + context.candidateCount());
-                        }
-                        for (int candidateIndex = 0;
-                                candidateIndex < batch.size();
-                                candidateIndex++) {
-                            // 用上下文保存的组边界把扁平候选结果还原为调用方传入的分组与组内顺序。
-                            int groupIndex = context.candidateGroupIndex(candidateIndex);
-                            int indexInGroup = context.candidateIndexInGroup(candidateIndex);
-                            candidateResults.get(groupIndex).get(indexInGroup).put(
-                                    output.storeName(),
-                                    outputEncoder.encodeValue(
-                                            output.featureName(), batch.valueAt(candidateIndex), outputSpec));
-                        }
-                    } else if (value instanceof CandidateVectorValue
-                            || value instanceof OfflineBatchValue) {
-                        throw new IllegalStateException(
-                                "Unexpected output handle for online batch: "
-                                        + value.getClass().getSimpleName());
-                    } else {
-                        List<?> encoded = outputEncoder.encode(output.featureName(), value, outputSpec);
-                        for (Map<String, List<?>> groupResult : sharedResults) {
-                            groupResult.put(output.storeName(), encoded);
-                        }
+                    switch (value) {
+                        case RequestBatchValue batch -> writeOutputColumn(output, outputSpec, batch.values(),
+                                groups.size(), sharedResults::get);
+                        case CandidateBatchValue batch -> writeOutputColumn(output, outputSpec, batch.values(),
+                                context.candidateCount(), i -> candidateResults.get(context.candidateGroupIndex(i))
+                                        .get(context.candidateIndexInGroup(i)));
+                        case ScalarValue scalar -> broadcastShared(output, outputSpec, scalar, sharedResults);
+                        case SequenceValue seq -> broadcastShared(output, outputSpec, seq, sharedResults);
+                        case ListSequenceValue seq -> broadcastShared(output, outputSpec, seq, sharedResults);
+                        case TaskBatchValue task -> throw unexpectedOnlineOutput(task);
+                        case CandidateVectorValue vector -> throw unexpectedOnlineOutput(vector);
+                        case OfflineBatchValue offline -> throw unexpectedOnlineOutput(offline);
+                        case IndexValue index -> throw unexpectedOnlineOutput(index);
+                        case FailedValueHandle failed -> throw unexpectedOnlineOutput(failed);
                     }
                 } catch (RuntimeException error) {
                     throw new FeatureGenerationException(
@@ -591,11 +617,202 @@ public final class FeatureDagEngine {
         });
     }
 
+    private OnlineTaskBatchGenerateResult generateOnlineTaskBatch(
+            OnlineTaskBatchGenerateRequest request, ExecutionObservation observation) {
+        List<OnlineTaskGroupInput> groups = request.groups();
+        List<String> groupIds = groups.stream().map(OnlineTaskGroupInput::executionId).toList();
+        List<Map<String, Object>> shared = measure(observation, ExecutionPhase.DECODE,
+                () -> decodeSharedValues(request, groups));
+        List<List<Map<String, Object>>> tasks = measure(observation, ExecutionPhase.DECODE,
+                () -> decodeTaskValues(request, groups));
+        List<List<List<Map<String, Object>>>> candidates = measure(observation, ExecutionPhase.DECODE,
+                () -> decodeCandidateValues(request, groups));
+        ExecutionContext context = measure(observation, ExecutionPhase.DECODE,
+                () -> ExecutionContext.onlineTaskBatchFromOwnedDecodedValues(
+                        request.executionId(), groupIds, shared,
+                        groups.stream().map(group -> group.tasks().stream().map(OnlineTaskInput::taskId).toList()).toList(),
+                        tasks, candidates));
+        attachContext(observation, context);
+        ExecutionResult execution = executeRuntime(context, observation);
+        return measure(observation, ExecutionPhase.ENCODE, () -> encodeOnlineTaskBatch(request, context, execution));
+    }
+
+    private List<List<Map<String, Object>>> decodeTaskValues(
+            OnlineTaskBatchGenerateRequest request, List<OnlineTaskGroupInput> groups) {
+        List<List<Map<String, Object>>> decoded = new ArrayList<>(groups.size());
+        for (int groupIndex = 0; groupIndex < groups.size(); groupIndex++) {
+            OnlineTaskGroupInput group = groups.get(groupIndex);
+            List<Map<String, Object>> groupValues = new ArrayList<>(group.tasks().size());
+            for (int taskIndex = 0; taskIndex < group.tasks().size(); taskIndex++) {
+                OnlineTaskInput task = group.tasks().get(taskIndex);
+                try {
+                    groupValues.add(inputDecoder.decodeOnlineTaskReadOnly(task.taskValues()));
+                } catch (RuntimeException error) {
+                    throw taskDecodeFailure(request, group, groupIndex, task, taskIndex, null, error);
+                }
+            }
+            decoded.add(Collections.unmodifiableList(groupValues));
+        }
+        return Collections.unmodifiableList(decoded);
+    }
+
+    private List<Map<String, Object>> decodeSharedValues(
+            OnlineTaskBatchGenerateRequest request, List<OnlineTaskGroupInput> groups) {
+        List<Map<String, Object>> decoded = new ArrayList<>(groups.size());
+        for (int groupIndex = 0; groupIndex < groups.size(); groupIndex++) {
+            OnlineTaskGroupInput group = groups.get(groupIndex);
+            try {
+                decoded.add(inputDecoder.decodeOnlineSharedReadOnly(group.sharedValues()));
+            } catch (RuntimeException error) {
+                throw new FeatureGenerationException(
+                        "Failed to decode online shared input (groupId=" + group.executionId()
+                                + ", groupIndex=" + groupIndex + "): " + error.getMessage(),
+                        planId, request.executionId(), null, error);
+            }
+        }
+        return Collections.unmodifiableList(decoded);
+    }
+
+    private List<List<List<Map<String, Object>>>> decodeCandidateValues(
+            OnlineTaskBatchGenerateRequest request, List<OnlineTaskGroupInput> groups) {
+        List<List<List<Map<String, Object>>>> decoded = new ArrayList<>(groups.size());
+        for (int groupIndex = 0; groupIndex < groups.size(); groupIndex++) {
+            OnlineTaskGroupInput group = groups.get(groupIndex);
+            List<List<Map<String, Object>>> groupValues = new ArrayList<>(group.tasks().size());
+            for (int taskIndex = 0; taskIndex < group.tasks().size(); taskIndex++) {
+                OnlineTaskInput task = group.tasks().get(taskIndex);
+                List<Map<String, Object>> taskValues = new ArrayList<>(task.candidates().size());
+                for (int candidateIndex = 0; candidateIndex < task.candidates().size(); candidateIndex++) {
+                    try {
+                        taskValues.add(inputDecoder.decodeOnlineCandidateReadOnly(
+                                task.candidates().get(candidateIndex)));
+                    } catch (RuntimeException error) {
+                        throw taskDecodeFailure(request, group, groupIndex, task, taskIndex,
+                                candidateIndex, error);
+                    }
+                }
+                groupValues.add(Collections.unmodifiableList(taskValues));
+            }
+            decoded.add(Collections.unmodifiableList(groupValues));
+        }
+        return Collections.unmodifiableList(decoded);
+    }
+
+    private FeatureGenerationException taskDecodeFailure(
+            OnlineTaskBatchGenerateRequest request,
+            OnlineTaskGroupInput group,
+            int groupIndex,
+            OnlineTaskInput task,
+            int taskIndex,
+            Integer candidateIndex,
+            RuntimeException cause) {
+        String location = "groupId=" + group.executionId() + ", groupIndex=" + groupIndex
+                + ", taskId=" + task.taskId() + ", taskIndex=" + taskIndex;
+        if (candidateIndex != null) location += ", candidateIndex=" + candidateIndex;
+        return new FeatureGenerationException(
+                "Failed to decode online task input (" + location + "): " + cause.getMessage(),
+                planId, request.executionId(), null, cause);
+    }
+
+    private OnlineTaskBatchGenerateResult encodeOnlineTaskBatch(
+            OnlineTaskBatchGenerateRequest request, ExecutionContext context, ExecutionResult execution) {
+        var groups = emptyOutputRows(context.onlineGroupCount(), sharedOutputCapacity);
+        var tasks = emptyOutputRows(context.taskCount(), taskOutputCapacity);
+        List<List<Map<String, List<?>>>> candidates = new ArrayList<>(context.taskCount());
+        for (OnlineTaskGroupInput group : request.groups()) {
+            for (OnlineTaskInput task : group.tasks()) {
+                candidates.add(emptyOutputRows(task.candidates().size(), candidateOutputCapacity));
+            }
+        }
+
+        // C9/C10：每列只在自己的执行层编码一次，候选回填使用预建的归属下标。
+        for (FeatureOutputDescriptor output : outputs) {
+            try {
+                ValueHandle value = execution.feature(output.featureName());
+                FeatureOutputEncoder.OutputSpec spec = outputEncoder.requireSpec(output.featureName());
+                switch (value) {
+                    case RequestBatchValue batch -> writeOutputColumn(
+                            output, spec, batch.values(), groups.size(), groups::get);
+                    case TaskBatchValue batch -> writeOutputColumn(
+                            output, spec, batch.values(), tasks.size(), tasks::get);
+                    case CandidateBatchValue batch -> writeOutputColumn(
+                            output, spec, batch.values(), context.candidateCount(),
+                            i -> candidates.get(context.candidateTaskIndex(i)).get(context.candidateIndexInTask(i)));
+                    case ScalarValue scalar -> broadcastShared(output, spec, scalar, groups);
+                    case SequenceValue sequence -> broadcastShared(output, spec, sequence, groups);
+                    case ListSequenceValue sequence -> broadcastShared(output, spec, sequence, groups);
+                    case IndexValue index -> throw unexpectedOnlineOutput(index);
+                    case FailedValueHandle failed -> throw unexpectedOnlineOutput(failed);
+                    case CandidateVectorValue vector -> throw unexpectedOnlineOutput(vector);
+                    case OfflineBatchValue offline -> throw unexpectedOnlineOutput(offline);
+                }
+            } catch (RuntimeException error) {
+                throw new FeatureGenerationException(error.getMessage(), planId, request.executionId(),
+                        output.featureName(), error);
+            }
+        }
+        List<OnlineTaskGroupResult> result = new ArrayList<>(groups.size());
+        for (int g = 0; g < groups.size(); g++) {
+            int first = context.taskGroupStart(g);
+            int end = context.taskGroupEnd(g);
+            List<OnlineTaskResult> taskResults = new ArrayList<>(end - first);
+            for (int t = first; t < end; t++) {
+                taskResults.add(OnlineTaskResult.fromOwnedEncodedValues(
+                        request.groups().get(g).tasks().get(t - first).taskId(), tasks.get(t), candidates.get(t)));
+            }
+            result.add(OnlineTaskGroupResult.fromOwnedEncodedValues(
+                    request.groups().get(g).executionId(), groups.get(g), taskResults));
+        }
+        return new OnlineTaskBatchGenerateResult(request.executionId(), result);
+    }
+
+    private static List<Map<String, List<?>>> emptyOutputRows(int size, int capacity) {
+        List<Map<String, List<?>>> rows = new ArrayList<>(size);
+        for (int i = 0; i < size; i++) rows.add(new LinkedHashMap<>(capacity));
+        return rows;
+    }
+
+    private void writeOutputColumn(FeatureOutputDescriptor output, FeatureOutputEncoder.OutputSpec spec,
+                                   List<?> values, int size, IntFunction<Map<String, List<?>>> rowAt) {
+        if (values.size() != size) {
+            throw new IllegalStateException("Output " + output.featureName() + " has " + values.size()
+                    + " rows, expected " + size);
+        }
+        for (int i = 0; i < size; i++) {
+            rowAt.apply(i).put(output.storeName(), outputEncoder.encodeValue(output.featureName(), values.get(i), spec));
+        }
+    }
+
+    private void broadcastShared(FeatureOutputDescriptor output, FeatureOutputEncoder.OutputSpec spec,
+                                 ValueHandle handle, List<Map<String, List<?>>> groups) {
+        List<?> encoded = outputEncoder.encode(output.featureName(), handle, spec);
+        for (var row : groups) row.put(output.storeName(), encoded);
+    }
+
+    private static IllegalStateException unexpectedOnlineOutput(ValueHandle value) {
+        return new IllegalStateException("Unexpected online batch output: " + value.getClass().getSimpleName());
+    }
+
+    private void rejectLegacyOnlineTaskLayout(String executionId) {
+        if (requiresTaskLayout) throw legacyOnlineTaskLayout(executionId);
+    }
+
+    private FeatureGenerationException legacyOnlineTaskLayout(String executionId) {
+        return new FeatureGenerationException(
+                "Online feature graph contains TASK-scoped values; use generateTaskBatch",
+                planId, executionId, null, null);
+    }
+
     private ExecutionObservation startObservation(
             String executionId,
             int groupCount,
             int candidateCount,
             int offlineRowCount) {
+        return startObservation(executionId, groupCount, 0, candidateCount, offlineRowCount);
+    }
+
+    private ExecutionObservation startObservation(
+            String executionId, int groupCount, int taskCount, int candidateCount, int offlineRowCount) {
         // NOOP 或完全关闭采集时不分配请求级观测对象，核心执行路径只多一次空判断。
         if (runtimeObserver == RuntimeObserver.NOOP) return null;
         ObservabilityOptions options = observabilityController.options();
@@ -603,6 +820,7 @@ public final class FeatureDagEngine {
         return new ExecutionObservation(
                 executionId,
                 groupCount,
+                taskCount,
                 candidateCount,
                 offlineRowCount,
                 options,
@@ -820,6 +1038,7 @@ public final class FeatureDagEngine {
     private static final class ExecutionObservation {
         private final String executionId;
         private final int groupCount;
+        private final int taskCount;
         private final int candidateCount;
         private final int offlineRowCount;
         private final ObservabilityOptions options;
@@ -835,12 +1054,14 @@ public final class FeatureDagEngine {
         private ExecutionObservation(
                 String executionId,
                 int groupCount,
+                int taskCount,
                 int candidateCount,
                 int offlineRowCount,
                 ObservabilityOptions options,
                 boolean sampled) {
             this.executionId = executionId;
             this.groupCount = groupCount;
+            this.taskCount = taskCount;
             this.candidateCount = candidateCount;
             this.offlineRowCount = offlineRowCount;
             this.options = options;
@@ -954,6 +1175,7 @@ public final class FeatureDagEngine {
                     runtimeDurationNanos,
                     encodeDurationNanos,
                     groupCount,
+                    taskCount,
                     candidateCount,
                     offlineRowCount,
                     sequenceMetrics.count,
@@ -986,6 +1208,10 @@ public final class FeatureDagEngine {
                 return;
             }
             if (value instanceof RequestBatchValue batch) {
+                batch.values().forEach(element -> collectSequenceMetrics(element, metrics));
+                return;
+            }
+            if (value instanceof TaskBatchValue batch) {
                 batch.values().forEach(element -> collectSequenceMetrics(element, metrics));
                 return;
             }

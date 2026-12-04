@@ -28,11 +28,19 @@ public final class ExecutionContext {
     private final List<Map<String, Object>> onlineSharedGroups;
     private final int[] candidateGroupOffsets;
     private final int[] candidateGroupIndexes;
+    private List<Map<String, Object>> tasks;
+    private List<String> taskIds;
+    private int[] taskGroupOffsets;
+    private int[] taskGroupIndexes;
+    private int[] candidateTaskIndexes;
+    private int[] candidateTaskOffsets;
+    private boolean taskBatch;
     private final boolean onlineBatch;
     private final Map<String, ValueHandle> resultSlots = new LinkedHashMap<>();
     private final RuntimeCache runtimeCache = new RuntimeCache();
     private final Map<String, RuntimeNodeState> nodeStates = new LinkedHashMap<>();
     private static final Object NO_BATCH_FAILURE = new Object();
+    private static final int[] EMPTY_INT_ARRAY = new int[0];
     // 只在当前请求存活，以 identity 为键，避免 record.hashCode 遍历整个向量。
     private IdentityHashMap<ValueHandle, Object> batchFailureChecks;
 
@@ -103,6 +111,13 @@ public final class ExecutionContext {
         this.onlineBatch = onlineBatch;
         validateOnlineBatchLayout();
         this.candidateGroupIndexes = buildCandidateGroupIndexes();
+        this.tasks = List.of();
+        this.taskIds = List.of();
+        this.taskGroupOffsets = new int[] {0};
+        this.taskGroupIndexes = EMPTY_INT_ARRAY;
+        this.candidateTaskIndexes = EMPTY_INT_ARRAY;
+        this.candidateTaskOffsets = EMPTY_INT_ARRAY;
+        this.taskBatch = false;
     }
 
     private static Map<String, Object> freezeInputMap(Map<String, Object> values, boolean owned) {
@@ -142,12 +157,19 @@ public final class ExecutionContext {
 
     /** 顶层批元素不可变；逐个值句柄只扫描一次，不能依赖算子纯度推断成功。 */
     EvaluationFailure firstBatchFailure(ValueHandle handle) {
-        List<?> values;
-        if (handle instanceof CandidateVectorValue vector) values = vector.values();
-        else if (handle instanceof OfflineBatchValue batch) values = batch.values();
-        else if (handle instanceof RequestBatchValue batch) values = batch.values();
-        else if (handle instanceof CandidateBatchValue batch) values = batch.values();
-        else return null;
+        List<?> values = switch (handle) {
+            case CandidateVectorValue vector -> vector.values();
+            case OfflineBatchValue batch -> batch.values();
+            case RequestBatchValue batch -> batch.values();
+            case CandidateBatchValue batch -> batch.values();
+            case TaskBatchValue batch -> batch.values();
+            case ScalarValue scalar -> null;
+            case SequenceValue sequence -> null;
+            case IndexValue index -> null;
+            case FailedValueHandle failed -> null;
+            case ListSequenceValue sequence -> null;
+        };
+        if (values == null) return null;
         if (batchFailureChecks == null) batchFailureChecks = new IdentityHashMap<>();
         Object checked = batchFailureChecks.get(handle);
         if (checked != null) {
@@ -240,6 +262,91 @@ public final class ExecutionContext {
                 groupExecutionIds, sharedGroups, offsets, true);
     }
 
+    /** Hierarchical online batch: groups contain tasks, and each task contains candidates. */
+    public static ExecutionContext onlineTaskBatch(
+            String batchExecutionId,
+            List<String> groupExecutionIds,
+            List<Map<String, Object>> sharedGroups,
+            List<List<String>> taskIds,
+            List<List<Map<String, Object>>> taskGroups,
+            List<List<List<Map<String, Object>>>> candidateGroups) {
+        return onlineTaskBatchInternal(batchExecutionId, groupExecutionIds, sharedGroups,
+                taskIds, taskGroups, candidateGroups, false);
+    }
+
+    /** Ownership-transfer variant for decoder-created maps. */
+    public static ExecutionContext onlineTaskBatchFromOwnedDecodedValues(
+            String batchExecutionId,
+            List<String> groupExecutionIds,
+            List<Map<String, Object>> sharedGroups,
+            List<List<String>> taskIds,
+            List<List<Map<String, Object>>> taskGroups,
+            List<List<List<Map<String, Object>>>> candidateGroups) {
+        return onlineTaskBatchInternal(batchExecutionId, groupExecutionIds, sharedGroups,
+                taskIds, taskGroups, candidateGroups, true);
+    }
+
+    private static ExecutionContext onlineTaskBatchInternal(
+            String id, List<String> groupIds, List<Map<String, Object>> shared,
+            List<List<String>> taskIds,
+            List<List<Map<String, Object>>> taskGroups,
+            List<List<List<Map<String, Object>>>> candidateGroups, boolean owned) {
+        Objects.requireNonNull(groupIds, "groupExecutionIds");
+        Objects.requireNonNull(shared, "sharedGroups");
+        Objects.requireNonNull(taskGroups, "taskGroups");
+        Objects.requireNonNull(taskIds, "taskIds");
+        Objects.requireNonNull(candidateGroups, "candidateGroups");
+        if (groupIds.size() != shared.size() || groupIds.size() != taskGroups.size()
+                || groupIds.size() != taskIds.size()
+                || groupIds.size() != candidateGroups.size()) {
+            throw new IllegalArgumentException("Online task batch group lists must have equal size");
+        }
+        List<Map<String, Object>> tasks = new ArrayList<>();
+        List<Map<String, Object>> candidates = new ArrayList<>();
+        int[] taskOffsets = new int[groupIds.size() + 1];
+        int[] candidateOffsets = new int[groupIds.size() + 1];
+        int candidateCount = 0;
+        for (List<List<Map<String, Object>>> group : candidateGroups) {
+            for (List<Map<String, Object>> task : group) candidateCount += task.size();
+        }
+        int[] candidateTask = new int[candidateCount];
+        int candidateCursor = 0;
+        int taskIndex = 0;
+        for (int g = 0; g < groupIds.size(); g++) {
+            List<Map<String, Object>> groupTasks = Objects.requireNonNull(taskGroups.get(g), "task group " + g);
+            List<String> groupTaskIds = Objects.requireNonNull(taskIds.get(g), "task ids " + g);
+            List<List<Map<String, Object>>> groupCandidates = Objects.requireNonNull(candidateGroups.get(g), "candidate group " + g);
+            if (groupTasks.size() != groupCandidates.size() || groupTasks.size() != groupTaskIds.size()) {
+                throw new IllegalArgumentException("Task and candidate lists must have equal size for group " + g);
+            }
+            for (int t = 0; t < groupTasks.size(); t++) {
+                tasks.add(groupTasks.get(t));
+                List<Map<String, Object>> taskCandidates = Objects.requireNonNull(groupCandidates.get(t), "candidates " + g + "/" + t);
+                for (Map<String, Object> candidate : taskCandidates) {
+                    candidates.add(candidate);
+                    candidateTask[candidateCursor++] = taskIndex;
+                }
+                taskIndex++;
+            }
+            taskOffsets[g + 1] = tasks.size();
+            candidateOffsets[g + 1] = candidates.size();
+        }
+        List<Map<String, Object>> flattenedShared = shared;
+        ExecutionContext context = new ExecutionContext(id, ExecutionEnvironment.ONLINE, Map.of(), candidates,
+                List.of(), false, groupIds, flattenedShared, candidateOffsets, true, owned);
+        context.tasks = tasks.stream().map(task -> freezeInputMap(task, owned)).toList();
+        List<String> flattenedTaskIds = new ArrayList<>();
+        for (List<String> group : taskIds) flattenedTaskIds.addAll(group);
+        context.taskIds = List.copyOf(flattenedTaskIds);
+        context.taskGroupOffsets = taskOffsets;
+        context.taskGroupIndexes = buildGroupIndexes(taskOffsets, tasks.size());
+        context.candidateTaskIndexes = candidateTask;
+        context.candidateTaskOffsets = buildTaskOffsets(context.candidateTaskIndexes, tasks.size());
+        context.taskBatch = true;
+        context.validateTaskBatchLayout();
+        return context;
+    }
+
     public String executionId() { return executionId; }
     public ExecutionEnvironment environment() { return environment; }
     public Map<String, Object> sharedSourceValues() { return sharedSourceValues; }
@@ -264,6 +371,22 @@ public final class ExecutionContext {
     public int candidateIndexInGroup(int candidateIndex) {
         int groupIndex = candidateGroupIndex(candidateIndex);
         return candidateIndex - candidateGroupOffsets[groupIndex];
+    }
+    public boolean isOnlineTaskBatch() { return taskBatch; }
+    public int taskCount() { return tasks.size(); }
+    public List<Map<String, Object>> tasks() { return tasks; }
+    public String taskId(int taskIndex) { return taskIds.get(taskIndex); }
+    public int taskGroupIndex(int taskIndex) { return taskGroupIndexes[taskIndex]; }
+    public int taskIndexInGroup(int taskIndex) {
+        int group = taskGroupIndex(taskIndex);
+        return taskIndex - taskGroupOffsets[group];
+    }
+    public int taskGroupStart(int groupIndex) { return taskGroupOffsets[groupIndex]; }
+    public int taskGroupEnd(int groupIndex) { return taskGroupOffsets[groupIndex + 1]; }
+    public int candidateTaskIndex(int candidateIndex) { return candidateTaskIndexes[candidateIndex]; }
+    public int candidateIndexInTask(int candidateIndex) {
+        int task = candidateTaskIndex(candidateIndex);
+        return candidateIndex - candidateTaskOffsets[task];
     }
     public Map<String, ValueHandle> resultSlots() { return resultSlots; }
 
@@ -317,6 +440,35 @@ public final class ExecutionContext {
                     groupIndex);
         }
         return indexes;
+    }
+
+    private static int[] buildGroupIndexes(int[] offsets, int count) {
+        int[] indexes = new int[count];
+        for (int group = 0; group + 1 < offsets.length; group++) {
+            Arrays.fill(indexes, offsets[group], offsets[group + 1], group);
+        }
+        return indexes;
+    }
+
+    private static int[] buildTaskOffsets(int[] candidateTasks, int taskCount) {
+        int[] offsets = new int[taskCount + 1];
+        for (int task : candidateTasks) {
+            if (task < 0 || task >= taskCount) throw new IllegalArgumentException("Invalid candidate task index");
+            offsets[task + 1]++;
+        }
+        for (int i = 1; i < offsets.length; i++) offsets[i] += offsets[i - 1];
+        return offsets;
+    }
+
+    private void validateTaskBatchLayout() {
+        if (taskGroupOffsets.length != onlineGroupExecutionIds.size() + 1
+                || taskGroupOffsets[0] != 0
+                || taskGroupOffsets[taskGroupOffsets.length - 1] != tasks.size()) {
+            throw new IllegalArgumentException("Invalid online task offsets");
+        }
+        if (candidateTaskIndexes.length != candidates.size()) {
+            throw new IllegalArgumentException("Candidate task mapping does not cover candidates");
+        }
     }
 
 }

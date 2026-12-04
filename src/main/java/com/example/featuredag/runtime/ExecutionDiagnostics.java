@@ -29,6 +29,7 @@ public record ExecutionDiagnostics(
         long runtimeDurationNanos,
         long encodeDurationNanos,
         int groupCount,
+        int taskCount,
         int candidateCount,
         int offlineRowCount,
         int sourceSequenceCount,
@@ -53,7 +54,7 @@ public record ExecutionDiagnostics(
                 || runtimeDurationNanos < 0 || encodeDurationNanos < 0) {
             throw new IllegalArgumentException("Execution durations must not be negative");
         }
-        if (groupCount < 0 || candidateCount < 0 || offlineRowCount < 0
+        if (groupCount < 0 || taskCount < 0 || candidateCount < 0 || offlineRowCount < 0
                 || sourceSequenceCount < 0 || sourceSequenceElementCount < 0
                 || maxSourceSequenceLength < 0
                 || physicalNodeCount < 0 || logicalNodeCount < 0
@@ -81,6 +82,24 @@ public record ExecutionDiagnostics(
             cacheStats = Collections.unmodifiableMap(copy);
         }
         nodes = List.copyOf(nodes);
+    }
+
+    /** Compatibility constructor for pre-TASK callers; legacy requests report zero tasks. */
+    public ExecutionDiagnostics(
+            String planId, String featureSetName, String version, String executionId,
+            ExecutionEnvironment environment, ExecutionStatus status, ExecutionPhase failurePhase,
+            String errorType, boolean sampled, boolean slow, ObservationDetailLevel detailLevel,
+            long totalDurationNanos, long decodeDurationNanos, long runtimeDurationNanos,
+            long encodeDurationNanos, int groupCount, int candidateCount, int offlineRowCount,
+            int sourceSequenceCount, long sourceSequenceElementCount, int maxSourceSequenceLength,
+            int physicalNodeCount, int logicalNodeCount, int fusedPhysicalNodeCount,
+            Map<CacheKind, CacheStats> cacheStats, List<NodeExecutionSnapshot> nodes) {
+        this(planId, featureSetName, version, executionId, environment, status, failurePhase,
+                errorType, sampled, slow, detailLevel, totalDurationNanos, decodeDurationNanos,
+                runtimeDurationNanos, encodeDurationNanos, groupCount, 0, candidateCount,
+                offlineRowCount, sourceSequenceCount, sourceSequenceElementCount,
+                maxSourceSequenceLength, physicalNodeCount, logicalNodeCount,
+                fusedPhysicalNodeCount, cacheStats, nodes);
     }
 
     public long cacheLookups() {

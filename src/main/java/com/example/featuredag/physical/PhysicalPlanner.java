@@ -263,13 +263,15 @@ public final class PhysicalPlanner {
     }
 
     /**
-     * C10：OFFLINE 固定为离线批；ONLINE 的 ITEM 依赖节点走候选批，其余走请求共享阶段。
+     * C10：离线按样本行执行；在线节点按其最细输入域对齐。
      */
     private static ExecutionStage stageFor(LogicalNode node, ExecutionEnvironment environment) {
         if (environment == ExecutionEnvironment.OFFLINE) return ExecutionStage.OFFLINE_BATCH;
-        return node.entityScopes().contains(EntityScope.ITEM)
-                ? ExecutionStage.CANDIDATE_BATCH
-                : ExecutionStage.REQUEST_SHARED;
+        return switch (EntityScope.onlineLevel(node.entityScopes())) {
+            case CANDIDATE -> ExecutionStage.CANDIDATE_BATCH;
+            case TASK -> ExecutionStage.TASK_BATCH;
+            case REQUEST -> ExecutionStage.REQUEST_SHARED;
+        };
     }
 
     /**

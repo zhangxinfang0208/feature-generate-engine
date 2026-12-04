@@ -297,8 +297,8 @@ public final class SequenceKeyCountExecutor implements PhysicalExecutor {
     private static Object requestValue(ValueHandle handle, int groupIndex) {
         // 序列输入允许请求批或全批广播值，禁止误用候选/离线句柄破坏“一组一序列”的前提。
         if (handle instanceof RequestBatchValue batch) return batch.valueAt(groupIndex);
-        if (handle instanceof CandidateBatchValue || handle instanceof CandidateVectorValue
-                || handle instanceof OfflineBatchValue) {
+        if (handle instanceof TaskBatchValue || handle instanceof CandidateBatchValue
+                || handle instanceof CandidateVectorValue || handle instanceof OfflineBatchValue) {
             throw new IllegalArgumentException(
                     "Sequence input must be request-scoped in online batch execution");
         }
@@ -312,7 +312,7 @@ public final class SequenceKeyCountExecutor implements PhysicalExecutor {
         // key 通常来自 CandidateBatchValue；请求级或标量 key 也可按组/全批广播。
         if (handle instanceof CandidateBatchValue batch) return batch.valueAt(candidateIndex);
         if (handle instanceof RequestBatchValue batch) return batch.valueAt(groupIndex);
-        if (handle instanceof CandidateVectorValue || handle instanceof OfflineBatchValue) {
+        if (handle instanceof TaskBatchValue || handle instanceof CandidateVectorValue || handle instanceof OfflineBatchValue) {
             throw new IllegalArgumentException(
                     "Candidate input has incompatible runtime value handle");
         }
@@ -365,8 +365,15 @@ public final class SequenceKeyCountExecutor implements PhysicalExecutor {
             int candidateIndex) {
         if (!context.isOnlineBatch()) return "candidate " + candidateIndex;
         int groupIndex = context.candidateGroupIndex(candidateIndex);
+        if (!context.isOnlineTaskBatch()) {
+            return "online batch group " + groupIndex + " ("
+                    + context.onlineGroupExecutionId(groupIndex) + "), candidate "
+                    + context.candidateIndexInGroup(candidateIndex);
+        }
+        int taskIndex = context.candidateTaskIndex(candidateIndex);
         return "online batch group " + groupIndex + " ("
-                + context.onlineGroupExecutionId(groupIndex) + "), candidate "
-                + context.candidateIndexInGroup(candidateIndex);
+                + context.onlineGroupExecutionId(groupIndex) + "), task "
+                + context.taskId(taskIndex) + " [" + context.taskIndexInGroup(taskIndex)
+                + "], candidate " + context.candidateIndexInTask(candidateIndex);
     }
 }

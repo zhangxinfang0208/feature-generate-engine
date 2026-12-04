@@ -4,5 +4,6 @@ package com.example.featuredag.operator;
 public enum BatchDomain {
     OFFLINE_ROW,
     ONLINE_REQUEST,
+    ONLINE_TASK,
     ONLINE_CANDIDATE
 }

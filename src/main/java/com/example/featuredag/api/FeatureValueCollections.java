@@ -10,6 +10,46 @@ import java.util.Objects;
 final class FeatureValueCollections {
     private FeatureValueCollections() {}
 
+    static String requireId(String value, String name) {
+        Objects.requireNonNull(value, name);
+        if (value.isBlank()) throw new IllegalArgumentException(name + " must not be blank");
+        return value;
+    }
+
+    static Map<String, List<?>> snapshotFeatureMap(Map<String, ? extends List<?>> values) {
+        Objects.requireNonNull(values, "feature values");
+        Map<String, List<?>> copy = new LinkedHashMap<>(FeatureValueCollections.mapCapacity(values.size()));
+        values.forEach((name, list) -> copy.put(Objects.requireNonNull(name, "feature name"),
+                snapshotList(Objects.requireNonNull(list, "feature values"))));
+        return Collections.unmodifiableMap(copy);
+    }
+
+    private static List<?> snapshotList(List<?> values) {
+        List<Object> copy = new ArrayList<>(values.size());
+        for (Object value : values) copy.add(snapshotValue(value));
+        return Collections.unmodifiableList(copy);
+    }
+
+    private static Object snapshotValue(Object value) {
+        if (value instanceof List<?> list) return snapshotList(list);
+        if (value instanceof Map<?, ?> map) {
+            Map<Object, Object> copy = new LinkedHashMap<>(FeatureValueCollections.mapCapacity(map.size()));
+            map.forEach((key, nested) -> copy.put(key, snapshotValue(nested)));
+            return Collections.unmodifiableMap(copy);
+        }
+        return value;
+    }
+
+    static List<Map<String, List<?>>> snapshotRows(
+            List<? extends Map<String, ? extends List<?>>> rows) {
+        return rows.stream().map(FeatureValueCollections::snapshotFeatureMap).toList();
+    }
+
+    static List<Map<String, List<?>>> freezeOwnedRows(List<Map<String, List<?>>> rows) {
+        rows.replaceAll(Collections::unmodifiableMap);
+        return Collections.unmodifiableList(rows);
+    }
+
     static List<?> immutableList(List<?> values) {
         Objects.requireNonNull(values, "feature values");
         return Collections.unmodifiableList(new ArrayList<>(values));

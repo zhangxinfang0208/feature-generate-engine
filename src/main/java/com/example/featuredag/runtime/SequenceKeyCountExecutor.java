@@ -61,11 +61,17 @@ public final class SequenceKeyCountExecutor implements PhysicalExecutor {
                     node, context, state, keyDomain, provider, sequenceHandle, keyHandle);
         }
 
+        MissingRows missing = context.missingRows(node.outputSlot());
         Object sequenceRaw = sequenceHandle.raw();
         EvaluationFailure sequenceFailure = inheritedFailure(sequenceRaw);
         if (sequenceFailure != null) {
-            return new CandidateVectorValue(repeatedFailure(
-                    context.candidateCount(), sequenceFailure));
+            List<Object> failures = repeatedFailure(context.candidateCount(), sequenceFailure);
+            if (missing != null) {
+                for (int row = 0; row < failures.size(); row++) {
+                    if (missing.contains(row)) failures.set(row, null);
+                }
+            }
+            return new CandidateVectorValue(failures);
         }
         if (!(sequenceRaw instanceof SequenceValue sequence)) {
             throw new IllegalArgumentException("First input must be SequenceValue");
@@ -79,6 +85,7 @@ public final class SequenceKeyCountExecutor implements PhysicalExecutor {
                 java.util.Collections.nCopies(rawKeys.size(), null));
         Set<Object> uniqueKeys = new LinkedHashSet<>();
         for (int candidateIndex = 0; candidateIndex < rawKeys.size(); candidateIndex++) {
+            if (missing != null && missing.contains(candidateIndex)) continue;
             Object rawKey = rawKeys.get(candidateIndex);
             EvaluationFailure inherited = inheritedFailure(rawKey);
             if (inherited != null) {
@@ -177,17 +184,18 @@ public final class SequenceKeyCountExecutor implements PhysicalExecutor {
         List<Object> result = new ArrayList<>(
                 java.util.Collections.nCopies(context.candidateCount(), null));
         int totalUniqueKeys = 0;
+        MissingRows missing = context.missingRows(node.outputSlot());
         // 每个组拥有独立共享序列和候选区间，缓存 key 也带 groupIndex，组间不会错误复用。
         for (int groupIndex = 0; groupIndex < context.onlineGroupCount(); groupIndex++) {
-            Object sequenceRaw = requestValue(sequenceHandle, groupIndex);
             int start = context.candidateGroupStart(groupIndex);
             int end = context.candidateGroupEnd(groupIndex);
             // 零候选组不产生输出元素，但仍保持 offsets 对后续组的正确定位。
-            if (start == end) continue;
+            if (start == end || (missing != null && missing.covers(start, end))) continue;
+            Object sequenceRaw = requestValue(sequenceHandle, groupIndex);
             EvaluationFailure sequenceFailure = inheritedFailure(sequenceRaw);
             if (sequenceFailure != null) {
                 for (int candidateIndex = start; candidateIndex < end; candidateIndex++) {
-                    result.set(candidateIndex, sequenceFailure);
+                    if (missing == null || !missing.contains(candidateIndex)) result.set(candidateIndex, sequenceFailure);
                 }
                 continue;
             }
@@ -202,6 +210,7 @@ public final class SequenceKeyCountExecutor implements PhysicalExecutor {
             boolean[] healthyKeys = new boolean[end - start];
             Set<Object> uniqueKeys = new LinkedHashSet<>();
             for (int candidateIndex = start; candidateIndex < end; candidateIndex++) {
+                if (missing != null && missing.contains(candidateIndex)) continue;
                 Object rawKey = candidateValue(keyHandle, candidateIndex, groupIndex);
                 EvaluationFailure inherited = inheritedFailure(rawKey);
                 if (inherited != null) {

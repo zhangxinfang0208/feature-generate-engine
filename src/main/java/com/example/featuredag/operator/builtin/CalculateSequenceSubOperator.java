@@ -51,6 +51,6 @@ public final class CalculateSequenceSubOperator extends AbstractBuiltinOperator 
                         name() + " failed at sequence index " + index + ": " + error.getMessage(), error);
             }
         }
-        return OperatorSupport.immutableList(result);
+        return OperatorSupport.freezeOwnedList(result);
     }
 }

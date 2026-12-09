@@ -84,6 +84,6 @@ public final class HitOperator extends AbstractBuiltinOperator {
             }
             if (keys.contains(eventKey)) result.add(event);
         }
-        return OperatorSupport.immutableList(result);
+        return OperatorSupport.freezeOwnedList(result);
     }
 }

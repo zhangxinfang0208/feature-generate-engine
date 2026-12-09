@@ -97,7 +97,7 @@ public final class DiscreteOperator extends AbstractBuiltinOperator {
             boundaries.add(current);
             previous = current;
         }
-        return OperatorSupport.immutableList(boundaries);
+        return OperatorSupport.freezeOwnedList(boundaries);
     }
 
     private static int bucket(BigDecimal value, List<BigDecimal> boundaries) {

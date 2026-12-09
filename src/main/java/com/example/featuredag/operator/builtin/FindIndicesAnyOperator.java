@@ -81,7 +81,7 @@ public final class FindIndicesAnyOperator extends AbstractBuiltinOperator
                 if (index == null && hasMinimumSharedRun(
                         call, rowIndex, groupIndex, source)) {
                     // 在线候选行按 group 连续排列；只有实际观察到复用才承担建索引成本。
-                    index = buildIndex(source, sourceSize);
+                    index = OperatorSupport.buildPositionIndex(source, sourceSize, name());
                     if (groupIndexes == null) {
                         groupIndexes = new IdentityHashMap<Object, Map<Object, List<Integer>>>();
                         indexes.put(Integer.valueOf(groupIndex), groupIndexes);
@@ -159,7 +159,7 @@ public final class FindIndicesAnyOperator extends AbstractBuiltinOperator
                     source, index, name(), "sequence");
             if (targets.contains(value)) result.add(Integer.valueOf(index));
         }
-        return OperatorSupport.immutableList(result);
+        return OperatorSupport.freezeOwnedList(result);
     }
 
     private List<Integer> find(
@@ -196,26 +196,6 @@ public final class FindIndicesAnyOperator extends AbstractBuiltinOperator
         }
         // 各 value 的位置列表内部已有序；多目标合并后重新排序以恢复源序列顺序。
         Collections.sort(result);
-        return OperatorSupport.immutableList(result);
-    }
-
-    private Map<Object, List<Integer>> buildIndex(Object source, int sourceSize) {
-        Map<Object, List<Integer>> mutable = new LinkedHashMap<Object, List<Integer>>();
-        for (int index = 0; index < sourceSize; index++) {
-            Object value = OperatorSupport.sequenceElementAt(
-                    source, index, name(), "sequence");
-            List<Integer> positions = mutable.get(value);
-            if (positions == null) {
-                positions = new ArrayList<Integer>();
-                mutable.put(value, positions);
-            }
-            positions.add(Integer.valueOf(index));
-        }
-
-        Map<Object, List<Integer>> result = new LinkedHashMap<Object, List<Integer>>();
-        for (Map.Entry<Object, List<Integer>> entry : mutable.entrySet()) {
-            result.put(entry.getKey(), OperatorSupport.immutableList(entry.getValue()));
-        }
-        return Collections.unmodifiableMap(result);
+        return OperatorSupport.freezeOwnedList(result);
     }
 }

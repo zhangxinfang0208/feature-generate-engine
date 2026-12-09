@@ -44,6 +44,6 @@ public final class CompareGreaterOperator extends AbstractBuiltinOperator {
                 result.add(index);
             }
         }
-        return OperatorSupport.immutableList(result);
+        return OperatorSupport.freezeOwnedList(result);
     }
 }

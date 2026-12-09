@@ -73,6 +73,6 @@ public final class ListConcatOperator extends AbstractBuiltinOperator {
             }
             result.add(String.valueOf(element) + delimiter + String.valueOf(suffix));
         }
-        return OperatorSupport.immutableList(result);
+        return OperatorSupport.freezeOwnedList(result);
     }
 }

@@ -117,6 +117,6 @@ public final class GroupCountConcatOperator extends AbstractBuiltinOperator {
         for (Map.Entry<Object, Integer> entry : ordered) {
             result.add(String.valueOf(entry.getKey()) + delimiter + entry.getValue());
         }
-        return OperatorSupport.immutableList(result);
+        return OperatorSupport.freezeOwnedList(result);
     }
 }

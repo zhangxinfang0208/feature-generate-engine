@@ -66,6 +66,6 @@ public final class ConcatSequenceOperator extends AbstractBuiltinOperator {
                 result.add(value);
             }
         }
-        return OperatorSupport.immutableList(result);
+        return OperatorSupport.freezeOwnedList(result);
     }
 }

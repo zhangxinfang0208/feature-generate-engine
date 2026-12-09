@@ -60,7 +60,7 @@ public final class IntersectionOperator extends AbstractBuiltinOperator {
             kind = validateKind(value, kind);
             if (remaining.remove(key(value))) result.add(value);
         }
-        return OperatorSupport.immutableList(result);
+        return OperatorSupport.freezeOwnedList(result);
     }
 
     private static Class<?> validateKind(Object value, Class<?> previous) {

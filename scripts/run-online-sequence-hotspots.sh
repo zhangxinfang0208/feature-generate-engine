@@ -28,7 +28,7 @@ build "$baseline" main
 build "$head_tree" head
 
 for round in 1 2 3; do
-    for scenario in CLEAN MISSING50 INVALID50; do
+    for scenario in CLEAN MISSING50 INVALID50 HIT_CLEAN HIT_MISSING50; do
         versions=(main head)
         if [[ "$round" == 2 || ( "$scenario" == MISSING50 && "$round" == 1 ) ]]; then
             versions=(head main)

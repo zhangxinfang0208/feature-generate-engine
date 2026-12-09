@@ -51,7 +51,7 @@ public final class AppendOperator extends AbstractBuiltinOperator {
         appendArgument(result, left, "left");
         appendArgument(result, right, "right");
         normalizeCompatibleRuntimeTypes(result);
-        return OperatorSupport.immutableList(result);
+        return OperatorSupport.freezeOwnedList(result);
     }
 
     private static void normalizeCompatibleRuntimeTypes(List<Object> values) {

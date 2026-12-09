@@ -37,7 +37,16 @@ public final class OnlineSequenceHotspotBenchmark {
                "expression":"%s","dft":"fallback","output_policy":"OUTPUT"}]}
             """.formatted(EXPRESSION.replace("IDX", SELECT));
 
-    private enum Scenario { CLEAN, MISSING50, INVALID50 }
+    private static final String HIT_CONFIG = """
+            {"feature_set_name":"hit_flags","version":"1","features":[
+              {"definition_type":"BASE","name":"tags","type":"INT","value_shape":"SEQUENCE","entity_scopes":["USER"]},
+              {"definition_type":"BASE","name":"a","type":"INT","entity_scopes":["ITEM"]},
+              {"definition_type":"BASE","name":"b","type":"INT","entity_scopes":["ITEM"]},
+              {"definition_type":"DERIVED","name":"out","type":"STRING","dft":"fallback","output_policy":"OUTPUT",
+               "expression":"concat(min(get_seq_length(find_indices(tags,a)),1),min(get_seq_length(find_indices(tags,b)),1),{\\"delimiter\\":\\"_\\"})"}]}
+            """;
+
+    private enum Scenario { CLEAN, MISSING50, INVALID50, HIT_CLEAN, HIT_MISSING50 }
 
     private record Fixture(OnlineBatchGenerateRequest request, List<List<String>> expected) {}
 
@@ -90,6 +99,30 @@ public final class OnlineSequenceHotspotBenchmark {
         return new Fixture(new OnlineBatchGenerateRequest("request-" + seed, groups), expected);
     }
 
+    private static Fixture hitFixture(boolean missing, int seed) {
+        List<Integer> tags = new ArrayList<>();
+        for (int i = 0; i < HISTORY; i++) tags.add(i % 220);
+        List<OnlineRequestGroup> groups = new ArrayList<>();
+        List<List<String>> expected = new ArrayList<>();
+        for (int g = 0; g < GROUPS; g++) {
+            List<Map<String, List<?>>> items = new ArrayList<>();
+            for (int j = 0; j < ITEMS; j++) {
+                int row = g * ITEMS + j + seed;
+                int a = row % 270;
+                int b = (row * 17) % 270;
+                if (missing && row % 2 == 0) {
+                    items.add(Map.of("b", List.of(b)));
+                    expected.add(List.of("fallback"));
+                } else {
+                    items.add(Map.of("a", List.of(a), "b", List.of(b)));
+                    expected.add(List.of((tags.contains(a) ? "1" : "0") + "_" + (tags.contains(b) ? "1" : "0")));
+                }
+            }
+            groups.add(new OnlineRequestGroup("task-" + g, Map.of("tags", tags), items));
+        }
+        return new Fixture(new OnlineBatchGenerateRequest("hit-" + seed, groups), expected);
+    }
+
     private static void verify(Fixture fixture, OnlineBatchGenerateResult result) {
         if (result.groupResults().size() != GROUPS) throw new AssertionError("group count");
         for (int g = 0; g < GROUPS; g++) {
@@ -110,11 +143,13 @@ public final class OnlineSequenceHotspotBenchmark {
         int warmupSeconds = Integer.parseInt(args[1]);
         int requests = Integer.parseInt(args[2]);
         if (warmupSeconds < 0 || requests < 1) throw new IllegalArgumentException("invalid run length");
-        var engine = FeatureDagEngine.init(CONFIG, InitOptions.builder().environment(ExecutionEnvironment.ONLINE)
+        boolean hit = scenario == Scenario.HIT_CLEAN || scenario == Scenario.HIT_MISSING50;
+        var engine = FeatureDagEngine.init(hit ? HIT_CONFIG : CONFIG,
+                InitOptions.builder().environment(ExecutionEnvironment.ONLINE)
                 .propagateMissingInputs(true).targetFeatures(Set.of("out")).build());
         var pool = new ArrayList<Fixture>();
         for (int seed = 0; seed < 4; seed++) {
-            var fixture = fixture(scenario, seed);
+            var fixture = hit ? hitFixture(scenario == Scenario.HIT_MISSING50, seed) : fixture(scenario, seed);
             verify(fixture, engine.generateBatch(fixture.request()));
             pool.add(fixture);
         }

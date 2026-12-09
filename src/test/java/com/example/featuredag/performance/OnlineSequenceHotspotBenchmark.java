@@ -1,0 +1,142 @@
+package com.example.featuredag.performance;
+
+import com.example.featuredag.api.FeatureDagEngine;
+import com.example.featuredag.api.InitOptions;
+import com.example.featuredag.api.OnlineBatchGenerateRequest;
+import com.example.featuredag.api.OnlineBatchGenerateResult;
+import com.example.featuredag.api.OnlineRequestGroup;
+import com.example.featuredag.physical.ExecutionEnvironment;
+import com.sun.management.ThreadMXBean;
+
+import java.lang.management.ManagementFactory;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/** Grouped online generateBatch benchmark. Inputs and the independent output oracle are outside timing. */
+public final class OnlineSequenceHotspotBenchmark {
+    private static final int GROUPS = 4;
+    private static final int ITEMS = 75;
+    private static final int HISTORY = 365;
+    private static final long NOW = 1_795_900_000L;
+    private static final String SELECT = "find_indices(tags,to_bigint(item_tag))";
+    private static final String EXPRESSION = "zip_concat(zip_concat(to_bigint(slice_by_indices(ids,IDX)),"
+            + "slice_by_indices(tags,IDX)),calc_delta_seq(slice_by_indices(times,IDX),div(now_ms,1000),"
+            + "{\\\"divisor\\\":3600,\\\"need_ceil\\\":1}))";
+    private static final String CONFIG = """
+            {"feature_set_name":"sequence_hotspots","version":"1","features":[
+              {"definition_type":"BASE","name":"tags","type":"BIGINT","value_shape":"SEQUENCE","entity_scopes":["USER"]},
+              {"definition_type":"BASE","name":"ids","type":"BIGINT","value_shape":"SEQUENCE","entity_scopes":["USER"]},
+              {"definition_type":"BASE","name":"times","type":"DOUBLE","value_shape":"SEQUENCE","entity_scopes":["USER"]},
+              {"definition_type":"BASE","name":"now_ms","type":"BIGINT","entity_scopes":["SCENE"]},
+              {"definition_type":"BASE","name":"item_tag","type":"STRING","entity_scopes":["ITEM"]},
+              {"definition_type":"DERIVED","name":"out","type":"STRING","value_shape":"SEQUENCE",
+               "expression":"%s","dft":"fallback","output_policy":"OUTPUT"}]}
+            """.formatted(EXPRESSION.replace("IDX", SELECT));
+
+    private enum Scenario { CLEAN, MISSING50, INVALID50 }
+
+    private record Fixture(OnlineBatchGenerateRequest request, List<List<String>> expected) {}
+
+    // Query tags 0, 1, 2 and 3 have respectively 0, 1, 2 and 16 matches.
+    private static long historyTag(int i) {
+        if (i == 0) return 1;
+        if (i < 3) return 2;
+        if (i < 19) return 3;
+        return 1000L + i;
+    }
+
+    private static Fixture fixture(Scenario scenario, int seed) {
+        List<Long> tags = new ArrayList<>(), ids = new ArrayList<>();
+        List<Double> times = new ArrayList<>();
+        for (int i = 0; i < HISTORY; i++) {
+            tags.add(historyTag(i));
+            ids.add(8_000_000_000L + seed * HISTORY + i);
+            times.add((double) (NOW - i * 901 - seed));
+        }
+        List<OnlineRequestGroup> groups = new ArrayList<>();
+        List<List<String>> expected = new ArrayList<>();
+        for (int g = 0; g < GROUPS; g++) {
+            long now = NOW + g * 3600L;
+            Map<String, List<?>> shared = Map.of("tags", tags, "ids", ids, "times", times,
+                    "now_ms", List.of(now * 1000));
+            List<Map<String, List<?>>> items = new ArrayList<>();
+            for (int j = 0; j < ITEMS; j++) {
+                int row = g * ITEMS + j;
+                int tag = (row + seed) % 4;
+                boolean bad = scenario != Scenario.CLEAN && ((row / 4 + row % 4 + seed) % 2 == 0);
+                if (bad && scenario == Scenario.MISSING50) {
+                    items.add(Map.of());
+                } else {
+                    items.add(Map.of("item_tag", List.of(bad ? "bad-ts" : Integer.toString(tag))));
+                }
+                List<String> values = new ArrayList<>();
+                if (bad) {
+                    values.add("fallback");
+                } else {
+                    for (int i = 0; i < HISTORY; i++) {
+                        if (tags.get(i) == tag) {
+                            values.add(ids.get(i) + "#" + tag + "#" + Math.ceil((now - times.get(i)) / 3600));
+                        }
+                    }
+                }
+                expected.add(values);
+            }
+            groups.add(new OnlineRequestGroup("task-" + g, shared, items));
+        }
+        return new Fixture(new OnlineBatchGenerateRequest("request-" + seed, groups), expected);
+    }
+
+    private static void verify(Fixture fixture, OnlineBatchGenerateResult result) {
+        if (result.groupResults().size() != GROUPS) throw new AssertionError("group count");
+        for (int g = 0; g < GROUPS; g++) {
+            var rows = result.groupResults().get(g).candidateFeatureValues();
+            if (rows.size() != ITEMS) throw new AssertionError("candidate count");
+            for (int j = 0; j < ITEMS; j++) {
+                var expected = fixture.expected().get(g * ITEMS + j);
+                if (!expected.equals(rows.get(j).get("out"))) {
+                    throw new AssertionError("group " + g + " item " + j + ": expected "
+                            + expected + ", got " + rows.get(j));
+                }
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        Scenario scenario = Scenario.valueOf(args[0]);
+        int warmupSeconds = Integer.parseInt(args[1]);
+        int requests = Integer.parseInt(args[2]);
+        if (warmupSeconds < 0 || requests < 1) throw new IllegalArgumentException("invalid run length");
+        var engine = FeatureDagEngine.init(CONFIG, InitOptions.builder().environment(ExecutionEnvironment.ONLINE)
+                .propagateMissingInputs(true).targetFeatures(Set.of("out")).build());
+        var pool = new ArrayList<Fixture>();
+        for (int seed = 0; seed < 4; seed++) {
+            var fixture = fixture(scenario, seed);
+            verify(fixture, engine.generateBatch(fixture.request()));
+            pool.add(fixture);
+        }
+        long warmUntil = System.nanoTime() + warmupSeconds * 1_000_000_000L;
+        for (int i = 0; System.nanoTime() < warmUntil; i++) {
+            engine.generateBatch(pool.get(i % pool.size()).request());
+        }
+        ThreadMXBean bean = ManagementFactory.getPlatformMXBean(ThreadMXBean.class);
+        bean.setThreadCpuTimeEnabled(true);
+        bean.setThreadAllocatedMemoryEnabled(true);
+        long[] latencies = new long[requests];
+        long cpu = bean.getCurrentThreadCpuTime(), allocated = bean.getCurrentThreadAllocatedBytes();
+        for (int i = 0; i < requests; i++) {
+            long start = System.nanoTime();
+            engine.generateBatch(pool.get(i % pool.size()).request());
+            latencies[i] = System.nanoTime() - start;
+        }
+        cpu = bean.getCurrentThreadCpuTime() - cpu;
+        allocated = bean.getCurrentThreadAllocatedBytes() - allocated;
+        Arrays.sort(latencies);
+        System.out.printf(Locale.ROOT, "%s requests=%d cpu_ms=%.4f bytes_per_request=%.0f p50_ms=%.4f p99_ms=%.4f%n",
+                scenario, requests, cpu / (requests * 1e6), (double) allocated / requests,
+                latencies[(requests - 1) / 2] / 1e6, latencies[(int) Math.ceil(requests * .99) - 1] / 1e6);
+    }
+}

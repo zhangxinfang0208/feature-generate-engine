@@ -115,6 +115,10 @@ public class BorrowedArgumentsBatchTest {
     }
 
     @Test public void optedInBuiltinsMatchSingleIncludingFailuresAndSequences() {
+        verify(new ToBigintOperator(), new Object[][]{
+            {Long.MIN_VALUE}, {Integer.MAX_VALUE}, {(short) -12}, {(byte) 7},
+            {Arrays.asList(5000L, 1.5, "1.795884584E9")}, {"9223372036854775808"},
+            {Double.NaN}, {null}});
         verify(new AddOperator(), new Object[][]{
             {1, 2}, {Long.MAX_VALUE, 1}, {null, 2}, {Arrays.asList(1, 2), 3},
             {Arrays.asList(1, 2), Collections.singletonList(1)}, {1.5, 2}});

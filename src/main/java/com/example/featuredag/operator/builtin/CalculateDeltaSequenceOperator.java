@@ -11,6 +11,7 @@ import com.example.featuredag.operator.RecoverableBatchOperatorKernel;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -97,9 +98,11 @@ public final class CalculateDeltaSequenceOperator extends AbstractBuiltinOperato
             double base,
             DeltaOptions options) {
         List<?> sequence = OperatorSupport.asList(rawSequence, name(), "sequence");
-        List<Double> result = new ArrayList<Double>(sequence.size());
+        int size = sequence.size();
+        if (size == 0) return Collections.emptyList();
+        List<Double> result = new ArrayList<Double>(size);
         // 每个元素都要求是有限数，防止 NaN/Infinity 悄悄传播到后续特征。
-        for (int index = 0; index < sequence.size(); index++) {
+        for (int index = 0; index < size; index++) {
             Object element = sequence.get(index);
             if (element instanceof Map<?, ?>) {
                 // 事件序列不做隐式数值投影：事件元素需先显式投影为数值列后才能参与差值计算。
@@ -107,8 +110,10 @@ public final class CalculateDeltaSequenceOperator extends AbstractBuiltinOperato
                         "calc_delta_seq requires numeric elements; event sequences are not"
                                 + " supported (no implicit value projection)");
             }
-            double value = OperatorSupport.finiteDouble(
-                    element, "calc_delta_seq element at index " + index);
+            double value = OperatorSupport.asNumber(element).doubleValue();
+            if (!Double.isFinite(value)) {
+                throw new IllegalArgumentException("calc_delta_seq element at index " + index + " must be finite");
+            }
             double delta = options.direction() == DeltaDirection.BASE_MINUS_ELEMENT
                     ? base - value
                     : value - base;
@@ -125,7 +130,7 @@ public final class CalculateDeltaSequenceOperator extends AbstractBuiltinOperato
             }
             result.add(converted);
         }
-        return OperatorSupport.immutableList(result);
+        return Collections.unmodifiableList(result);
     }
 
     private enum DeltaDirection {

@@ -115,6 +115,10 @@ public class BorrowedArgumentsBatchTest {
     }
 
     @Test public void optedInBuiltinsMatchSingleIncludingFailuresAndSequences() {
+        verify(new ToBigintOperator(), new Object[][]{
+            {Long.MIN_VALUE}, {Integer.MAX_VALUE}, {(short) -12}, {(byte) 7},
+            {Arrays.asList(5000L, 1.5, "1.795884584E9")}, {"9223372036854775808"},
+            {Double.NaN}, {null}});
         verify(new AddOperator(), new Object[][]{
             {1, 2}, {Long.MAX_VALUE, 1}, {null, 2}, {Arrays.asList(1, 2), 3},
             {Arrays.asList(1, 2), Collections.singletonList(1)}, {1.5, 2}});
@@ -135,6 +139,34 @@ public class BorrowedArgumentsBatchTest {
             {Arrays.asList(1, 2)}, {new int[]{1, 2, 3}}, {null}, {sequence}, {Collections.emptyList()}});
         verify(new AddOperator(), new Object[][]{{sequence, 2}});
         verify(new SliceByIndicesOperator(), new Object[][]{{sequence, Arrays.asList(1, 0)}});
+    }
+
+    @Test public void remainingScalarAdaptersKeepRowResultsAfterArgumentReuse() {
+        List<Integer> a = List.of(1, 4);
+        List<Integer> b = List.of(2, 8);
+        Object[][] sequences = {{a}, {b}, {null}};
+        Object[][] pairs = {{a, b}, {b, a}, {null, b}};
+        Object[][] thresholds = {{a, 2}, {b, 3}, {null, 0}};
+        verify(new FindIndicesAnyOperator(), new Object[][]{{a, List.of(4)}, {b, List.of(2)}, {null, b}});
+        verify(new AppendOperator(), pairs);
+        verify(new CalculateSequenceSubOperator(), sequences);
+        verify(new CompareGreaterOperator(), thresholds);
+        verify(new CompareSmallerOperator(), thresholds);
+        verify(new ConcatSequenceOperator(), pairs);
+        verify(new DateFormatOperator(), new Object[][]{{0L, "HH"}, {86400000L, "dd"}, {null, "dd"}});
+        verify(new DiscreteOperator(), new Object[][]{{a, b}, {b, a}, {"bad", a}});
+        verify(new DivOperator(), thresholds);
+        verify(new GroupCountConcatOperator(), new Object[][]{{List.of("a", "a")}, {List.of("b")}, {null}});
+        verify(new HitOperator(), new Object[][]{
+                {List.of(Map.of("key", "a")), List.of("a")}, {List.of(), List.of("b")}, {null, List.of()}});
+        verify(new IntersectionOperator(), pairs);
+        verify(new JoinOperator(), new Object[][]{{List.of("a", "b")}, {List.of("c")}, {null}});
+        verify(new ListConcatOperator(), new Object[][]{
+                {List.of("a"), List.of("b")}, {List.of("x"), List.of("y")}, {null, List.of()}});
+        verify(new LogBaseOperator(), new Object[][]{{a, 2, 10}, {b, 3, 20}, {null, 2, 10}});
+        verify(new LowerOperator(), new Object[][]{{List.of("A", "B")}, {"C"}, {null}});
+        verify(new MeanOperator(), sequences);
+        verify(new SubOperator(), thresholds);
     }
 
     private static void verify(OperatorDefinition operator, Object[][] rows) {

@@ -29,10 +29,18 @@ public final class ExecutionContext {
     private final int[] candidateGroupOffsets;
     private final int[] candidateGroupIndexes;
     private final boolean onlineBatch;
-    private final Map<String, ValueHandle> resultSlots = new LinkedHashMap<>();
+    private Map<String, ValueHandle> resultSlots;
     private final RuntimeCache runtimeCache = new RuntimeCache();
-    private final Map<String, RuntimeNodeState> nodeStates = new LinkedHashMap<>();
+    private Map<String, RuntimeNodeState> nodeStates;
+    private int expectedLiveSlots;
     private Map<String, MissingRows> missingSlots;
+
+    // 外部调用者可能已经取得低层 Map 引用，只初始化未创建的容器。
+    void prepareStorage(int nodes, int liveSlots) {
+        expectedLiveSlots = liveSlots;
+        if (resultSlots == null) resultSlots = LinkedHashMap.newLinkedHashMap(liveSlots);
+        if (nodeStates == null) nodeStates = LinkedHashMap.newLinkedHashMap(nodes);
+    }
 
     MissingRows missingRows(String slot) {
         return missingSlots == null ? null : missingSlots.get(slot);
@@ -40,7 +48,7 @@ public final class ExecutionContext {
 
     void setMissingRows(String slot, MissingRows rows) {
         if (rows != null) {
-            if (missingSlots == null) missingSlots = new LinkedHashMap<>();
+            if (missingSlots == null) missingSlots = LinkedHashMap.newLinkedHashMap(expectedLiveSlots);
             missingSlots.put(slot, rows);
         } else if (missingSlots != null) {
             missingSlots.remove(slot);
@@ -282,13 +290,16 @@ public final class ExecutionContext {
         int groupIndex = candidateGroupIndex(candidateIndex);
         return candidateIndex - candidateGroupOffsets[groupIndex];
     }
-    public Map<String, ValueHandle> resultSlots() { return resultSlots; }
+    public Map<String, ValueHandle> resultSlots() {
+        if (resultSlots == null) resultSlots = new LinkedHashMap<>();
+        return resultSlots;
+    }
 
     /** 同时清除槽、状态和失败检查缓存持有的引用，保留状态元数据。 */
     void releaseIntermediate(String slot, String physicalNodeId) {
         if (missingSlots != null) missingSlots.remove(slot);
-        ValueHandle value = resultSlots.remove(slot);
-        RuntimeNodeState state = nodeStates.get(physicalNodeId);
+        ValueHandle value = resultSlots().remove(slot);
+        RuntimeNodeState state = nodeStates().get(physicalNodeId);
         if (state != null) state.releaseResult();
         if (batchFailureChecks != null && value != null) batchFailureChecks.remove(value);
     }
@@ -298,10 +309,13 @@ public final class ExecutionContext {
      */
     @Deprecated(forRemoval = false)
     public Map<Object, Object> cacheRegistry() { return runtimeCache.valuesView(); }
-    public Map<String, RuntimeNodeState> nodeStates() { return nodeStates; }
+    public Map<String, RuntimeNodeState> nodeStates() {
+        if (nodeStates == null) nodeStates = new LinkedHashMap<>();
+        return nodeStates;
+    }
 
     public RuntimeNodeState state(String physicalNodeId) {
-        return nodeStates.computeIfAbsent(physicalNodeId, RuntimeNodeState::new);
+        return nodeStates().computeIfAbsent(physicalNodeId, RuntimeNodeState::new);
     }
 
     private void validateOnlineBatchLayout() {

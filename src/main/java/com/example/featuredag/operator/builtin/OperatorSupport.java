@@ -12,7 +12,9 @@ import java.math.BigInteger;
 import java.math.MathContext;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -186,6 +188,10 @@ final class OperatorSupport {
     }
 
     static BigDecimal asPreciseDecimal(Number number, String errorMessage) {
+        return asPreciseDecimal(number, errorMessage, "");
+    }
+
+    private static BigDecimal asPreciseDecimal(Number number, String messagePrefix, String messageSuffix) {
         // 整数精确转换；浮点数先验证有限性并采用十进制字符串语义，避免 new BigDecimal(double) 的二进制尾差。
         if (number instanceof BigDecimal) return (BigDecimal) number;
         if (number instanceof BigInteger) return new BigDecimal((BigInteger) number);
@@ -195,18 +201,18 @@ final class OperatorSupport {
         }
         if (number instanceof Float) {
             float floatValue = number.floatValue();
-            if (!Float.isFinite(floatValue)) throw new IllegalArgumentException(errorMessage);
+            if (!Float.isFinite(floatValue)) throw new IllegalArgumentException(messagePrefix + messageSuffix);
             return new BigDecimal(Float.toString(floatValue));
         }
         if (number instanceof Double) {
             double doubleValue = number.doubleValue();
-            if (!Double.isFinite(doubleValue)) throw new IllegalArgumentException(errorMessage);
+            if (!Double.isFinite(doubleValue)) throw new IllegalArgumentException(messagePrefix + messageSuffix);
             return BigDecimal.valueOf(doubleValue);
         }
         try {
             return new BigDecimal(number.toString());
         } catch (NumberFormatException error) {
-            throw new IllegalArgumentException(errorMessage);
+            throw new IllegalArgumentException(messagePrefix + messageSuffix);
         }
     }
 
@@ -242,20 +248,23 @@ final class OperatorSupport {
         if (sequenceSize < 0) return scalarEvaluator.apply(arguments);
 
         List<Object> result = new ArrayList<Object>(sequenceSize);
+        if (sequenceSize == 0) return freezeOwnedList(result);
+        // 内置标量求值器同步读取参数，只返回数值。本次求值独占该数组。
+        Object[] values = new Object[arguments.size()];
+        List<Object> scalarArguments = Arrays.asList(values);
         for (int sequenceIndex = 0; sequenceIndex < sequenceSize; sequenceIndex++) {
             try {
-                List<Object> scalarArguments = new ArrayList<Object>(arguments.size());
                 for (int argumentIndex = 0;
                         argumentIndex < arguments.size();
                         argumentIndex++) {
                     Object argument = arguments.get(argumentIndex);
-                    scalarArguments.add(isSequence(argument)
+                    values[argumentIndex] = isSequence(argument)
                             ? sequenceElementAt(
                                     argument,
                                     sequenceIndex,
                                     operator,
                                     "argument " + argumentIndex)
-                            : argument);
+                            : argument;
                 }
                 result.add(scalarEvaluator.apply(scalarArguments));
             } catch (RuntimeException error) {
@@ -265,7 +274,7 @@ final class OperatorSupport {
                         error);
             }
         }
-        return immutableList(result);
+        return freezeOwnedList(result);
     }
 
     static <T> List<T> mapSequence(
@@ -285,7 +294,7 @@ final class OperatorSupport {
                         error);
             }
         }
-        return immutableList(result);
+        return freezeOwnedList(result);
     }
 
     static int sequenceSize(Object value, String operator, String argument) {
@@ -362,6 +371,18 @@ final class OperatorSupport {
     }
 
     static int truncatedInt(Object value, String operator) {
+        if (isLongCarrier(value)) {
+            long integer = ((Number) value).longValue();
+            if (integer >= Integer.MIN_VALUE && integer <= Integer.MAX_VALUE) {
+                return (int) integer;
+            }
+            throw new IllegalArgumentException(operator + " overflow for value: " + value);
+        }
+        if (canTruncateAsBinary(value)) {
+            long integer = ((Number) value).longValue();
+            if (integer >= Integer.MIN_VALUE && integer <= Integer.MAX_VALUE) return (int) integer;
+            throw new IllegalArgumentException(operator + " overflow for value: " + value);
+        }
         try {
             return truncatedDecimal(value, operator).intValueExact();
         } catch (ArithmeticException error) {
@@ -369,7 +390,16 @@ final class OperatorSupport {
         }
     }
 
+    // 区间内每个整数都能精确表示，往返十进制表示与二进制值不能跨越截断边界。
+    // 大浮点数的最短十进制串可能表示另一个整数，必须沿用原十进制语义。
+    private static boolean canTruncateAsBinary(Object value) {
+        if (value instanceof Double) return Math.abs(((Double) value).doubleValue()) < 0x1.0p53;
+        if (value instanceof Float) return Math.abs(((Float) value).floatValue()) < 0x1.0p24f;
+        return false;
+    }
+
     static long truncatedLong(Object value, String operator) {
+        if (canTruncateAsBinary(value)) return ((Number) value).longValue();
         try {
             return truncatedDecimal(value, operator).longValueExact();
         } catch (ArithmeticException error) {
@@ -393,7 +423,7 @@ final class OperatorSupport {
             }
         } else {
             decimal = asPreciseDecimal(
-                    asNumber(value), operator + " requires a finite numeric value");
+                    asNumber(value), operator, " requires a finite numeric value");
         }
         // 把小数部分向零截断（与 SQL CAST 语义一致），不做四舍五入。
         return decimal.setScale(0, RoundingMode.DOWN);
@@ -407,6 +437,15 @@ final class OperatorSupport {
     static Object selectExtreme(List<Object> values, boolean minimum, String operator) {
         // 精确十进制比较消除 Integer/Long/Double 混比时的精度歧义；
         // 相等时保留最左输入，并返回胜出参数的原数值载体。
+        if (values.size() == 2) {
+            Object left = values.get(0);
+            Object right = values.get(1);
+            if (isLongCarrier(left) && isLongCarrier(right)) {
+                int order = Long.compare(((Number) left).longValue(), ((Number) right).longValue());
+                boolean keepLeft = minimum ? order <= 0 : order >= 0;
+                return keepLeft ? left : right;
+            }
+        }
         BigDecimal extreme = null;
         Object winner = null;
         for (Object value : values) {
@@ -427,8 +466,27 @@ final class OperatorSupport {
         return value == null ? "null" : value.getClass().getName();
     }
 
-    static <T> List<T> immutableList(List<T> values) {
-        return Collections.unmodifiableList(new ArrayList<T>(values));
+    /** 接管调用方新建的列表。返回后不得再通过其他引用修改原列表。 */
+    static <T> List<T> freezeOwnedList(List<T> values) {
+        return Collections.unmodifiableList(values);
+    }
+
+    static Map<Object, List<Integer>> buildPositionIndex(Object sequence, int size, String operator) {
+        Map<Object, List<Integer>> index = new LinkedHashMap<Object, List<Integer>>();
+        for (int i = 0; i < size; i++) {
+            Object element = sequenceElementAt(sequence, i, operator, "sequence");
+            List<Integer> positions = index.get(element);
+            if (positions == null) {
+                // 首次出现只需一个下标槽；索引直接持有该列表直到 batch 结束。
+                positions = new ArrayList<Integer>(1);
+                index.put(element, positions);
+            }
+            positions.add(i);
+        }
+        for (Map.Entry<Object, List<Integer>> entry : index.entrySet()) {
+            entry.setValue(freezeOwnedList(entry.getValue()));
+        }
+        return Collections.unmodifiableMap(index);
     }
 
     static IdentityBatchKey identityBatchKey(int groupIndex, Object... identities) {

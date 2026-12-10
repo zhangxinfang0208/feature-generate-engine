@@ -105,6 +105,16 @@ public final class SequenceViewOperatorSupportTest {
                         .values().valueAt(1));
     }
 
+    @Test
+    public void zipPreservesTextOfMixedColumnsAndEmptyDelimiter() {
+        OperatorRegistry registry = OperatorRegistry.standard();
+        List<?> numbers = java.util.Arrays.asList(-0.0, Float.MIN_VALUE, Long.MIN_VALUE, null);
+        List<String> suffix = List.of("a", "b", "c", "d");
+        assertEquals(List.of("-0.0a1", "1.4E-45b2", "-9223372036854775808c3", "nulld4"),
+                registry.evaluate("zip_concat", List.of(numbers, suffix, List.of(1, 2, 3, 4),
+                        Map.of("delimiter", ""))));
+    }
+
     private record FixedBatchLayout(
             BatchDomain domain,
             int rowCount) implements BatchLayout {

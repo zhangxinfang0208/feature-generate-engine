@@ -6,11 +6,14 @@ import com.example.featuredag.definition.ValueShape;
 import org.junit.Test;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 public final class NativeBatchOperatorFailureRecoveryTest {
@@ -59,6 +62,23 @@ public final class NativeBatchOperatorFailureRecoveryTest {
                         Arrays.<Object>asList(List.of("1"), List.of("x", "y"), List.of("3"))),
                 List.of("a#1"),
                 List.of("c#3"));
+    }
+
+    @Test
+    public void zipCacheDistinguishesDelimiterAndSequenceCountInOneGroup() {
+        List<Object> left = Arrays.asList(null, 2.0);
+        List<Object> right = List.of("x", "y");
+        List<Object> third = List.of("end", "END");
+        List<Object> delimiters = Arrays.asList(Map.of("delimiter", "|"), third, Map.of(),
+                Map.of("delimiter", "|"), null);
+        var call = batchCall(Collections.nCopies(5, left),
+                Collections.nCopies(5, right), delimiters);
+        var result = OperatorRegistry.standard().evaluateBatchRecovering("zip_concat", call, BatchKernelKind.NATIVE);
+        assertEquals(List.of("null|x", "2.0|y"), result.values().valueAt(0));
+        assertEquals(List.of("null#x#end", "2.0#y#END"), result.values().valueAt(1));
+        assertEquals(List.of("null#x", "2.0#y"), result.values().valueAt(2));
+        assertSame(result.values().valueAt(0), result.values().valueAt(3));
+        assertEquals(Set.of(4), result.rowFailures().keySet());
     }
 
     @Test

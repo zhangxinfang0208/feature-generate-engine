@@ -25,7 +25,14 @@ public class OfflineIntermediateReleaseTest {
         var releasedContext = ExecutionContext.offlineBatch("release",
                 List.of(Map.of("x", List.of(1, 2, 1), "t", 1, "b", 7L)));
         var runtime = new DagRuntime(OperatorRegistry.standard());
+        var publicStates = retainedContext.nodeStates();
+        var publicSlots = retainedContext.resultSlots();
         var retained = runtime.execute(plan, retainedContext);
+        assertSame(publicStates, retainedContext.nodeStates());
+        assertSame(publicSlots, retainedContext.resultSlots());
+        assertEquals(plan.nodes().size(), publicStates.size());
+        assertTrue(plan.peakLiveSlots() >= plan.outputFeatureSlots().values().stream().distinct().count());
+        assertTrue(plan.peakLiveSlots() <= plan.nodes().size());
         var released = runtime.execute(plan, releasedContext, false);
         ExternalValueMaterializer materializer = new ExternalValueMaterializer();
         for (String feature : plan.outputFeatureSlots().keySet()) {

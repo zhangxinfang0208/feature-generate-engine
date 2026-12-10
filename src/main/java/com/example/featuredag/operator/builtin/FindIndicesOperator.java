@@ -57,7 +57,8 @@ public final class FindIndicesOperator extends AbstractBuiltinOperator
                     continue;
                 }
                 if (index == UNINDEXED) {
-                    index = buildIndex(sequence);
+                    int size = OperatorSupport.sequenceSize(sequence, name(), "sequence");
+                    index = OperatorSupport.buildPositionIndex(sequence, size, name());
                     indexes.put(key, index);
                 }
                 List<Integer> positions = index.get(target);
@@ -82,27 +83,6 @@ public final class FindIndicesOperator extends AbstractBuiltinOperator
                 result.add(index);
             }
         }
-        return OperatorSupport.immutableList(result);
-    }
-
-    private Map<Object, List<Integer>> buildIndex(Object rawSequence) {
-        int sequenceSize = OperatorSupport.sequenceSize(rawSequence, name(), "sequence");
-        Map<Object, List<Integer>> mutable = new LinkedHashMap<Object, List<Integer>>();
-        for (int index = 0; index < sequenceSize; index++) {
-            Object element = OperatorSupport.sequenceElementAt(
-                    rawSequence, index, name(), "sequence");
-            List<Integer> positions = mutable.get(element);
-            if (positions == null) {
-                positions = new ArrayList<Integer>();
-                mutable.put(element, positions);
-            }
-            positions.add(index);
-        }
-        Map<Object, List<Integer>> result = new LinkedHashMap<Object, List<Integer>>();
-        // 对外缓存前同时冻结位置列表和索引 Map，避免批内后续行意外修改共享结果。
-        for (Map.Entry<Object, List<Integer>> entry : mutable.entrySet()) {
-            result.put(entry.getKey(), OperatorSupport.immutableList(entry.getValue()));
-        }
-        return Collections.unmodifiableMap(result);
+        return OperatorSupport.freezeOwnedList(result);
     }
 }

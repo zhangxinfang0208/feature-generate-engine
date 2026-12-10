@@ -134,16 +134,19 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
         }
         if (size == 0) return Collections.emptyList();
         List<String> result = new ArrayList<String>(size);
-        StringBuilder joined = new StringBuilder();
+        // 数值文本和分隔符合计估容；大列数或长分隔符不应触发过大的首次数组分配。
+        long estimatedLength = 20L * sequenceCount + (long) (sequenceCount - 1) * delimiter.length();
+        StringBuilder joined = new StringBuilder((int) Math.min(256L, estimatedLength));
         for (int row = 0; row < size; row++) {
             joined.setLength(0);
             for (int column = 0; column < columns.length; column++) {
                 if (column > 0) joined.append(delimiter);
                 Object value = columns[column].get(row);
-                if (value instanceof Double) joined.append(((Double) value).doubleValue());
+                // 短宽 Double 序列实测走 JDK 的 toString 格式化后再追加更省时。
+                if (value instanceof Double) joined.append(value.toString());
                 else if (value instanceof Long) joined.append(((Long) value).longValue());
                 else if (value instanceof Integer) joined.append(((Integer) value).intValue());
-                else if (value instanceof Float) joined.append(((Float) value).floatValue());
+                else if (value instanceof Float) joined.append(value.toString());
                 else if (value instanceof Map<?, ?>) {
                     throw eventElement(column, row);
                 } else joined.append(value);

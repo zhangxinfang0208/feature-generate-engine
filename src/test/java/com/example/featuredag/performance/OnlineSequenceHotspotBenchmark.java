@@ -9,9 +9,12 @@ import com.example.featuredag.physical.ExecutionEnvironment;
 import com.sun.management.ThreadMXBean;
 
 import java.lang.management.ManagementFactory;
+import java.lang.management.GarbageCollectorMXBean;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.StringJoiner;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -46,7 +49,11 @@ public final class OnlineSequenceHotspotBenchmark {
                "expression":"concat(min(get_seq_length(find_indices(tags,a)),1),min(get_seq_length(find_indices(tags,b)),1),{\\"delimiter\\":\\"_\\"})"}]}
             """;
 
-    private enum Scenario { CLEAN, MISSING50, INVALID50, HIT_CLEAN, HIT_MISSING50 }
+    // 相同流水线，将用户创意序列换成带小数的 Double，显式触发 Double → to_bigint。
+    private static final String DOUBLE_CONFIG = CONFIG.replace(
+            "\"name\":\"ids\",\"type\":\"BIGINT\"", "\"name\":\"ids\",\"type\":\"DOUBLE\"");
+
+    private enum Scenario { CLEAN, MISSING50, INVALID50, HIT_CLEAN, HIT_MISSING50, DOUBLE_CAST, WIDE_ZIP }
 
     private record Fixture(OnlineBatchGenerateRequest request, List<List<String>> expected) {}
 
@@ -59,11 +66,14 @@ public final class OnlineSequenceHotspotBenchmark {
     }
 
     private static Fixture fixture(Scenario scenario, int seed) {
-        List<Long> tags = new ArrayList<>(), ids = new ArrayList<>();
+        List<Long> tags = new ArrayList<>();
+        List<Number> ids = new ArrayList<>();
         List<Double> times = new ArrayList<>();
         for (int i = 0; i < HISTORY; i++) {
             tags.add(historyTag(i));
-            ids.add(8_000_000_000L + seed * HISTORY + i);
+            long id = 8_000_000_000L + seed * HISTORY + i;
+            if (scenario == Scenario.DOUBLE_CAST) ids.add(id + 0.75);
+            else ids.add(id);
             times.add((double) (NOW - i * 901 - seed));
         }
         List<OnlineRequestGroup> groups = new ArrayList<>();
@@ -76,7 +86,7 @@ public final class OnlineSequenceHotspotBenchmark {
             for (int j = 0; j < ITEMS; j++) {
                 int row = g * ITEMS + j;
                 int tag = (row + seed) % 4;
-                boolean bad = scenario != Scenario.CLEAN && ((row / 4 + row % 4 + seed) % 2 == 0);
+                boolean bad = (scenario == Scenario.MISSING50 || scenario == Scenario.INVALID50) && ((row / 4 + row % 4 + seed) % 2 == 0);
                 if (bad && scenario == Scenario.MISSING50) {
                     items.add(Map.of());
                 } else {
@@ -88,7 +98,7 @@ public final class OnlineSequenceHotspotBenchmark {
                 } else {
                     for (int i = 0; i < HISTORY; i++) {
                         if (tags.get(i) == tag) {
-                            values.add(ids.get(i) + "#" + tag + "#" + Math.ceil((now - times.get(i)) / 3600));
+                            values.add(ids.get(i).longValue() + "#" + tag + "#" + Math.ceil((now - times.get(i)) / 3600));
                         }
                     }
                 }
@@ -97,6 +107,50 @@ public final class OnlineSequenceHotspotBenchmark {
             groups.add(new OnlineRequestGroup("task-" + g, shared, items));
         }
         return new Fixture(new OnlineBatchGenerateRequest("request-" + seed, groups), expected);
+    }
+
+    private static final int ZIP_COLUMNS = 8;
+
+    private static String wideZipConfig() {
+        StringJoiner features = new StringJoiner(",");
+        StringJoiner arguments = new StringJoiner(",");
+        for (int column = 0; column < ZIP_COLUMNS; column++) {
+            String name = "v" + column;
+            arguments.add(name);
+            features.add("""
+                    {"definition_type":"BASE","name":"%s","type":"DOUBLE",
+                     "value_shape":"SEQUENCE","entity_scopes":["ITEM"]}""".formatted(name));
+        }
+        features.add("""
+                {"definition_type":"DERIVED","name":"out","type":"STRING","value_shape":"SEQUENCE",
+                 "expression":"zip_concat(%s)","output_policy":"OUTPUT"}""".formatted(arguments));
+        return """
+                {"feature_set_name":"wide_zip","version":"1","features":[%s]}""".formatted(features);
+    }
+
+    private static Fixture wideZipFixture(int seed) {
+        List<OnlineRequestGroup> groups = new ArrayList<>();
+        List<List<String>> expected = new ArrayList<>();
+        for (int group = 0; group < GROUPS; group++) {
+            List<Map<String, List<?>>> items = new ArrayList<>();
+            for (int item = 0; item < ITEMS; item++) {
+                int row = group * ITEMS + item + seed;
+                Map<String, List<?>> inputs = new LinkedHashMap<>();
+                StringJoiner first = new StringJoiner("#");
+                StringJoiner second = new StringJoiner("#");
+                for (int column = 0; column < ZIP_COLUMNS; column++) {
+                    double value = 1_795_000_000.125 + row * ZIP_COLUMNS + column;
+                    first.add(Double.toString(value));
+                    second.add(Double.toString(-value));
+                    inputs.put("v" + column, row % 2 == 0 ? List.of(value) : List.of(value, -value));
+                }
+                items.add(inputs);
+                expected.add(row % 2 == 0 ? List.of(first.toString())
+                        : List.of(first.toString(), second.toString()));
+            }
+            groups.add(new OnlineRequestGroup("task-" + group, Map.of(), items));
+        }
+        return new Fixture(new OnlineBatchGenerateRequest("zip-" + seed, groups), expected);
     }
 
     private static Fixture hitFixture(boolean missing, int seed) {
@@ -144,12 +198,18 @@ public final class OnlineSequenceHotspotBenchmark {
         int requests = Integer.parseInt(args[2]);
         if (warmupSeconds < 0 || requests < 1) throw new IllegalArgumentException("invalid run length");
         boolean hit = scenario == Scenario.HIT_CLEAN || scenario == Scenario.HIT_MISSING50;
-        var engine = FeatureDagEngine.init(hit ? HIT_CONFIG : CONFIG,
+        String config = hit ? HIT_CONFIG : CONFIG;
+        if (scenario == Scenario.DOUBLE_CAST) config = DOUBLE_CONFIG;
+        if (scenario == Scenario.WIDE_ZIP) config = wideZipConfig();
+        var engine = FeatureDagEngine.init(config,
                 InitOptions.builder().environment(ExecutionEnvironment.ONLINE)
                 .propagateMissingInputs(true).targetFeatures(Set.of("out")).build());
         var pool = new ArrayList<Fixture>();
         for (int seed = 0; seed < 4; seed++) {
-            var fixture = hit ? hitFixture(scenario == Scenario.HIT_MISSING50, seed) : fixture(scenario, seed);
+            Fixture fixture;
+            if (hit) fixture = hitFixture(scenario == Scenario.HIT_MISSING50, seed);
+            else if (scenario == Scenario.WIDE_ZIP) fixture = wideZipFixture(seed);
+            else fixture = fixture(scenario, seed);
             verify(fixture, engine.generateBatch(fixture.request()));
             pool.add(fixture);
         }
@@ -160,6 +220,9 @@ public final class OnlineSequenceHotspotBenchmark {
         ThreadMXBean bean = ManagementFactory.getPlatformMXBean(ThreadMXBean.class);
         bean.setThreadCpuTimeEnabled(true);
         bean.setThreadAllocatedMemoryEnabled(true);
+        List<GarbageCollectorMXBean> collectors = ManagementFactory.getGarbageCollectorMXBeans();
+        long[] gcCounts = collectors.stream().mapToLong(GarbageCollectorMXBean::getCollectionCount).toArray();
+        long[] gcTimes = collectors.stream().mapToLong(GarbageCollectorMXBean::getCollectionTime).toArray();
         long[] latencies = new long[requests];
         long cpu = bean.getCurrentThreadCpuTime(), allocated = bean.getCurrentThreadAllocatedBytes();
         for (int i = 0; i < requests; i++) {
@@ -169,9 +232,18 @@ public final class OnlineSequenceHotspotBenchmark {
         }
         cpu = bean.getCurrentThreadCpuTime() - cpu;
         allocated = bean.getCurrentThreadAllocatedBytes() - allocated;
+        for (int i = 0; i < collectors.size(); i++) {
+            GarbageCollectorMXBean gc = collectors.get(i);
+            gcCounts[i] = gc.getCollectionCount() - gcCounts[i];
+            gcTimes[i] = gc.getCollectionTime() - gcTimes[i];
+        }
         Arrays.sort(latencies);
         System.out.printf(Locale.ROOT, "%s requests=%d cpu_ms=%.4f bytes_per_request=%.0f p50_ms=%.4f p99_ms=%.4f%n",
                 scenario, requests, cpu / (requests * 1e6), (double) allocated / requests,
                 latencies[(requests - 1) / 2] / 1e6, latencies[(int) Math.ceil(requests * .99) - 1] / 1e6);
+        for (int i = 0; i < collectors.size(); i++) {
+            System.out.printf(Locale.ROOT, "gc=%s count=%d collector_ms=%d%n",
+                    collectors.get(i).getName(), gcCounts[i], gcTimes[i]);
+        }
     }
 }

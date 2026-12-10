@@ -10,6 +10,7 @@ import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.RecoverableBatchOperatorKernel;
 
+import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -98,53 +99,89 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
             List<Object> arguments,
             int sequenceCount,
             String delimiter) {
+        if (sequenceCount == 2) {
+            Object left = arguments.get(0);
+            Object right = arguments.get(1);
+            if (left instanceof List<?> && right instanceof List<?>
+                    && !(left instanceof OperatorSequence) && !(right instanceof OperatorSequence)) {
+                return zipPair((List<?>) left, (List<?>) right, delimiter);
+            }
+        }
+        List<?>[] columns = new List<?>[sequenceCount];
         int size = -1;
-        // 先统一验证所有序列等长，再进入按行拼接，避免生成一半结果后才发现形状错误。
         for (int index = 0; index < sequenceCount; index++) {
             Object sequence = arguments.get(index);
-            int sequenceSize;
             if (sequence instanceof OperatorSequence) {
-                sequenceSize = ((OperatorSequence) sequence).size();
+                // 视图优先于 List，与 sequenceElementAt 的读取顺序一致。
+                final OperatorSequence view = (OperatorSequence) sequence;
+                columns[index] = new AbstractList<Object>() {
+                    @Override public int size() { return view.size(); }
+                    @Override public Object get(int row) { return view.elementAt(row); }
+                };
             } else if (sequence instanceof List<?>) {
-                sequenceSize = ((List<?>) sequence).size();
+                columns[index] = (List<?>) sequence;
             } else {
                 throw new IllegalArgumentException(name() + " expects a sequence for sequence "
                         + index + ", got: " + OperatorSupport.typeName(sequence));
             }
-            if (size < 0) size = sequenceSize;
-            if (sequenceSize != size) {
+            int length = columns[index].size();
+            if (index == 0) size = length;
+            if (length != size) {
                 throw new IllegalArgumentException(
                         "zip_concat requires sequences of equal length; sequence " + index
-                                + " has length " + sequenceSize + ", expected " + size);
+                                + " has length " + length + ", expected " + size);
             }
         }
         if (size == 0) return Collections.emptyList();
         List<String> result = new ArrayList<String>(size);
+        StringBuilder joined = new StringBuilder();
         for (int row = 0; row < size; row++) {
-            if (sequenceCount == 2) {
-                // 双列是嵌套 zip 的常见形态，直接一次生成最终字符串。
-                String left = elementText(arguments, 0, row);
-                result.add(left + delimiter + elementText(arguments, 1, row));
+            joined.setLength(0);
+            for (int column = 0; column < columns.length; column++) {
+                if (column > 0) joined.append(delimiter);
+                Object value = columns[column].get(row);
+                if (value instanceof Double) joined.append(((Double) value).doubleValue());
+                else if (value instanceof Long) joined.append(((Long) value).longValue());
+                else if (value instanceof Integer) joined.append(((Integer) value).intValue());
+                else if (value instanceof Float) joined.append(((Float) value).floatValue());
+                else if (value instanceof Map<?, ?>) {
+                    throw eventElement(column, row);
+                } else joined.append(value);
+            }
+            result.add(joined.toString());
+        }
+        return Collections.unmodifiableList(result);
+    }
+
+    // 两列是嵌套 zip 的常用形态，固定参数拼接可跳过列数组、内层循环及缓冲区拷贝。
+    private List<String> zipPair(List<?> left, List<?> right, String delimiter) {
+        int size = left.size();
+        int rightSize = right.size();
+        if (size != rightSize) {
+            throw new IllegalArgumentException("zip_concat requires sequences of equal length; sequence 1"
+                    + " has length " + rightSize + ", expected " + size);
+        }
+        if (size == 0) return Collections.emptyList();
+        List<String> result = new ArrayList<String>(size);
+        for (int row = 0; row < size; row++) {
+            Object a = left.get(row);
+            if (a instanceof Map<?, ?>) throw eventElement(0, row);
+            Object b = right.get(row);
+            if (b instanceof Map<?, ?>) throw eventElement(1, row);
+            if (a instanceof Long && b instanceof Long) {
+                result.add(((Long) a).longValue() + delimiter + ((Long) b).longValue());
+            } else if (a instanceof String && b instanceof Double) {
+                result.add((String) a + delimiter + ((Double) b).doubleValue());
             } else {
-                StringBuilder joined = new StringBuilder();
-                joined.append(elementText(arguments, 0, row));
-                for (int column = 1; column < sequenceCount; column++) {
-                    joined.append(delimiter).append(elementText(arguments, column, row));
-                }
-                result.add(joined.toString());
+                result.add(String.valueOf(a) + delimiter + String.valueOf(b));
             }
         }
         return Collections.unmodifiableList(result);
     }
 
-    private String elementText(List<Object> arguments, int column, int row) {
-        Object element = OperatorSupport.sequenceElementAt(arguments.get(column), row, name(), "sequence");
-        if (element instanceof Map<?, ?>) {
-            throw new IllegalArgumentException(
-                    "zip_concat does not support event sequence elements"
-                            + " (column " + column + ", row " + row + ")");
-        }
-        return String.valueOf(element);
+    private IllegalArgumentException eventElement(int column, int row) {
+        return new IllegalArgumentException("zip_concat does not support event sequence elements"
+                + " (column " + column + ", row " + row + ")");
     }
 
     private static final class ZipBatchKey {

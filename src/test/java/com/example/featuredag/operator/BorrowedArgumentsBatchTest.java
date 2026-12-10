@@ -141,6 +141,34 @@ public class BorrowedArgumentsBatchTest {
         verify(new SliceByIndicesOperator(), new Object[][]{{sequence, Arrays.asList(1, 0)}});
     }
 
+    @Test public void remainingScalarAdaptersKeepRowResultsAfterArgumentReuse() {
+        List<Integer> a = List.of(1, 4);
+        List<Integer> b = List.of(2, 8);
+        Object[][] sequences = {{a}, {b}, {null}};
+        Object[][] pairs = {{a, b}, {b, a}, {null, b}};
+        Object[][] thresholds = {{a, 2}, {b, 3}, {null, 0}};
+        verify(new FindIndicesAnyOperator(), new Object[][]{{a, List.of(4)}, {b, List.of(2)}, {null, b}});
+        verify(new AppendOperator(), pairs);
+        verify(new CalculateSequenceSubOperator(), sequences);
+        verify(new CompareGreaterOperator(), thresholds);
+        verify(new CompareSmallerOperator(), thresholds);
+        verify(new ConcatSequenceOperator(), pairs);
+        verify(new DateFormatOperator(), new Object[][]{{0L, "HH"}, {86400000L, "dd"}, {null, "dd"}});
+        verify(new DiscreteOperator(), new Object[][]{{a, b}, {b, a}, {"bad", a}});
+        verify(new DivOperator(), thresholds);
+        verify(new GroupCountConcatOperator(), new Object[][]{{List.of("a", "a")}, {List.of("b")}, {null}});
+        verify(new HitOperator(), new Object[][]{
+                {List.of(Map.of("key", "a")), List.of("a")}, {List.of(), List.of("b")}, {null, List.of()}});
+        verify(new IntersectionOperator(), pairs);
+        verify(new JoinOperator(), new Object[][]{{List.of("a", "b")}, {List.of("c")}, {null}});
+        verify(new ListConcatOperator(), new Object[][]{
+                {List.of("a"), List.of("b")}, {List.of("x"), List.of("y")}, {null, List.of()}});
+        verify(new LogBaseOperator(), new Object[][]{{a, 2, 10}, {b, 3, 20}, {null, 2, 10}});
+        verify(new LowerOperator(), new Object[][]{{List.of("A", "B")}, {"C"}, {null}});
+        verify(new MeanOperator(), sequences);
+        verify(new SubOperator(), thresholds);
+    }
+
     private static void verify(OperatorDefinition operator, Object[][] rows) {
         assertTrue(operator instanceof BorrowedArgumentsKernel);
         BatchColumn[] columns = new BatchColumn[rows[0].length];

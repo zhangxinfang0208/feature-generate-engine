@@ -34,6 +34,20 @@ public final class CalculateDeltaSequenceConfigurationTest {
     }
 
     @Test
+    public void deltaListRemainsReadOnlyAndSerializable() throws Exception {
+        List<?> result = (List<?>) OperatorRegistry.standard()
+                .evaluate("calc_delta_seq", List.of(List.of(2.5, 0), 4));
+        assertThrows(UnsupportedOperationException.class, result::clear);
+        var bytes = new java.io.ByteArrayOutputStream();
+        try (var out = new java.io.ObjectOutputStream(bytes)) {
+            out.writeObject(result);
+        }
+        try (var in = new java.io.ObjectInputStream(new java.io.ByteArrayInputStream(bytes.toByteArray()))) {
+            assertEquals(List.of(1.5, 4.0), in.readObject());
+        }
+    }
+
+    @Test
     public void configWithoutDirectionDefaultsToBaseMinusElement() {
         OperatorRegistry registry = OperatorRegistry.standard();
         Map<String, Object> config = new LinkedHashMap<String, Object>();

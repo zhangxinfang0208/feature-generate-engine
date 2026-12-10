@@ -21,6 +21,8 @@ public final class PhysicalPlan {
     private final Map<String, List<String>> affectedFeatureNamesByPhysicalNode;
     private final List<List<SlotRelease>> releasesAfterNode;
 
+    private final int peakLiveSlots;
+
     /** C8/C9：物理槽位最后使用位置；最终根槽始终保留。 */
     public record SlotRelease(String slot, String physicalNodeId) {}
 
@@ -53,6 +55,13 @@ public final class PhysicalPlan {
         }
         this.affectedFeatureNamesByPhysicalNode = Collections.unmodifiableMap(affectedFeatures);
         this.releasesAfterNode = buildReleases();
+        int liveSlots = 0;
+        int peak = 0;
+        for (List<SlotRelease> releases : releasesAfterNode) {
+            peak = Math.max(peak, ++liveSlots);
+            liveSlots -= releases.size();
+        }
+        this.peakLiveSlots = peak;
     }
 
     private List<List<SlotRelease>> buildReleases() {
@@ -76,6 +85,8 @@ public final class PhysicalPlan {
     }
 
     public List<SlotRelease> releasesAfterNode(int nodeIndex) { return releasesAfterNode.get(nodeIndex); }
+
+    public int peakLiveSlots() { return peakLiveSlots; }
 
     public String planId() { return planId; }
     public ExecutionEnvironment environment() { return environment; }

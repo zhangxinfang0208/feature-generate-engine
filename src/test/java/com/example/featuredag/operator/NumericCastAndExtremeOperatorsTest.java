@@ -32,8 +32,7 @@ import static org.junit.Assert.assertTrue;
 
 /**
  * 数值转换（to_int / to_bigint）与极值（min / max）算子的注册、推断、执行、
- * 异常和 Batch 路由测试（JUnit 4）。四个算子均不提供原生 Batch，
- * 由 SingleLoopBatchOperatorKernel 逐行适配并保持行序。
+ * 异常和 Batch 路由测试（JUnit 4）。转换支持直接读取列，极值使用逐行适配。
  */
 public final class NumericCastAndExtremeOperatorsTest {
     @Test
@@ -46,7 +45,7 @@ public final class NumericCastAndExtremeOperatorsTest {
             assertTrue(name + " sideEffectFree", definition.sideEffectFree());
             assertEquals(
                     name + " batch kernel kind",
-                    BatchKernelKind.SCALAR_ADAPTER,
+                    name.startsWith("to_") ? BatchKernelKind.NATIVE : BatchKernelKind.SCALAR_ADAPTER,
                     registry.batchKernelKind(name));
         }
         for (String name : new String[] {"to_int", "to_bigint", "min", "max"}) {

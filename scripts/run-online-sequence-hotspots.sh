@@ -28,15 +28,21 @@ build "$baseline" main
 build "$head_tree" head
 
 for round in 1 2 3; do
-    for scenario in CLEAN MISSING50 INVALID50 HIT_CLEAN HIT_MISSING50; do
+    for scenario in CLEAN MISSING50 INVALID50 HIT_CLEAN HIT_MISSING50 DOUBLE_CAST WIDE_ZIP; do
         versions=(main head)
         if [[ "$round" == 2 || ( "$scenario" == MISSING50 && "$round" == 1 ) ]]; then
             versions=(head main)
         fi
+        warmup=5
+        requests=5000
+        if [[ "$scenario" == MISSING50 ]]; then
+            warmup=10
+            requests=12000
+        fi
         for version in "${versions[@]}"; do
             printf 'round=%d %s ' "$round" "$version"
             java -Xms1g -Xmx1g -XX:+UseZGC -XX:ActiveProcessorCount=4 \
-                -cp "$(cat "$scratch/$version.cp")" "$benchmark" "$scenario" 7 3500
+                -cp "$(cat "$scratch/$version.cp")" "$benchmark" "$scenario" "$warmup" "$requests"
         done
     done
 done

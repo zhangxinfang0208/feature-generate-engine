@@ -71,6 +71,8 @@ public final class DagRuntime {
         }
         executorRegistry.validate(plan);
         validateExecutionStages(plan, context);
+        int nodes = plan.nodes().size();
+        context.prepareStorage(nodes, retainIntermediateValues ? nodes : plan.peakLiveSlots());
         // C9：按物理拓扑序逐节点执行，每个节点只写入计划分配的唯一输出槽（slot:N）。
         for (int index = 0; index < plan.nodes().size(); index++) {
             executeNode(plan.nodes().get(index), context);

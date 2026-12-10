@@ -188,6 +188,10 @@ final class OperatorSupport {
     }
 
     static BigDecimal asPreciseDecimal(Number number, String errorMessage) {
+        return asPreciseDecimal(number, errorMessage, "");
+    }
+
+    private static BigDecimal asPreciseDecimal(Number number, String messagePrefix, String messageSuffix) {
         // 整数精确转换；浮点数先验证有限性并采用十进制字符串语义，避免 new BigDecimal(double) 的二进制尾差。
         if (number instanceof BigDecimal) return (BigDecimal) number;
         if (number instanceof BigInteger) return new BigDecimal((BigInteger) number);
@@ -197,18 +201,18 @@ final class OperatorSupport {
         }
         if (number instanceof Float) {
             float floatValue = number.floatValue();
-            if (!Float.isFinite(floatValue)) throw new IllegalArgumentException(errorMessage);
+            if (!Float.isFinite(floatValue)) throw new IllegalArgumentException(messagePrefix + messageSuffix);
             return new BigDecimal(Float.toString(floatValue));
         }
         if (number instanceof Double) {
             double doubleValue = number.doubleValue();
-            if (!Double.isFinite(doubleValue)) throw new IllegalArgumentException(errorMessage);
+            if (!Double.isFinite(doubleValue)) throw new IllegalArgumentException(messagePrefix + messageSuffix);
             return BigDecimal.valueOf(doubleValue);
         }
         try {
             return new BigDecimal(number.toString());
         } catch (NumberFormatException error) {
-            throw new IllegalArgumentException(errorMessage);
+            throw new IllegalArgumentException(messagePrefix + messageSuffix);
         }
     }
 
@@ -374,6 +378,11 @@ final class OperatorSupport {
             }
             throw new IllegalArgumentException(operator + " overflow for value: " + value);
         }
+        if (canTruncateAsBinary(value)) {
+            long integer = ((Number) value).longValue();
+            if (integer >= Integer.MIN_VALUE && integer <= Integer.MAX_VALUE) return (int) integer;
+            throw new IllegalArgumentException(operator + " overflow for value: " + value);
+        }
         try {
             return truncatedDecimal(value, operator).intValueExact();
         } catch (ArithmeticException error) {
@@ -381,7 +390,16 @@ final class OperatorSupport {
         }
     }
 
+    // 区间内每个整数都能精确表示，往返十进制表示与二进制值不能跨越截断边界。
+    // 大浮点数的最短十进制串可能表示另一个整数，必须沿用原十进制语义。
+    private static boolean canTruncateAsBinary(Object value) {
+        if (value instanceof Double) return Math.abs(((Double) value).doubleValue()) < 0x1.0p53;
+        if (value instanceof Float) return Math.abs(((Float) value).floatValue()) < 0x1.0p24f;
+        return false;
+    }
+
     static long truncatedLong(Object value, String operator) {
+        if (canTruncateAsBinary(value)) return ((Number) value).longValue();
         try {
             return truncatedDecimal(value, operator).longValueExact();
         } catch (ArithmeticException error) {
@@ -405,7 +423,7 @@ final class OperatorSupport {
             }
         } else {
             decimal = asPreciseDecimal(
-                    asNumber(value), operator + " requires a finite numeric value");
+                    asNumber(value), operator, " requires a finite numeric value");
         }
         // 把小数部分向零截断（与 SQL CAST 语义一致），不做四舍五入。
         return decimal.setScale(0, RoundingMode.DOWN);

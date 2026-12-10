@@ -9,12 +9,14 @@ import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.RecoverableBatchOperatorKernel;
 
+import java.io.Serializable;
 import java.math.BigDecimal;
-import java.util.ArrayList;
+import java.util.AbstractList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.RandomAccess;
 
 /**
  * 按元素计算差值，输出长度和顺序与输入序列完全一致。
@@ -100,7 +102,7 @@ public final class CalculateDeltaSequenceOperator extends AbstractBuiltinOperato
         List<?> sequence = OperatorSupport.asList(rawSequence, name(), "sequence");
         int size = sequence.size();
         if (size == 0) return Collections.emptyList();
-        List<Double> result = new ArrayList<Double>(size);
+        double[] result = new double[size];
         // 每个元素都要求是有限数，防止 NaN/Infinity 悄悄传播到后续特征。
         for (int index = 0; index < size; index++) {
             Object element = sequence.get(index);
@@ -110,7 +112,8 @@ public final class CalculateDeltaSequenceOperator extends AbstractBuiltinOperato
                         "calc_delta_seq requires numeric elements; event sequences are not"
                                 + " supported (no implicit value projection)");
             }
-            double value = OperatorSupport.asNumber(element).doubleValue();
+            double value = element instanceof Double
+                    ? ((Double) element).doubleValue() : OperatorSupport.asNumber(element).doubleValue();
             if (!Double.isFinite(value)) {
                 throw new IllegalArgumentException("calc_delta_seq element at index " + index + " must be finite");
             }
@@ -128,9 +131,25 @@ public final class CalculateDeltaSequenceOperator extends AbstractBuiltinOperato
                 throw new IllegalArgumentException(
                         "calc_delta_seq result at index " + index + " must be finite");
             }
-            result.add(converted);
+            result[index] = converted;
         }
-        return Collections.unmodifiableList(result);
+        return Collections.unmodifiableList(new DeltaValues(result));
+    }
+
+    /** 计算阶段保持 primitive 存储；仅在 List 消费方实际读取时装箱。 */
+    private static final class DeltaValues extends AbstractList<Double> implements RandomAccess, Serializable {
+        private static final long serialVersionUID = 1L;
+        private final double[] values;
+
+        private DeltaValues(double[] values) {
+            this.values = values;
+        }
+
+        @Override
+        public int size() { return values.length; }
+
+        @Override
+        public Double get(int index) { return Double.valueOf(values[index]); }
     }
 
     private enum DeltaDirection {

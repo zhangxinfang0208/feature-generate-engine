@@ -86,3 +86,23 @@ mvn -f online-code/pom.xml test
 第二条命令编译实际的 `DagEngineBridgeInputs.java` 并通过 Surefire 执行 `src/test/java/DagEngineBridgeInputsTest.java`。默认依赖 `com.example:feature-dag-engine:1.0.0-SNAPSHOT`，其他已发布版本可通过 `-Dfeaturedag.version=...` 指定。`-DskipTests install` 仅用于准备引擎依赖，不代表引擎全量测试通过。
 
 测试对照行式、列入行出和列入列出结果，覆盖混合缺失、跨中间特征传播、实际算子调用次数、整列缺失、合法空序列、数值类型与非法数值策略、字段映射与分隔符、模型形状、候选顺序与 ID 校验、零候选、共享特征计划、关闭传播及借用输入生命周期。
+
+## 桥接性能用例
+
+使用同一个 #59 或更新版本的引擎 `-all.jar`，对照实际 `toOnlineRequest` 与 `toOnlineColumnarRequest`，并测量从桥接到引擎结果返回的耗时：
+
+```bash
+bash scripts/run-online-input-bridge-benchmark.sh \
+    /path/to/current-engine/target/feature-dag-engine-1.0.0-SNAPSHOT-all.jar
+```
+
+需要完整 JDK 21（含 `javac`）。脚本直接编译本分支的桥接源码和独立基准，无需把旧根工程安装为引擎依赖。默认结果写到 `online-code/target/bridge-benchmark/`；第二个参数可指定新的结果目录，已有 `raw.csv` 时拒绝覆盖。
+
+- 320 BASE、320 DERIVED、300 个候选、160 条长度 365 的共享历史序列；共享序列为 `List<Integer>`，共享和 ITEM 标量均为单元素 `List<String>`，桥接会执行实际的数值转换与字段映射。
+- `CLEAN` 为完整输入；`MISSING50` 中 150 个候选的 80 个 ITEM 字段全部缺失。两条调用路径均开启 `propagateMissingInputs(true)`。
+- 五种模式分别测行式/列式桥接构造、桥接后行式输入/列式输入返回行式结果、桥接后列入列出。每个样本是一轮公共接口调用，含 300 个候选。
+- 默认三轮独立 JVM，各模式预热 5 秒；桥接构造测 3,000 次，桥接加执行测 1,000 次。第二轮交换调用顺序；各进程串行运行。通过 `ROUNDS`、`WARMUP_SECONDS`、`BRIDGE_REQUESTS`、`END_TO_END_REQUESTS` 可调整。
+- 每个 JVM 在计时前对四套输入的全部输出逐项核对独立 Java 期望值。原始输入构造、初始化、校验、业务字段获取和结果写回均不计入测量。
+- `raw.csv` 保存每轮线程 CPU、进程 CPU、请求线程分配量、P50/P99、测量时长与 ZGC 周期；`environment.txt` 记录 JVM 参数、依赖 JAR 校验和及桥接提交。返回对象通过 volatile 引用保留，避免构造结果被优化掉。
+
+本次测量方法、结果和限制见 [列式输入桥接性能记录](benchmarks/columnar-input-bridge.md)。

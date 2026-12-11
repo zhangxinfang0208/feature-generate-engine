@@ -1,6 +1,6 @@
 # 在线接入 BASE 缺失传播
 
-使用 #59 的引擎 JAR。将 `DagEngineBridgeInputs.java` 放入在线工程，与 `DagEngineBridge` 使用同一包名。训练端与在线端按同一模型版本开启缺失传播，两个开关默认关闭。
+使用 #59 或更新版本的引擎 JAR。将 `DagEngineBridgeInputs.java` 放入在线工程，与 `DagEngineBridge` 使用同一包名。该桥接提供行式 `toOnlineRequest` 和列式 `toOnlineColumnarRequest`，两者共用 `BaseInputAdapter`。训练端与在线端按同一模型版本开启缺失传播，两个开关默认关闭。
 
 ## AdsSysConfig.init 与 PreparedPlan
 
@@ -22,6 +22,8 @@ DagEngineBridge.PreparedPlan plan = dagBridge.prepare(
 
 ## FeatureGenerateTaskImpl.doExecute
 
+### 行式接入
+
 保留从 `snapshot.getPreparedPlan()` 取计划及调用 `dagBridge.toOnlineRequest(..., plan)` 的代码。在现有的 `DagEngineBridge.toOnlineRequest` 内校验本次计划和候选列表后，加入以下分支，其余逻辑继续服务于关闭开关的模型。
 
 ```java
@@ -33,6 +35,36 @@ if (plan.missingAwareInputs != null) {
 
 新路径在组装请求时检查每个候选 ID，并保留原始 ID 和位置。共享输入和候选输入均读取原始业务字段，映射方向为 DAG 名称到业务字段名。同步 `generate` 返回前保持借用的输入只读。继续使用现有 `mergeResultInPlace` 和 `writeBackFeatures`，以 `store_name` 写回标量和完整序列。
 
+### 列式接入
+
+已采用列式接口的服务，在 `doExecute` 取得同一个 `PreparedPlan` 后调用新增的 `toOnlineColumnarRequest`。输入仍是原始的共享字段、按 item ID 索引的字段 Map 和有序候选 ID 列表；桥接按特征直接构造列，不先生成候选特征 Map 再转置。
+
+下例使用 `generateColumnar` 返回 `GenerateResult`，因此可继续使用现有行式结果合并和 `store_name` 写回。变量和 `toOnlineRequest` 的参数沿用业务侧已有调用：
+
+```java
+GenerateResult result;
+if (plan.missingAwareInputs != null) {
+    OnlineColumnarGenerateRequest request = plan.missingAwareInputs.toOnlineColumnarRequest(
+            executionId, userFeatures, itemFeatures, candidateSet);
+    result = engine.generateColumnar(request);
+} else {
+    result = engine.generate(dagBridge.toOnlineRequest(
+            executionId, userFeatures, itemFeatures, candidateSet, plan));
+}
+// result 继续交给现有 mergeResultInPlace 和 writeBackFeatures。
+```
+
+如果服务已有列式结果合并逻辑，同一请求可直接调用 `engine.generateColumnarResult(request)`。该方法返回 `OnlineColumnarGenerateResult`：按 `candidateIds()` 对齐 `candidateFeatureColumns()`，标量结果单元直接是值，序列结果单元是完整 List。它不能直接传给接收 `GenerateResult` 的旧合并方法。
+
+列式输入遵守以下约定：
+
+- 标量列为 `key=["A", null, "B"]`，不再给每个标量套单元素 List。序列列为 `tags=[["x","y"], null, []]`；单元素序列仍是 List。
+- 形状按模型的 `value_shape`、`seq_max_length` 及 EVENT_SEQUENCE 类型确定，与公共 BASE 适配器一致；不按当前值的长度推断。共享输入仍使用原有 `Map<String,List<?>>` 契约。
+- 字段缺失、候选 Map 缺失或规范化返回 null 时，该候选单元保留为 null；整列缺失时省略列。有效空序列保留为 `[]`。候选数量与顺序始终由 `candidateSet` 决定，原始 ID 不 trim、不排序、不去重。
+- 列式请求同样使用初始化时的 `propagateMissingInputs(true)`。共享 BASE 缺失影响本次请求中依赖它的所有候选，ITEM BASE 缺失只影响对应候选。桥接不提前填 dft。
+- 输入采用同步只读借用；从构造请求到 `generateColumnar` 或 `generateColumnarResult` 返回前，原始字段及嵌套 Map/List 均须保持不变。
+- 此入口对应单个共享上下文及其候选，不包含 TASK 分层或多 group 列式批请求。如果业务逐 task 调用，继续为每个 task 构造自己的请求。
+
 ## 输入约定
 
 - 字段缺失、原值为 null、空字符串、标量空列表都会省略 key。有效空序列保留为 `[]`。标量字符串整体传递，序列按字段的 `list_separator`、`sequence_sep` 或默认分隔符拆分。
@@ -41,3 +73,16 @@ if (plan.missingAwareInputs != null) {
 - 任一 BASE 缺失时，只跳过依赖该值的行。对外输出取当前特征自己的 dft。需要输出的特征没有 dft 时，异常指出输出特征和行位置。正常未匹配的序列保留为空，即使单独定义成一个带 dft 的中间特征也是如此。
 - 公共输出的 `seq_max_length` 是长度上限。例如上限为 3 时，`[7]` 输出为 `[7]`，合法空序列输出为 `[]`。
 - 使用 `find_indices` 比对整数 ID 时，请将历史序列和候选 ID 声明为同一整数类型。适配器将 `INT` 转为 `Integer`，将 `BIGINT` 转为 `Long`。已有混合类型模型可在表达式中将 `INT` 侧显式转为 `BIGINT`，如 `find_indices(to_bigint(history_int), item_bigint)`。
+
+## 运行桥接测试
+
+本分支根工程仍是旧引擎快照，桥接使用独立的 Maven 工程测试。先在另一个 #59 或更新版本的引擎 checkout 中安装依赖，再在本 PR checkout 中运行：
+
+```bash
+mvn -f /path/to/current-engine/pom.xml -DskipTests install
+mvn -f online-code/pom.xml test
+```
+
+第二条命令编译实际的 `DagEngineBridgeInputs.java` 并通过 Surefire 执行 `src/test/java/DagEngineBridgeInputsTest.java`。默认依赖 `com.example:feature-dag-engine:1.0.0-SNAPSHOT`，其他已发布版本可通过 `-Dfeaturedag.version=...` 指定。`-DskipTests install` 仅用于准备引擎依赖，不代表引擎全量测试通过。
+
+测试对照行式、列入行出和列入列出结果，覆盖混合缺失、跨中间特征传播、实际算子调用次数、整列缺失、合法空序列、数值类型与非法数值策略、字段映射与分隔符、模型形状、候选顺序与 ID 校验、零候选、共享特征计划、关闭传播及借用输入生命周期。

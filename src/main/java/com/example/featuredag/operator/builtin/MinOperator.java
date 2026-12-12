@@ -3,7 +3,10 @@ package com.example.featuredag.operator.builtin;
 import com.example.featuredag.operator.BorrowedArgumentsKernel;
 import com.example.featuredag.operator.OperatorInputMetadata;
 import com.example.featuredag.operator.OperatorInference;
+import com.example.featuredag.operator.OperatorSemantic;
+import com.example.featuredag.operator.SequenceMatchSemantic;
 
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -19,7 +22,8 @@ import java.util.List;
  */
 public final class MinOperator extends AbstractBuiltinOperator implements BorrowedArgumentsKernel {
     public MinOperator() {
-        super("min", 2, Integer.MAX_VALUE, true, true);
+        super("min", 2, Integer.MAX_VALUE, true, true,
+                Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.MINIMUM));
     }
 
     @Override

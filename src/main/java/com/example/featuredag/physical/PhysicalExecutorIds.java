@@ -7,6 +7,7 @@ public final class PhysicalExecutorIds {
     public static final String GENERIC_OPERATOR = "generic-operator";
     public static final String FEATURE_OUTPUT = "feature-output";
     public static final String SEQUENCE_KEY_COUNT = "sequence-key-count";
+    public static final String SEQUENCE_MATCH = "sequence-match";
 
     private PhysicalExecutorIds() {}
 }

@@ -21,6 +21,7 @@ import com.example.featuredag.physical.PhysicalPlan;
 import com.example.featuredag.physical.PhysicalPlanner;
 import com.example.featuredag.physical.PhysicalPlanPrinter;
 import com.example.featuredag.physical.rewrite.PhysicalRewriteRegistry;
+import com.example.featuredag.physical.rewrite.SequenceMatchRule;
 import com.example.featuredag.planning.LogicalDagOptimizer;
 import com.example.featuredag.runtime.CandidateBatchValue;
 import com.example.featuredag.runtime.CandidateVectorValue;
@@ -73,6 +74,7 @@ public final class FeatureDagEngine {
     private final Set<String> requiredCandidateInputNames;
     private final PhysicalPlan plan;
     private final DagRuntime runtime;
+    private final DagRuntime.BoundOnlinePlan onlinePlan;
     private final FeatureInputDecoder inputDecoder;
     private final FeatureOutputEncoder outputEncoder;
     private final RuntimeObservabilityController observabilityController;
@@ -124,6 +126,7 @@ public final class FeatureDagEngine {
         this.requiredCandidateInputNames = Collections.unmodifiableSet(candidateInputs);
         this.plan = plan;
         this.runtime = runtime;
+        this.onlinePlan = environment == ExecutionEnvironment.ONLINE ? runtime.bindOnline(plan) : null;
         this.inputDecoder = inputDecoder;
         this.outputEncoder = outputEncoder;
         this.observabilityController = Objects.requireNonNull(
@@ -616,9 +619,9 @@ public final class FeatureDagEngine {
             ExecutionResult result = measure(
                     observation,
                     ExecutionPhase.RUNTIME,
-                    () -> runtime.execute(plan, context,
-                            context.environment() != ExecutionEnvironment.OFFLINE
-                                    || observation != null || runtimeTraceObserver != RuntimeTraceObserver.NOOP));
+                    () -> onlinePlan != null ? onlinePlan.execute(context)
+                            : runtime.execute(plan, context,
+                                    observation != null || runtimeTraceObserver != RuntimeTraceObserver.NOOP));
             publishRuntimeTrace(context.executionId(), result);
             return result;
         } catch (RuntimeException error) {
@@ -781,6 +784,11 @@ public final class FeatureDagEngine {
                 operators.register(extension);
             }
             PhysicalRewriteRegistry rewriteRules = PhysicalRewriteRegistry.standard();
+            // C8/C10：只为显式启用的在线引擎注册改写，离线和默认计划保持原路由。
+            if (options.environment() == ExecutionEnvironment.ONLINE && options.onlineSequenceFusion()) {
+                rewriteRules.register(new SequenceMatchRule(true))
+                        .register(new SequenceMatchRule(false));
+            }
             SequenceIndexRegistry sequenceIndexes = SequenceIndexRegistry.standard();
             PhysicalExecutorRegistry executors = PhysicalExecutorRegistry.standard(sequenceIndexes);
             // 各扩展点共用同一组注册实例，保证逻辑推断、物理改写和运行执行看到一致能力集合。
@@ -789,8 +797,8 @@ public final class FeatureDagEngine {
                     .build(mapped.definitions(), mapped.targetFeatures());
             PhysicalPlan plan = new PhysicalPlanner(operators, rewriteRules).plan(
                     new LogicalDagOptimizer(operators).analyze(dag), options.environment(), planId);
-            // 在引擎发布前验证全部专用 executorId 和配置，使初始化失败而不是首个请求失败。
-            executors.validate(plan);
+            // C10：在线由 bindOnline 一次性校验并绑定，离线仍在发布前校验全部专用执行器。
+            if (options.environment() == ExecutionEnvironment.OFFLINE) executors.validate(plan);
             FeatureInputDecoder inputDecoder = FeatureInputDecoder.from(dag);
             FeatureOutputEncoder outputEncoder = FeatureOutputEncoder.from(
                     dag, mapped.outputs());

@@ -66,6 +66,10 @@ public final class OperatorRegistry {
     public OperatorEvaluationResult evaluateRecovering(String name, List<Object> arguments) {
         OperatorDefinition definition = require(name);
         validateArity(definition, arguments.size());
+        return evaluateSingle(definition, arguments);
+    }
+
+    private static OperatorEvaluationResult evaluateSingle(OperatorDefinition definition, List<Object> arguments) {
         try {
             return OperatorEvaluationResult.success(definition.evaluate(arguments));
         } catch (RuntimeException failure) {
@@ -103,17 +107,23 @@ public final class OperatorRegistry {
         Objects.requireNonNull(plannedKind, "plannedKind");
         OperatorDefinition definition = require(name);
         validateArity(definition, call.arguments().size());
+        return evaluateChecked(name, resolveBatch(definition, plannedKind), call);
+    }
+
+    private BatchOperatorKernel resolveBatch(OperatorDefinition definition, BatchKernelKind plannedKind) {
         BatchOperatorKernel registered = batchKernel(definition.name());
-        BatchOperatorKernel kernel;
         if (plannedKind == BatchKernelKind.SCALAR_ADAPTER) {
-            kernel = scalarBatchAdapter(name);
-        } else {
-            if (registered.batchKernelKind() != BatchKernelKind.NATIVE) {
-                throw new IllegalStateException(
-                        "Physical plan requires native Batch kernel for operator " + name);
-            }
-            kernel = registered;
+            return scalarBatchAdapter(definition.name());
         }
+        if (registered.batchKernelKind() != BatchKernelKind.NATIVE) {
+            throw new IllegalStateException(
+                    "Physical plan requires native Batch kernel for operator " + definition.name());
+        }
+        return registered;
+    }
+
+    private static BatchOperatorResult evaluateChecked(String name, BatchOperatorKernel kernel,
+            BatchOperatorCall call) {
         BatchOperatorResult result = kernel.evaluateBatch(call);
         if (result.values().size() != call.rowCount()) {
             throw new IllegalStateException(
@@ -121,6 +131,45 @@ public final class OperatorRegistry {
                             + " rows, expected " + call.rowCount());
         }
         return result;
+    }
+
+    /** C10：只绑定已选定的内核，不重选批策略。行数和错误隔离仍在每次求值时检查。 */
+    public BoundKernels bind(String singleId, String batchId, int arity, BatchKernelKind plannedKind) {
+        OperatorDefinition single = require(singleId);
+        OperatorDefinition batch = require(batchId);
+        validateArity(single, arity);
+        validateArity(batch, arity);
+        return new BoundKernels(single, batchId, resolveBatch(batch, Objects.requireNonNull(plannedKind)), arity);
+    }
+
+    public static final class BoundKernels {
+        private final OperatorDefinition single;
+        private final String batchId;
+        private final BatchOperatorKernel batch;
+        private final int arity;
+
+        private BoundKernels(OperatorDefinition single, String batchId, BatchOperatorKernel batch, int arity) {
+            this.single = single;
+            this.batchId = batchId;
+            this.batch = batch;
+            this.arity = arity;
+        }
+
+        public OperatorEvaluationResult evaluateRecovering(List<Object> arguments) {
+            checkArity(arguments.size());
+            return evaluateSingle(single, arguments);
+        }
+
+        public BatchOperatorResult evaluateBatchRecovering(BatchOperatorCall call) {
+            checkArity(call.arguments().size());
+            return evaluateChecked(batchId, batch, call);
+        }
+
+        private void checkArity(int actual) {
+            if (actual != arity) {
+                throw new IllegalArgumentException("Bound kernel expects " + arity + " arguments, got " + actual);
+            }
+        }
     }
 
     public BatchKernelKind batchKernelKind(String name) {

@@ -30,6 +30,8 @@ public final class ExecutionContext {
     private final int[] candidateGroupIndexes;
     private final boolean onlineBatch;
     private Map<String, ValueHandle> resultSlots;
+    private Map<String, Integer> slotIndexes;
+    private ValueHandle[] indexedSlots;
     private final RuntimeCache runtimeCache = new RuntimeCache();
     private Map<String, RuntimeNodeState> nodeStates;
     private int expectedLiveSlots;
@@ -38,8 +40,36 @@ public final class ExecutionContext {
     // 外部调用者可能已经取得低层 Map 引用，只初始化未创建的容器。
     void prepareStorage(int nodes, int liveSlots) {
         expectedLiveSlots = liveSlots;
+        if (indexedSlots != null) resultSlots();
         if (resultSlots == null) resultSlots = LinkedHashMap.newLinkedHashMap(liveSlots);
         if (nodeStates == null) nodeStates = LinkedHashMap.newLinkedHashMap(nodes);
+    }
+
+    /** C9：仅计划的地址表可并发共享，实际槽数组随请求创建。 */
+    void prepareIndexedStorage(Map<String, Integer> indexes) {
+        if (resultSlots != null || indexedSlots != null) {
+            prepareStorage(indexes.size(), indexes.size());
+            return;
+        }
+        expectedLiveSlots = indexes.size();
+        slotIndexes = indexes;
+        indexedSlots = new ValueHandle[indexes.size()];
+        if (nodeStates == null) nodeStates = LinkedHashMap.newLinkedHashMap(indexes.size());
+    }
+
+    void storeResult(String slot, int index, ValueHandle value) {
+        if (indexedSlots != null) indexedSlots[index] = value;
+        else resultSlots.put(slot, value);
+    }
+
+    ValueHandle result(String slot, int index) {
+        return indexedSlots == null ? resultSlots.get(slot) : indexedSlots[index];
+    }
+
+    ValueHandle result(String slot) {
+        if (indexedSlots == null) return resultSlots().get(slot);
+        Integer index = slotIndexes.get(slot);
+        return index == null ? null : indexedSlots[index];
     }
 
     MissingRows missingRows(String slot) {
@@ -291,6 +321,16 @@ public final class ExecutionContext {
         return candidateIndex - candidateGroupOffsets[groupIndex];
     }
     public Map<String, ValueHandle> resultSlots() {
+        // 扩展执行器或低层调用者取得可变 Map 后，后续读写统一使用该 Map，避免两份状态。
+        if (indexedSlots != null) {
+            resultSlots = LinkedHashMap.newLinkedHashMap(indexedSlots.length);
+            slotIndexes.forEach((slot, index) -> {
+                ValueHandle value = indexedSlots[index];
+                if (value != null) resultSlots.put(slot, value);
+            });
+            indexedSlots = null;
+            slotIndexes = null;
+        }
         if (resultSlots == null) resultSlots = new LinkedHashMap<>();
         return resultSlots;
     }

@@ -59,23 +59,94 @@ public final class DagRuntime {
         this.executorRegistry = Objects.requireNonNull(executorRegistry, "executorRegistry");
     }
 
+    /** C9/C10：在初始化阶段解析槽位和执行器，只绑定当前引擎的不可变在线计划。 */
+    public BoundOnlinePlan bindOnline(PhysicalPlan plan) {
+        return new BoundOnlinePlan(plan);
+    }
+
+    private record BoundNode(int output, int[] inputs, PhysicalExecutor executor,
+            OperatorRegistry.BoundKernels kernels, BatchKernelKind kind, SequenceViewInputMode sequenceMode) {}
+
+    public final class BoundOnlinePlan {
+        private final PhysicalPlan plan;
+        private final Map<String, Integer> indexes;
+        private final BoundNode[] nodes;
+
+        private BoundOnlinePlan(PhysicalPlan plan) {
+            if (plan.environment() != ExecutionEnvironment.ONLINE) {
+                throw new IllegalArgumentException("Expected an online plan");
+            }
+            this.plan = plan;
+            executorRegistry.validate(plan);
+            validateExecutionStages(plan);
+            nodes = new BoundNode[plan.nodes().size()];
+            Map<String, Integer> outputs = LinkedHashMap.newLinkedHashMap(nodes.length);
+            for (int i = 0; i < nodes.length; i++) {
+                PhysicalNode node = plan.nodes().get(i);
+                int[] inputs = new int[node.inputSlots().size()];
+                for (int j = 0; j < inputs.length; j++) {
+                    String slot = node.inputSlots().get(j);
+                    Integer index = outputs.get(slot);
+                    if (index == null) throw new IllegalArgumentException("Input slot not available: " + slot);
+                    inputs[j] = index;
+                }
+                if (outputs.putIfAbsent(node.outputSlot(), i) != null) {
+                    throw new IllegalArgumentException("Duplicate output slot: " + node.outputSlot());
+                }
+                nodes[i] = bindNode(node, i, inputs);
+            }
+            for (String slot : plan.outputFeatureSlots().values()) {
+                if (!outputs.containsKey(slot)) throw new IllegalArgumentException("Missing root slot: " + slot);
+            }
+            indexes = Collections.unmodifiableMap(outputs);
+        }
+
+        public ExecutionResult execute(ExecutionContext context) {
+            return DagRuntime.this.execute(plan, context, true, this);
+        }
+    }
+
+    private BoundNode bindNode(PhysicalNode node, int output, int[] inputs) {
+        if (node.executorType() == ExecutorType.GENERIC_OPERATOR) {
+            var config = node.executorConfig();
+            String name = String.valueOf(config.get("operatorName"));
+            BatchKernelKind kind = plannedBatchKernelKind(node);
+            var kernels = operatorRegistry.bind(
+                    String.valueOf(config.getOrDefault("singleKernelId", name)),
+                    String.valueOf(config.getOrDefault("batchKernelId", name)), inputs.length, kind);
+            return new BoundNode(output, inputs, null, kernels, kind, sequenceViewInputMode(node));
+        }
+        PhysicalExecutor executor = node.executorType() == ExecutorType.SPECIALIZED
+                ? executorRegistry.require(node.executorId()) : null;
+        return new BoundNode(output, inputs, executor, null, null, null);
+    }
+
     public ExecutionResult execute(PhysicalPlan plan, ExecutionContext context) {
         return execute(plan, context, true);
     }
 
     /** retainIntermediateValues=false 仅用于无需值追踪的执行；公共低层默认保留。 */
     public ExecutionResult execute(PhysicalPlan plan, ExecutionContext context, boolean retainIntermediateValues) {
+        return execute(plan, context, retainIntermediateValues, null);
+    }
+
+    private ExecutionResult execute(PhysicalPlan plan, ExecutionContext context,
+            boolean retainIntermediateValues, BoundOnlinePlan bound) {
         if (plan.environment() != context.environment()) {
             throw new IllegalArgumentException(
                     "Plan environment " + plan.environment() + " does not match context " + context.environment());
         }
-        executorRegistry.validate(plan);
-        validateExecutionStages(plan, context);
         int nodes = plan.nodes().size();
-        context.prepareStorage(nodes, retainIntermediateValues ? nodes : plan.peakLiveSlots());
+        if (bound == null) {
+            executorRegistry.validate(plan);
+            validateExecutionStages(plan);
+            context.prepareStorage(nodes, retainIntermediateValues ? nodes : plan.peakLiveSlots());
+        } else {
+            context.prepareIndexedStorage(bound.indexes);
+        }
         // C9：按物理拓扑序逐节点执行，每个节点只写入计划分配的唯一输出槽（slot:N）。
         for (int index = 0; index < plan.nodes().size(); index++) {
-            executeNode(plan.nodes().get(index), context);
+            executeNode(plan.nodes().get(index), context, bound == null ? null : bound.nodes[index]);
             if (!retainIntermediateValues) {
                 for (PhysicalPlan.SlotRelease release : plan.releasesAfterNode(index)) {
                     context.releaseIntermediate(release.slot(), release.physicalNodeId());
@@ -84,7 +155,7 @@ public final class DagRuntime {
         }
         Map<String, ValueHandle> outputs = new LinkedHashMap<>();
         for (Map.Entry<String, String> entry : plan.outputFeatureSlots().entrySet()) {
-            ValueHandle value = context.resultSlots().get(entry.getValue());
+            ValueHandle value = context.result(entry.getValue());
             if (value == null) {
                 throw new IllegalStateException("Output slot not produced: " + entry.getValue());
             }
@@ -95,7 +166,7 @@ public final class DagRuntime {
                 outputs, context.nodeStates(), context.runtimeCache().snapshot());
     }
 
-    private void executeNode(PhysicalNode node, ExecutionContext context) {
+    private void executeNode(PhysicalNode node, ExecutionContext context, BoundNode bound) {
         RuntimeNodeState state = context.state(node.physicalNodeId());
         // 状态更新与槽写入包在同一异常边界内：成功节点一定有结果，失败节点保留耗时和原始异常。
         state.markRunning();
@@ -118,16 +189,17 @@ public final class DagRuntime {
                             node.executorConfig().get("value"),
                             node.logicalValueShape(),
                             context.executionId());
-                    case FEATURE_OUTPUT -> executeFeatureOutput(node, context, state);
-                    case GENERIC_OPERATOR -> executeGenericOperator(node, context, state);
+                    case FEATURE_OUTPUT -> executeFeatureOutput(node, context, state, bound);
+                    case GENERIC_OPERATOR -> executeGenericOperator(node, context, state, bound);
                     case SPECIALIZED -> {
                         state.recordOperatorInvocation(
                                 OperatorInvocationKind.SPECIALIZED, null, 0);
-                        yield executorRegistry.require(node.executorId()).execute(node, context, state);
+                        var executor = bound == null ? executorRegistry.require(node.executorId()) : bound.executor();
+                        yield executor.execute(node, context, state);
                     }
                 };
             }
-            context.resultSlots().put(node.outputSlot(), result);
+            context.storeResult(node.outputSlot(), bound == null ? -1 : bound.output(), result);
             state.markSuccess(result, System.nanoTime() - start);
         } catch (RuntimeException error) {
             state.markFailure(error, System.nanoTime() - start);
@@ -357,13 +429,15 @@ public final class DagRuntime {
     private ValueHandle executeGenericOperator(
             PhysicalNode node,
             ExecutionContext context,
-            RuntimeNodeState state) {
+            RuntimeNodeState state,
+            BoundNode bound) {
         String operatorName = String.valueOf(node.executorConfig().get("operatorName"));
-        List<ValueHandle> inputHandles = node.inputSlots().stream()
-                .map(slot -> requireSlot(context, slot))
-                .toList();
+        List<ValueHandle> inputHandles = new ArrayList<>(node.inputSlots().size());
+        for (int i = 0; i < node.inputSlots().size(); i++) {
+            inputHandles.add(requireInput(node, context, bound, i));
+        }
         return vectorizedApply(
-                node, operatorName, inputHandles, context, state, node.logicalValueShape());
+                node, operatorName, inputHandles, context, state, node.logicalValueShape(), bound);
     }
 
     /**
@@ -376,7 +450,8 @@ public final class DagRuntime {
             List<ValueHandle> inputHandles,
             ExecutionContext context,
             RuntimeNodeState state,
-            ValueShape logicalValueShape) {
+            ValueShape logicalValueShape,
+            BoundNode bound) {
         return switch (invocationPolicy(node)) {
             case SINGLE_OR_BATCH_BY_INPUT_DOMAIN -> applySingleOrBatchByInputDomain(
                     node,
@@ -384,7 +459,8 @@ public final class DagRuntime {
                     inputHandles,
                     context,
                     state,
-                    logicalValueShape);
+                    logicalValueShape,
+                    bound);
         };
     }
 
@@ -394,7 +470,8 @@ public final class DagRuntime {
             List<ValueHandle> inputHandles,
             ExecutionContext context,
             RuntimeNodeState state,
-            ValueShape logicalValueShape) {
+            ValueShape logicalValueShape,
+            BoundNode bound) {
         for (ValueHandle inputHandle : inputHandles) {
             if (inputHandle instanceof FailedValueHandle failed && context.missingRows(node.outputSlot()) == null) {
                 return new FailedValueHandle(logicalValueShape, failed.failure());
@@ -403,17 +480,17 @@ public final class DagRuntime {
         EvaluationDomain domain = evaluationDomain(inputHandles);
         if (domain == EvaluationDomain.NONE) {
             state.recordOperatorInvocation(OperatorInvocationKind.SINGLE, null, 0);
-            SequenceViewInputMode sequenceMode = sequenceViewInputMode(node);
+            SequenceViewInputMode sequenceMode = bound == null ? sequenceViewInputMode(node) : bound.sequenceMode();
             IdentityHashMap<OperatorSequence, Object> materialized = new IdentityHashMap<>();
             List<Object> args = new ArrayList<>(inputHandles.size());
             for (ValueHandle inputHandle : inputHandles) {
                 args.add(SequenceViewArgumentAdapter.adapt(
                         inputHandle.raw(), sequenceMode, materialized));
             }
-            String singleKernelId = String.valueOf(node.executorConfig().getOrDefault(
-                    "singleKernelId", operatorName));
-            OperatorEvaluationResult result = operatorRegistry.evaluateRecovering(
-                    singleKernelId, args);
+            OperatorEvaluationResult result = bound == null
+                    ? operatorRegistry.evaluateRecovering(
+                            String.valueOf(node.executorConfig().getOrDefault("singleKernelId", operatorName)), args)
+                    : bound.kernels().evaluateRecovering(args);
             if (result.failed()) {
                 state.addOperatorFailures(1);
                 return new FailedValueHandle(
@@ -427,7 +504,7 @@ public final class DagRuntime {
         for (ValueHandle handle : inputHandles) {
             validateBatchValueSize(handle, domain, size, context, operatorName);
         }
-        BatchKernelKind plannedKind = plannedBatchKernelKind(node);
+        BatchKernelKind plannedKind = bound == null ? plannedBatchKernelKind(node) : bound.kind();
         state.recordOperatorInvocation(
                 plannedKind == BatchKernelKind.NATIVE
                         ? OperatorInvocationKind.BATCH_NATIVE
@@ -435,7 +512,7 @@ public final class DagRuntime {
                 batchDomain(domain),
                 0);
         List<Object> result = evaluateBatch(
-                node, operatorName, inputHandles, domain, context, state);
+                node, operatorName, inputHandles, domain, context, state, bound, plannedKind);
         // C9：result 为本次求值独占列表或 Kernel 已冻结的列表；运行时只读共享，避免二次拷贝。
         return switch (domain) {
             case SINGLE_CANDIDATE -> new CandidateVectorValue(result);
@@ -494,7 +571,9 @@ public final class DagRuntime {
             List<ValueHandle> inputHandles,
             EvaluationDomain domain,
             ExecutionContext context,
-            RuntimeNodeState state) {
+            RuntimeNodeState state,
+            BoundNode bound,
+            BatchKernelKind plannedKind) {
         int originalSize = evaluationSize(domain, context);
         state.setBatchRowCount(originalSize);
         if (originalSize == 0) return Collections.emptyList();
@@ -539,7 +618,7 @@ public final class DagRuntime {
         if (healthyRows != null && healthyRows.isEmpty()) return merged;
 
         RuntimeBatchLayout layout = new RuntimeBatchLayout(domain, context, healthyRows);
-        SequenceViewInputMode sequenceMode = sequenceViewInputMode(node);
+        SequenceViewInputMode sequenceMode = bound == null ? sequenceViewInputMode(node) : bound.sequenceMode();
         // C10：按计划声明的能力直接传列；物化缓存仅在首次访问序列视图时创建，且按组隔离。
         BatchSequenceMaterialization materialization = sequenceMode == SequenceViewInputMode.DIRECT
                 ? null : new BatchSequenceMaterialization();
@@ -551,11 +630,12 @@ public final class DagRuntime {
         }
         BatchOperatorResult result;
         try {
-            BatchKernelKind plannedKind = plannedBatchKernelKind(node);
-            String batchKernelId = String.valueOf(node.executorConfig().getOrDefault(
-                    "batchKernelId", operatorName));
-            result = operatorRegistry.evaluateBatchRecovering(
-                    batchKernelId, new BatchOperatorCall(layout, arguments), plannedKind);
+            BatchOperatorCall call = new BatchOperatorCall(layout, arguments);
+            result = bound == null
+                    ? operatorRegistry.evaluateBatchRecovering(
+                            String.valueOf(node.executorConfig().getOrDefault("batchKernelId", operatorName)),
+                            call, plannedKind)
+                    : bound.kernels().evaluateBatchRecovering(call);
         } catch (BatchOperatorEvaluationException error) {
             int originalRow = layout.originalRowIndex(error.rowIndex());
             throw EvaluationFailure.batchRowException(
@@ -870,11 +950,13 @@ public final class DagRuntime {
         ONLINE_CANDIDATE
     }
 
-    private static ValueHandle requireSingleInput(PhysicalNode node, ExecutionContext context) {
-        if (node.inputSlots().size() != 1) {
-            throw new IllegalStateException("Feature output must have exactly one input");
-        }
-        return requireSlot(context, node.inputSlots().get(0));
+    private static ValueHandle requireInput(
+            PhysicalNode node, ExecutionContext context, BoundNode bound, int port) {
+        String slot = node.inputSlots().get(port);
+        if (bound == null) return requireSlot(context, slot);
+        ValueHandle value = context.result(slot, bound.inputs()[port]);
+        if (value == null) throw new IllegalStateException("Input slot not available: " + slot);
+        return value;
     }
 
     /**
@@ -885,11 +967,15 @@ public final class DagRuntime {
     private ValueHandle executeFeatureOutput(
             PhysicalNode node,
             ExecutionContext context,
-            RuntimeNodeState state) {
+            RuntimeNodeState state,
+            BoundNode bound) {
         String name = (String) node.executorConfig().get("featureName");
         Object defaultValue = node.executorConfig().get("defaultValue");
         MissingRows missing = context.missingRows(node.outputSlot());
-        ValueHandle input = requireSingleInput(node, context);
+        if (node.inputSlots().size() != 1) {
+            throw new IllegalStateException("Feature output must have exactly one input");
+        }
+        ValueHandle input = requireInput(node, context, bound, 0);
         if (missing != null) {
             defaultValue = node.executorConfig().getOrDefault("missingDefault", defaultValue);
             if (defaultValue == null && Boolean.TRUE.equals(node.executorConfig().get("isRoot"))) {
@@ -1256,9 +1342,9 @@ public final class DagRuntime {
      * C10 最小闭环：计划固化阶段与执行上下文一致性校验——
      * OFFLINE 计划只允许 OFFLINE_BATCH 阶段节点，ONLINE 计划只允许候选批/请求共享节点。
      */
-    private static void validateExecutionStages(PhysicalPlan plan, ExecutionContext context) {
+    private static void validateExecutionStages(PhysicalPlan plan) {
         for (PhysicalNode node : plan.nodes()) {
-            if (context.environment() == ExecutionEnvironment.OFFLINE) {
+            if (plan.environment() == ExecutionEnvironment.OFFLINE) {
                 if (node.executionStage() != ExecutionStage.OFFLINE_BATCH) {
                     throw new IllegalArgumentException(
                             "Physical node " + node.physicalNodeId() + " has stage "
@@ -1274,7 +1360,7 @@ public final class DagRuntime {
     }
 
     private static ValueHandle requireSlot(ExecutionContext context, String slot) {
-        ValueHandle value = context.resultSlots().get(slot);
+        ValueHandle value = context.result(slot);
         if (value == null) throw new IllegalStateException("Input slot not available: " + slot);
         return value;
     }

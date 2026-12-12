@@ -19,6 +19,7 @@ import java.util.Set;
 
 public final class InitOptions {
     private final boolean propagateMissingInputs;
+    private final boolean onlineSequenceFusion;
     private final ExecutionEnvironment environment;
     private final String planId;
     private final Set<String> targetFeatures;
@@ -31,6 +32,7 @@ public final class InitOptions {
 
     private InitOptions(Builder builder) {
         this.propagateMissingInputs = builder.propagateMissingInputs;
+        this.onlineSequenceFusion = builder.onlineSequenceFusion;
         this.environment = Objects.requireNonNull(builder.environment, "environment");
         this.planId = blankToNull(builder.planId);
         this.targetFeatures = Collections.unmodifiableSet(
@@ -64,6 +66,7 @@ public final class InitOptions {
     }
 
     public ExecutionEnvironment environment() { return environment; }
+    public boolean onlineSequenceFusion() { return onlineSequenceFusion; }
     public boolean propagateMissingInputs() { return propagateMissingInputs; }
     public String planId() { return planId; }
     public Set<String> targetFeatures() { return targetFeatures; }
@@ -101,6 +104,14 @@ public final class InitOptions {
 
     public static final class Builder {
         private boolean propagateMissingInputs;
+        private boolean onlineSequenceFusion;
+
+        /** 默认关闭。仅在线计划可融合安全的等值序列计数和命中表达式。 */
+        public Builder onlineSequenceFusion(boolean enabled) {
+            this.onlineSequenceFusion = enabled;
+            return this;
+        }
+
         private ExecutionEnvironment environment;
 
         /** 模型级策略：缺失 BASE 短路，成功得到的空序列保留；默认沿用历史回退。 */

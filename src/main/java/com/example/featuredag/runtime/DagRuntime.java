@@ -1365,7 +1365,7 @@ public final class DagRuntime {
             ExecutionContext context) {
         if (value instanceof ValueHandle handle) return handle;
         if (logicalValueShape == ValueShape.SEQUENCE && value instanceof List<?> list) {
-            return new ListSequenceValue(context.executionId(), list);
+            return ListSequenceValue.forExecution(context.executionId(), list);
         }
         return wrap(value, logicalValueShape, context.executionId());
     }
@@ -1381,7 +1381,7 @@ public final class DagRuntime {
             String alignmentId) {
         if (value instanceof ValueHandle handle) return handle;
         if (logicalValueShape == ValueShape.SEQUENCE && value instanceof List<?> list) {
-            return new ListSequenceValue(alignmentId, list);
+            return ListSequenceValue.forExecution(alignmentId, list);
         }
         if (logicalValueShape == ValueShape.CANDIDATE_VECTOR && value instanceof List<?> list) {
             // list 可能是配置里长期共享的字面量，不能跳过拷贝；但 CandidateVectorValue 的紧凑

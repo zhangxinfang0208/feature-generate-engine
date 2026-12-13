@@ -27,7 +27,8 @@ final class FeatureInputDecoder {
             String sourceBinding,
             DataType dataType,
             ValueShape shape,
-            boolean itemScoped) {}
+            boolean itemScoped,
+            boolean borrowSharedSequence) {}
 
     private final List<SourceSpec> sources;
     private final List<SourceSpec> sharedSources;
@@ -41,15 +42,19 @@ final class FeatureInputDecoder {
     }
 
     static FeatureInputDecoder from(LogicalDag dag) {
+        return from(dag, false);
+    }
+
+    static FeatureInputDecoder from(LogicalDag dag, boolean borrowSharedSequences) {
         List<SourceSpec> sources = dag.orderedNodes().stream()
                 .filter(SourceNode.class::isInstance)
                 .map(SourceNode.class::cast)
                 // 解码规则直接取自已验证的逻辑源节点，避免 API 层重新解释原始配置。
-                .map(source -> new SourceSpec(
-                        source.sourceBinding(),
-                        source.outputType(),
-                        source.valueShape(),
-                        source.entityScopes().contains(EntityScope.ITEM)))
+                .map(source -> {
+                    boolean item = source.entityScopes().contains(EntityScope.ITEM);
+                    return new SourceSpec(source.sourceBinding(), source.outputType(),
+                            source.valueShape(), item, borrowSharedSequences && !item);
+                })
                 .toList();
         return new FeatureInputDecoder(sources);
     }
@@ -193,11 +198,19 @@ final class FeatureInputDecoder {
             if (source.dataType() == DataType.EVENT_SEQUENCE) {
                 return decodeEventSequence(source.sourceBinding(), values);
             }
+            // C1/C6：仅在线共享源可借用至同步返回，保留事件解码和 BIGINT 逐项校验。
+            if (readOnlyInputs && source.borrowSharedSequence()) {
+                if (source.dataType() == DataType.BIGINT) {
+                    List<?> input = values instanceof RandomAccess ? values : SequenceList.copyOf(values);
+                    return SequenceList.borrowed(decodeBigintValues(source.sourceBinding(), input, true));
+                }
+                return SequenceList.borrowed(values);
+            }
             if (source.dataType() == DataType.BIGINT) {
                 return decodeBigintValues(source.sourceBinding(), values, readOnlyInputs);
             }
             // C1/C6：保留快照身份。借用的普通列表不具备跨边界复用的所有权。
-            if (values instanceof SequenceList<?>) return values;
+            if (values instanceof SequenceList<?>) return SequenceList.copyOf(values);
             return readOnlyInputs ? Collections.unmodifiableList(values) : FeatureValueCollections.immutableList(values);
         }
         if (source.shape() == ValueShape.CANDIDATE_VECTOR) {

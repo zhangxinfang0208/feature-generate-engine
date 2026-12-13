@@ -15,10 +15,19 @@ public final class ListSequenceValue implements ValueHandle {
     private final List<Object> values;
 
     public ListSequenceValue(String alignmentId, List<?> values) {
+        this(alignmentId, values, false);
+    }
+
+    private ListSequenceValue(String alignmentId, List<?> values, boolean executing) {
         this.alignmentId = requireText(alignmentId, "alignmentId");
         Objects.requireNonNull(values, "values");
-        // C9：共享源和 Single 结果保留引擎快照与逻辑视图，外部列表仍防御复制。
-        this.values = SequenceList.copyOf(values);
+        this.values = executing && values instanceof SequenceList<?>
+                ? SequenceList.borrowed(values) : SequenceList.copyOf(values);
+    }
+
+    /** C9：只在同步执行链中保留已标记的只读底表和切片，普通外部列表仍做快照。 */
+    static ListSequenceValue forExecution(String alignmentId, List<?> values) {
+        return new ListSequenceValue(alignmentId, values, true);
     }
 
     public String alignmentId() { return alignmentId; }

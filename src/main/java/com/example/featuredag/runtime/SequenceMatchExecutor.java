@@ -1,5 +1,6 @@
 package com.example.featuredag.runtime;
 
+import com.example.featuredag.operator.OperatorSequence;
 import com.example.featuredag.operator.SequenceMatchIndex;
 import com.example.featuredag.physical.PhysicalNode;
 
@@ -21,8 +22,8 @@ public final class SequenceMatchExecutor implements PhysicalExecutor {
 
     @Override
     public ValueHandle execute(PhysicalNode node, ExecutionContext context, RuntimeNodeState state) {
-        var seq = context.result(node.inputSlots().get(0));
-        var keys = context.result(node.inputSlots().get(1));
+        var seq = context.requireSlot(node.inputSlots().get(0));
+        var keys = context.requireSlot(node.inputSlots().get(1));
         boolean presenceOnly = (Boolean) node.executorConfig().get("presenceOnly");
         String operator = (String) node.executorConfig().get("sourceOperator");
         var output = new ArrayList<Object>(Collections.nCopies(context.candidateCount(), null));
@@ -43,22 +44,19 @@ public final class SequenceMatchExecutor implements PhysicalExecutor {
                     continue;
                 }
                 try {
-                    if (!(raw instanceof List<?> list)) {
-                        throw new IllegalArgumentException(operator + " expects a sequence for sequence, got: "
-                                + (raw == null ? "null" : raw.getClass().getName()));
-                    }
                     // C10：首个健康行保持原批内核的线性比较，失败不推进建表状态。
                     // 即使只判命中也扫描至末尾，保留后续非法元素的异常语义。
                     if (!scanned) {
-                        int count = 0;
-                        for (int i = 0; i < list.size(); i++) {
-                            if (Objects.equals(list.get(i), key)) count++;
-                        }
+                        int count = scan(raw, key, operator);
                         output.set(row, presenceOnly ? Math.min(count, 1) : count);
                         scanned = true;
                         continue;
                     }
-                    if (index == null) index = SequenceMatchIndex.counts(list, presenceOnly);
+                    if (index == null) {
+                        index = raw instanceof OperatorSequence view
+                                ? SequenceMatchIndex.counts(view.size(), view::elementAt, presenceOnly)
+                                : SequenceMatchIndex.counts((List<?>) raw, presenceOnly);
+                    }
                     output.set(row, index.count(key));
                 } catch (RuntimeException error) {
                     String at = context.isOnlineBatch()
@@ -72,5 +70,23 @@ public final class SequenceMatchExecutor implements PhysicalExecutor {
         }
         return context.isOnlineBatch() ? CandidateBatchValue.owned(output, node.logicalValueShape())
                 : new CandidateVectorValue(output);
+    }
+
+    private static int scan(Object raw, Object key, String operator) {
+        int count = 0;
+        if (raw instanceof OperatorSequence view) {
+            int size = view.size();
+            for (int i = 0; i < size; i++) {
+                if (Objects.equals(view.elementAt(i), key)) count++;
+            }
+        } else if (raw instanceof List<?> list) {
+            for (int i = 0, size = list.size(); i < size; i++) {
+                if (Objects.equals(list.get(i), key)) count++;
+            }
+        } else {
+            throw new IllegalArgumentException(operator + " expects a sequence for sequence, got: "
+                    + (raw == null ? "null" : raw.getClass().getName()));
+        }
+        return count;
     }
 }

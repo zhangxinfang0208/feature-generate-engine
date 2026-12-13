@@ -46,12 +46,19 @@ public final class SequenceMatchIndex {
 
     public static SequenceMatchIndex counts(List<?> sequence, boolean presenceOnly) {
         SequenceMatchIndex index = new SequenceMatchIndex(sequence.size(), false);
-        for (Object key : sequence) {
-            int slot = index.slot(key);
-            int count = presenceOnly ? 1 : index.read(slot, key) + 1;
-            index.write(slot, key, count);
-        }
+        for (Object key : sequence) index.increment(key, presenceOnly);
         return index;
+    }
+
+    public static SequenceMatchIndex counts(int size, IntFunction<Object> elementAt, boolean presenceOnly) {
+        SequenceMatchIndex index = new SequenceMatchIndex(size, false);
+        for (int i = 0; i < size; i++) index.increment(elementAt.apply(i), presenceOnly);
+        return index;
+    }
+
+    private void increment(Object key, boolean presenceOnly) {
+        int slot = slot(key);
+        write(slot, key, presenceOnly ? 1 : read(slot, key) + 1);
     }
 
     public int count(Object key) {

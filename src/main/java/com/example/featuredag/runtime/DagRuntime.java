@@ -221,7 +221,7 @@ public final class DagRuntime {
             MissingRows input = context.missingRows(slot);
             if (input == null) continue;
             if (context.isOnlineBatch() && node.executionStage() == ExecutionStage.CANDIDATE_BATCH
-                    && requireSlot(context, slot) instanceof RequestBatchValue) {
+                    && context.requireSlot(slot) instanceof RequestBatchValue) {
                 input = input.broadcastGroups(context);
             }
             merged = MissingRows.union(merged, input, size);
@@ -953,7 +953,7 @@ public final class DagRuntime {
     private static ValueHandle requireInput(
             PhysicalNode node, ExecutionContext context, BoundNode bound, int port) {
         String slot = node.inputSlots().get(port);
-        if (bound == null) return requireSlot(context, slot);
+        if (bound == null) return context.requireSlot(slot);
         ValueHandle value = context.result(slot, bound.inputs()[port]);
         if (value == null) throw new IllegalStateException("Input slot not available: " + slot);
         return value;
@@ -1357,12 +1357,6 @@ public final class DagRuntime {
                                 + node.executionStage() + " but plan environment is ONLINE");
             }
         }
-    }
-
-    private static ValueHandle requireSlot(ExecutionContext context, String slot) {
-        ValueHandle value = context.result(slot);
-        if (value == null) throw new IllegalStateException("Input slot not available: " + slot);
-        return value;
     }
 
     private static ValueHandle wrapSource(

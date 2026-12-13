@@ -72,6 +72,13 @@ public final class ExecutionContext {
         return index == null ? null : indexedSlots[index];
     }
 
+    /** C9：槽缺失属于计划错误，与已绑定句柄中的业务缺失值分开处理。 */
+    ValueHandle requireSlot(String slot) {
+        ValueHandle value = result(slot);
+        if (value == null) throw new IllegalStateException("Input slot not available: " + slot);
+        return value;
+    }
+
     MissingRows missingRows(String slot) {
         return missingSlots == null ? null : missingSlots.get(slot);
     }

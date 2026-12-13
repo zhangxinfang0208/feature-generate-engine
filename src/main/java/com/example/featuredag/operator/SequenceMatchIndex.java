@@ -1,5 +1,6 @@
 package com.example.featuredag.operator;
 
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -76,6 +77,14 @@ public final class SequenceMatchIndex {
             results[tail] = result;
         }
         return result;
+    }
+
+    /** 多键查询按逻辑下标取并集。调用方在每行开始时清空位图，重复目标只遍历一次。 */
+    public void markPositions(Object key, BitSet selected) {
+        if (previous == null) throw new IllegalStateException("Expected a position index");
+        int tail = read(slot(key), key) - 1;
+        if (tail < 0 || selected.get(tail)) return;
+        for (int i = tail; i >= 0; i = previous[i] - 1) selected.set(i);
     }
 
     private List<Integer> materialize(int tail) {

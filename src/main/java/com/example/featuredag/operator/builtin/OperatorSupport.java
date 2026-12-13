@@ -14,10 +14,8 @@ import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 
@@ -469,24 +467,6 @@ final class OperatorSupport {
     /** 接管调用方新建的列表。返回后不得再通过其他引用修改原列表。 */
     static <T> List<T> freezeOwnedList(List<T> values) {
         return Collections.unmodifiableList(values);
-    }
-
-    static Map<Object, List<Integer>> buildPositionIndex(Object sequence, int size, String operator) {
-        Map<Object, List<Integer>> index = new LinkedHashMap<Object, List<Integer>>();
-        for (int i = 0; i < size; i++) {
-            Object element = sequenceElementAt(sequence, i, operator, "sequence");
-            List<Integer> positions = index.get(element);
-            if (positions == null) {
-                // 首次出现只需一个下标槽；索引直接持有该列表直到 batch 结束。
-                positions = new ArrayList<Integer>(1);
-                index.put(element, positions);
-            }
-            positions.add(i);
-        }
-        for (Map.Entry<Object, List<Integer>> entry : index.entrySet()) {
-            entry.setValue(freezeOwnedList(entry.getValue()));
-        }
-        return Collections.unmodifiableMap(index);
     }
 
     static IdentityBatchKey identityBatchKey(int groupIndex, Object... identities) {

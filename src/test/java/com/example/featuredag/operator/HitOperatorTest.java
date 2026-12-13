@@ -36,7 +36,7 @@ public final class HitOperatorTest {
     }
 
     @Test
-    public void scalarBatchAdapterFiltersEachRowIndependently() {
+    public void nativeBatchFiltersEachRowIndependently() {
         Map<String, Object> a1 = event("a", 1);
         Map<String, Object> b2 = event("b", 2);
         Map<String, Object> a3 = event("a", 3);
@@ -52,7 +52,8 @@ public final class HitOperatorTest {
                                 Collections.singletonList("a"),
                                 Arrays.asList("a", "c")))));
 
-        assertEquals(BatchKernelKind.SCALAR_ADAPTER, registry.batchKernelKind("hit"));
+        assertEquals(BatchKernelKind.NATIVE, registry.batchKernelKind("hit"));
+        assertEquals(BatchKernelKind.NATIVE, registry.recoveringBatchKernelKind("hit"));
         assertEquals(
                 Arrays.asList(Arrays.asList(a1, a3), Arrays.asList(c4, a1)),
                 ((ListBatchColumn) registry.evaluateBatch("hit", call).values()).values());

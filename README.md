@@ -53,7 +53,9 @@
 
 每个算子都拥有独立的 `.java` 实现类，负责自己的元数据、类型/shape 推断和单值求值。`InitialBusinessOperators` 是唯一的标准算子清单，`OperatorRegistry.standard()` 直接注册该清单。
 
-`find_indices`、`find_indices_any`、`count_distinct`、`zip_concat`、`calc_delta_seq` 提供原生 `BatchOperatorKernel`（批内按 identity 键复用收益显著）；其余 27 个（包括 `concat`、`append`、`join`、`list_concat`、`hit`、`group_count_concat`）不提供原生 Batch，由 `SCALAR_ADAPTER` 逐行适配。`find_indices_any` 会在共享长序列时复用源索引，在短序列、无复用或密集命中时自适应使用线性路径。
+`find_indices`、`find_indices_any`、`hit`、`intersection`、`count_distinct`、`zip_concat`、`calc_delta_seq` 提供批内复用。`to_int` 和 `to_bigint` 按列转换。其余标准算子由 `SCALAR_ADAPTER` 逐行适配。
+
+`find_indices_any` 和 `hit` 可以复用同组内连续候选共享的源序列索引。`intersection` 支持任意一侧共享，始终保留左侧的原值和首次出现顺序。启用条件与验证方式见 [批量执行说明](docs/architecture/operator-single-batch-execution.md)。
 
 ## 算子异常与衍生默认值
 

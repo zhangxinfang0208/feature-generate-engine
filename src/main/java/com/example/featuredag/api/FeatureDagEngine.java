@@ -799,11 +799,11 @@ public final class FeatureDagEngine {
                     new LogicalDagOptimizer(operators).analyze(dag), options.environment(), planId);
             // C10：在线由 bindOnline 一次性校验并绑定，离线仍在发布前校验全部专用执行器。
             if (options.environment() == ExecutionEnvironment.OFFLINE) executors.validate(plan);
-            // C1/C10：原始值追踪与扩展算子可能保留输入引用，沿用共享源快照边界。
-            boolean borrowSharedSequences = options.environment() == ExecutionEnvironment.ONLINE
+            // C1/C10：原始值追踪与扩展算子可能保留共享与 ITEM 序列引用，需保留快照。
+            boolean borrowOnlineSequences = options.environment() == ExecutionEnvironment.ONLINE
                     && options.runtimeTraceObserver() == RuntimeTraceObserver.NOOP
                     && options.operatorExtensions().isEmpty();
-            FeatureInputDecoder inputDecoder = FeatureInputDecoder.from(dag, borrowSharedSequences);
+            FeatureInputDecoder inputDecoder = FeatureInputDecoder.from(dag, borrowOnlineSequences);
             FeatureOutputEncoder outputEncoder = FeatureOutputEncoder.from(
                     dag, mapped.outputs());
             return new FeatureDagEngine(

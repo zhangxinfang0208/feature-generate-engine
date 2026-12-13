@@ -69,7 +69,7 @@ public final class SequenceMatchExecutor implements PhysicalExecutor {
             }
         }
         return context.isOnlineBatch() ? CandidateBatchValue.owned(output, node.logicalValueShape())
-                : new CandidateVectorValue(output);
+                : CandidateVectorValue.owned(output);
     }
 
     private static int scan(Object raw, Object key, String operator) {

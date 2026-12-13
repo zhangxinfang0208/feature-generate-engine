@@ -14,7 +14,7 @@ FeatureDagEngine engine = FeatureDagEngine.init(json, options);
 
 已有服务应在原有 builder 上设置该选项，沿用目标特征、缺失传播和观测配置。使用 `engine.describePhysicalPlan()` 检查是否出现 `SPECIALIZED/sequence-match`。开关仅影响本次构建的在线计划。关闭开关并重建引擎即可回退融合，回退数组索引和预绑定需切回旧制品。
 
-## 同步在线请求借用共享列表
+## 同步在线请求借用共享序列和 ITEM 序列
 
 如果从构造请求到最后一次调用返回期间，所有线程都保持输入及嵌套数据不变，可以使用借用入口。
 
@@ -23,9 +23,19 @@ OnlineGenerateRequest request = OnlineGenerateRequest.borrowed(requestId, shared
 GenerateResult result = engine.generate(request);
 ```
 
-`OnlineColumnarGenerateRequest.borrowed(...)` 同样适用。USER、SCENE 等共享域的普通随机访问序列（如 `ArrayList`）可直接供算子和切片读取。引擎不会为包装共享源而复制整份元素引用数组。输出编码与输入分离，最后一次调用返回后可以复用输入容器。
+列式请求可以用同一份输入调用 `generateColumnar` 获取行式结果，或调用 `generateColumnarResult` 获取列式结果。
 
-普通构造器仍会快照输入。非随机访问列表会先转成快照，以免按下标读取链表产生平方级开销。开启 `runtimeTraceObserver` 或注册扩展算子时，保留共享源的快照，避免同步调用结束后仍持有借用列表。BIGINT 保留逐项校验和必要转换，事件序列仍走专用解码。该优化不改变 ITEM 候选、分组批和离线请求的原有所有权约定。
+```java
+OnlineColumnarGenerateRequest columns = OnlineColumnarGenerateRequest.borrowed(
+        requestId, sharedValues, candidateIds, candidateColumns);
+OnlineColumnarGenerateResult result = engine.generateColumnarResult(columns);
+```
+
+USER、SCENE 等共享序列和每个 ITEM 的普通随机访问序列（如 `ArrayList`）可直接供算子和切片读取。例如 `tags = [["a","b","c"],["x","y","z"]]`，执行 `first_element(slice_by_indices(tags,[2,0,2]))` 时，每个候选只读取一次下标 2，输出列为 `["c","z"]`。输出编码与输入分离，最后一次调用返回后可以复用输入容器。
+
+列式输入的序列列按候选顺序解码一次，记录每个单元的只读视图和缺失位置。无缺失或开启缺失传播时，运行时可直接复用解码列。需要填入源默认值时，另建结果列，原始数据保持不变。`null` 表示缺失单元，`[]` 表示显式空序列。列式请求仍保存候选 ID 快照。
+
+普通构造器仍会快照输入。非随机访问的普通序列会先转成快照，以免按下标读取链表产生平方级开销。开启 `runtimeTraceObserver` 或注册扩展算子时，保留共享和 ITEM 序列快照，避免同步调用结束后仍持有借用列表。BIGINT 保留逐项校验和必要转换，事件序列仍走专用解码。分组批和离线请求沿用原有约定。
 
 ## 普通列表的切片视图
 
@@ -53,6 +63,7 @@ GenerateResult result = engine.generate(request);
 ## 内存与并发
 
 - C9 保留物理计划的命名槽。绑定阶段按拓扑顺序分配整数槽，验证输入已产生、输出唯一及根输出可达。每个请求单独分配值数组。扩展执行器如需访问 `ExecutionContext.resultSlots()`，运行时会把已产生的结果按原顺序写入 Map，此后复用同一份 Map。
+- 单请求在线执行时，运行时独占或内核已冻结的逐候选结果列可以直接传递给下游，避免为每个中间序列再复制一份候选引用数组。公开的 `CandidateVectorValue` 构造器仍为调用方的普通列表创建快照。
 - C10 在初始化时绑定物理计划指定的 Single、Batch 内核和专用执行器。运行时仍按请求输入域选择单行或批量求值，保留参数数量、结果行数、逐行失败和观测检查。直接调用低层 `DagRuntime.execute` 仍可执行未绑定计划。
 - `find_indices` 批内按请求组和具体序列对象隔离。首个健康候选直接扫描，第二次查询才建索引。位置模式通过原生整数数组保存前一个逻辑下标，首次查询某个键时才按原顺序生成不可变列表。计数和命中模式不存下标。
 - 数组表使用乘法混合和线性探测，最多 16,384 个槽，每次最多探测 16 次，剩余冲突交给局部 HashMap。槽值为 0 表示空槽，键可为 null。位置链和结果引用数组按序列长度分配，容量上限仅针对哈希表。没有跨请求缓存或请求内并行。
@@ -60,7 +71,7 @@ GenerateResult result = engine.generate(request);
 ## 验证
 
 ```bash
-mvn -Dtest=OnlineBorrowedSequenceTest,OnlineBorrowedInputTest,ListSliceViewTest,PositionOutputReuseTest,SequenceMatchInputTest,SequenceMatchIndexTest,PositionIndexIsolationTest,OnlineSequenceFusionTest,BoundOnlinePlanTest test
+mvn -Dtest=OnlineItemSequenceTest,CandidateVectorOwnershipTest,OnlineColumnarInputTest,OnlineColumnarOutputTest,OnlineBorrowedSequenceTest,OnlineBorrowedInputTest,ListSliceViewTest,PositionOutputReuseTest,SequenceMatchInputTest,SequenceMatchIndexTest,PositionIndexIsolationTest,OnlineSequenceFusionTest,BoundOnlinePlanTest test
 ./scripts/run-self-test.sh
 ```
 

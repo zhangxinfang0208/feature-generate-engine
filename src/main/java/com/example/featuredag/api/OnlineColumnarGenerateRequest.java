@@ -30,7 +30,7 @@ public final class OnlineColumnarGenerateRequest {
 
     /**
      * 同步只读借用：不复制特征列和嵌套值，候选 ID 列表仍保存快照。
-     * 从构造到最后一次 generateColumnar 返回期间，所有输入及嵌套值必须保持不变，
+     * 从构造到最后一次 generateColumnar 或 generateColumnarResult 返回期间，所有输入及嵌套值必须保持不变，
      * 包括通过访问器取得的引用；返回后可以复用输入容器。
      */
     public static OnlineColumnarGenerateRequest borrowed(

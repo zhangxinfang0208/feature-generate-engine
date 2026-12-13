@@ -238,7 +238,7 @@ public final class DagRuntime {
         ValueShape shape = node.logicalValueShape();
         if (context.isOfflineBatch()) return OfflineBatchValue.owned(values, shape);
         if (node.executionStage() == ExecutionStage.CANDIDATE_BATCH) {
-            return context.isOnlineBatch() ? CandidateBatchValue.owned(values, shape) : new CandidateVectorValue(values);
+            return context.isOnlineBatch() ? CandidateBatchValue.owned(values, shape) : CandidateVectorValue.owned(values);
         }
         if (context.isOnlineBatch()) return RequestBatchValue.owned(values, shape);
         return wrapSource(values.getFirst(), shape, context);
@@ -280,7 +280,11 @@ public final class DagRuntime {
         List<?> column = context.candidateColumn(name);
         if (column == null) {
             context.setMissingRows(outputSlot, size == 0 ? null : MissingRows.ALL);
-            return new CandidateVectorValue(Collections.nCopies(size, null));
+            return CandidateVectorValue.owned(Collections.nCopies(size, null));
+        }
+        if (column instanceof DecodedCandidateColumn decoded) {
+            context.setMissingRows(outputSlot, decoded.missingRows());
+            return new CandidateVectorValue(decoded);
         }
         BitSet missing = null;
         for (int index = 0; index < size; index++) {
@@ -386,7 +390,7 @@ public final class DagRuntime {
                             "Missing source feature " + featureName + " for candidate " + index);
                 }
             }
-            return new CandidateVectorValue(values);
+            return CandidateVectorValue.owned(values);
         }
         if (context.sharedSourceValues().containsKey(featureName)) {
             return wrapSource(
@@ -404,6 +408,10 @@ public final class DagRuntime {
     private static CandidateVectorValue bindCandidateColumn(
             String featureName, Object defaultValue, ExecutionContext context) {
         List<?> column = context.candidateColumn(featureName);
+        // C6/C10：无缺失的已解码列无需重复扫描。缺失时沿用默认值与候选下标报错规则。
+        if (column instanceof DecodedCandidateColumn decoded && decoded.missingRows() == null) {
+            return new CandidateVectorValue(decoded);
+        }
         List<Object> filled = null;
         for (int index = 0; index < context.candidateCount(); index++) {
             if (column != null && column.get(index) != null) continue;
@@ -418,10 +426,10 @@ public final class DagRuntime {
             }
             filled.set(index, defaultValue);
         }
-        // CandidateVectorValue 保留既有防御复制；正常列不再先按行收集一份中间 List。
+        if (filled != null) return CandidateVectorValue.owned(filled);
+        // 普通外部列按原有边界复制，防止低层调用方修改已返回的候选向量。
         @SuppressWarnings("unchecked")
-        List<Object> values = filled != null ? filled
-                : column == null ? List.of() : (List<Object>) column;
+        List<Object> values = column == null ? List.of() : (List<Object>) column;
         return new CandidateVectorValue(values);
     }
 
@@ -515,7 +523,7 @@ public final class DagRuntime {
                 node, operatorName, inputHandles, domain, context, state, bound, plannedKind);
         // C9：result 为本次求值独占列表或 Kernel 已冻结的列表；运行时只读共享，避免二次拷贝。
         return switch (domain) {
-            case SINGLE_CANDIDATE -> new CandidateVectorValue(result);
+            case SINGLE_CANDIDATE -> CandidateVectorValue.owned(result);
             case OFFLINE_ROW -> OfflineBatchValue.owned(result, logicalValueShape);
             case ONLINE_REQUEST -> RequestBatchValue.owned(result, logicalValueShape);
             case ONLINE_CANDIDATE -> CandidateBatchValue.owned(result, logicalValueShape);
@@ -1061,7 +1069,7 @@ public final class DagRuntime {
                 @SuppressWarnings("unchecked")
                 List<Object> objectValues = (List<Object>) replaced.values();
                 yield new DefaultApplication(
-                        new CandidateVectorValue(objectValues),
+                        CandidateVectorValue.owned(objectValues),
                         replaced.replacementCount());
             }
             case OfflineBatchValue batch -> {
@@ -1206,12 +1214,10 @@ public final class DagRuntime {
             case CandidateVectorValue vector -> {
                 List<?> widened = normalizeScalars(vector.values(), normalizer);
                 if (widened == vector.values()) yield handle;
-                // normalizeScalars 对 List<Object> 入参总是返回 List<Object>（未改写时原样透传，
-                // 改写时内部就地构建）；这里按已知的实际运行时类型转换，避免再拷贝一次——
-                // CandidateVectorValue 的构造器本身已经会拷贝一次。
+                // normalizeScalars 发生改写时返回新建的只读列。
                 @SuppressWarnings("unchecked")
                 List<Object> objectValues = (List<Object>) widened;
-                yield new CandidateVectorValue(objectValues);
+                yield CandidateVectorValue.owned(objectValues);
             }
             case OfflineBatchValue batch -> {
                 List<?> widened = normalizeBatchValues(

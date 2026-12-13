@@ -5,6 +5,7 @@ import com.example.featuredag.definition.EntityScope;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.SourceNode;
+import com.example.featuredag.operator.SequenceList;
 import com.example.featuredag.runtime.SequenceBlock;
 
 import java.math.BigDecimal;
@@ -195,7 +196,8 @@ final class FeatureInputDecoder {
             if (source.dataType() == DataType.BIGINT) {
                 return decodeBigintValues(source.sourceBinding(), values, readOnlyInputs);
             }
-            // 请求已快照冻结或显式只读借用（C1/C6），只加只读视图，不再复制序列。
+            // C1/C6：保留快照身份。借用的普通列表不具备跨边界复用的所有权。
+            if (values instanceof SequenceList<?>) return values;
             return readOnlyInputs ? Collections.unmodifiableList(values) : FeatureValueCollections.immutableList(values);
         }
         if (source.shape() == ValueShape.CANDIDATE_VECTOR) {

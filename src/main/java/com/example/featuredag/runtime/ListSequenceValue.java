@@ -1,9 +1,8 @@
 package com.example.featuredag.runtime;
 
 import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.operator.SequenceList;
 
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
@@ -18,7 +17,8 @@ public final class ListSequenceValue implements ValueHandle {
     public ListSequenceValue(String alignmentId, List<?> values) {
         this.alignmentId = requireText(alignmentId, "alignmentId");
         Objects.requireNonNull(values, "values");
-        this.values = Collections.unmodifiableList(new ArrayList<>(values));
+        // C9：共享源和 Single 结果保留引擎快照与逻辑视图，外部列表仍防御复制。
+        this.values = SequenceList.copyOf(values);
     }
 
     public String alignmentId() { return alignmentId; }

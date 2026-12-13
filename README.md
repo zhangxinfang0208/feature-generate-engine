@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | `discrete` | `discrete(value, boundaries)` | 对数值标量/序列分桶；序列元素共享同一组边界 |
 | `log_base` | `log_base(value, base, maxValue)` | value/base 支持等长序列与标量广播，maxValue 保持共享标量 |
-| `slice_by_indices` | `slice_by_indices(sequence, indices)` | 按下标选取序列元素 |
+| `slice_by_indices` | `slice_by_indices(sequence, indices)` | 按下标选取序列元素，引擎快照可自动使用[只读切片视图](docs/architecture/online-sequence-execution.md#普通列表的切片视图) |
 | `find_indices` | `find_indices(sequence, target)` | 返回所有匹配元素的下标 |
 | `find_indices_any` | `find_indices_any(sequence, targets)` | 返回命中任一目标值的全部下标并保持源顺序 |
 | `compare_smaller` | `compare_smaller(sequence, value)` | 返回严格小于数值阈值的全部零基下标，保持顺序 |

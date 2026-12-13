@@ -1,6 +1,5 @@
 package com.example.featuredag.operator;
 
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -80,12 +79,11 @@ public final class SequenceMatchIndex {
     }
 
     private List<Integer> materialize(int tail) {
-        if (previous[tail] == 0) return Collections.singletonList(tail);
         int count = 1;
         for (int p = previous[tail]; p != 0; p = previous[p - 1]) count++;
-        Integer[] ordered = new Integer[count];
+        int[] ordered = new int[count];
         for (int p = tail + 1; p != 0; p = previous[p - 1]) ordered[--count] = p - 1;
-        return Collections.unmodifiableList(Arrays.asList(ordered));
+        return new SequenceList.Positions(ordered);
     }
 
     private int slot(Object key) {

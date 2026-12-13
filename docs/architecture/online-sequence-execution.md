@@ -14,6 +14,14 @@ FeatureDagEngine engine = FeatureDagEngine.init(json, options);
 
 已有服务应在原有 builder 上设置该选项，沿用目标特征、缺失传播和观测配置。使用 `engine.describePhysicalPlan()` 检查是否出现 `SPECIALIZED/sequence-match`。开关仅影响本次构建的在线计划。关闭开关并重建引擎即可回退融合，回退数组索引和预绑定需切回旧制品。
 
+## 普通列表的切片视图
+
+在线和离线的 `slice_by_indices` 会自动识别引擎持有的只读 `SequenceList`，无需修改表达式或开启融合。请求构造器冻结列表的元素引用，解码和运行时包装可以沿用同一份快照。借用外部输入时仍须遵守原有只读约定。算子直接收到未经快照的普通列表时，仍会复制选中的元素引用。
+
+例如 `first_element(slice_by_indices(times, find_indices(ids, app_id)))` 在命中多条记录时只读取选中的第一个时间值。批内索引产生的升序下标由独立的 `int[]` 保存，末项在目标长度内时，切片可以直接共享下标。其他来源的下标逐项校验并保留顺序和重复项。即使下游只读取首项，非法后缀也会让本行按原规则失败。嵌套切片直接映射到原始快照。
+
+非空视图同时实现 `List` 和 `OperatorSequence`。通用节点沿用规划阶段根据 `supportsSequenceView()` 选择的输入策略。支持视图的算子可直接读取，不支持的算子在调用前收到物化列表。公开输出只复制需要保留的切片前缀，完整的不可变匹配下标可直接复用。切片视图在存活期间会引用原始快照，低层调用方应避免长期保留运行时跟踪结果。
+
 ## 什么时候融合
 
 `SequenceMatchRule` 按算子声明的 `SequenceMatchSemantic` 以及引用关系匹配。首期仅接受一条请求共享的 STRING BASE 序列和一个 ITEM 域的 STRING BASE 标量。被合并的算子必须确定、无副作用，中间节点必须非根且只有一个消费者。规则不穿过中间特征的默认值边界。
@@ -27,6 +35,8 @@ FeatureDagEngine engine = FeatureDagEngine.init(json, options);
 
 若 s 为 `["a","b","a"]`，k 为 `"a"`，下标为 `[0,2]`、次数为 2、命中为 1。输出下标的截断策略不会缩短计数范围。键的比较不隐式转换类型，接入端需保证离在线原始字段映射和 ID 类型一致。
 
+低层调用方传入的 `OperatorSequence` 按逻辑下标扫描和建表。绑定时检查生产者，未绑定执行时也会验证输入槽。缺少生产者属于计划错误，不能使用业务默认值掩盖。
+
 ## 内存与并发
 
 - C9 保留物理计划的命名槽。绑定阶段按拓扑顺序分配整数槽，验证输入已产生、输出唯一及根输出可达。每个请求单独分配值数组。扩展执行器如需访问 `ExecutionContext.resultSlots()`，运行时会把已产生的结果按原顺序写入 Map，此后复用同一份 Map。
@@ -37,7 +47,7 @@ FeatureDagEngine engine = FeatureDagEngine.init(json, options);
 ## 验证
 
 ```bash
-mvn -Dtest=SequenceMatchIndexTest,PositionIndexIsolationTest,OnlineSequenceFusionTest,BoundOnlinePlanTest test
+mvn -Dtest=ListSliceViewTest,PositionOutputReuseTest,SequenceMatchInputTest,SequenceMatchIndexTest,PositionIndexIsolationTest,OnlineSequenceFusionTest,BoundOnlinePlanTest test
 ./scripts/run-self-test.sh
 ```
 

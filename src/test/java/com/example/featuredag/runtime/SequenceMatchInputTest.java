@@ -5,6 +5,7 @@ import com.example.featuredag.api.InitOptions;
 import com.example.featuredag.api.OnlineGenerateRequest;
 import com.example.featuredag.operator.OperatorRegistry;
 import com.example.featuredag.operator.OperatorSequence;
+import com.example.featuredag.operator.SequenceMatchMode;
 import com.example.featuredag.physical.ExecutionEnvironment;
 import com.example.featuredag.physical.ExecutorType;
 import com.example.featuredag.physical.PhysicalNode;
@@ -47,6 +48,23 @@ public class SequenceMatchInputTest {
                 List.of(Map.of("k", List.of("a")))));
         assertTrue(captured.get().nodes().stream().anyMatch(n -> n.executorType() == ExecutorType.SPECIALIZED));
         return captured.get();
+    }
+
+    @Test
+    public void executorRequiresTypedMatchMode() {
+        var n = plan(true, false).nodes().stream()
+                .filter(node -> node.executorType() == ExecutorType.SPECIALIZED).findFirst().orElseThrow();
+        assertSame(SequenceMatchMode.PRESENCE, n.executorConfig().get("matchMode"));
+        var executor = new SequenceMatchExecutor();
+        for (Map<String, ?> config : List.of(
+                Map.of("sourceOperator", "find_indices"),
+                Map.of("sourceOperator", "find_indices", "matchMode", "PRESENCE"),
+                Map.of("sourceOperator", "find_indices", "matchMode", true))) {
+            var invalid = new PhysicalNode(n.physicalNodeId(), n.logicalNodeIds(), n.executorType(),
+                    n.executorId(), n.executionStage(), n.executionMode(), n.logicalValueShape(), n.inputSlots(),
+                    n.outputSlot(), n.cachePolicy(), n.materializationPolicy(), Map.copyOf(config));
+            assertThrows(IllegalArgumentException.class, () -> executor.validate(invalid));
+        }
     }
 
     @Test

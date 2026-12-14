@@ -21,7 +21,8 @@ import com.example.featuredag.physical.PhysicalPlan;
 import com.example.featuredag.physical.PhysicalPlanner;
 import com.example.featuredag.physical.PhysicalPlanPrinter;
 import com.example.featuredag.physical.rewrite.PhysicalRewriteRegistry;
-import com.example.featuredag.physical.rewrite.SequenceMatchRule;
+import com.example.featuredag.physical.rewrite.SequenceFrequencyRule;
+import com.example.featuredag.physical.rewrite.SequencePresenceRule;
 import com.example.featuredag.planning.LogicalDagOptimizer;
 import com.example.featuredag.runtime.CandidateBatchValue;
 import com.example.featuredag.runtime.CandidateVectorValue;
@@ -786,8 +787,8 @@ public final class FeatureDagEngine {
             PhysicalRewriteRegistry rewriteRules = PhysicalRewriteRegistry.standard();
             // C8/C10：只为显式启用的在线引擎注册改写，离线和默认计划保持原路由。
             if (options.environment() == ExecutionEnvironment.ONLINE && options.onlineSequenceFusion()) {
-                rewriteRules.register(new SequenceMatchRule(true))
-                        .register(new SequenceMatchRule(false));
+                rewriteRules.register(new SequencePresenceRule())
+                        .register(new SequenceFrequencyRule());
             }
             SequenceIndexRegistry sequenceIndexes = SequenceIndexRegistry.standard();
             PhysicalExecutorRegistry executors = PhysicalExecutorRegistry.standard(sequenceIndexes);

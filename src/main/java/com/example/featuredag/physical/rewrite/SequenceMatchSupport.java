@@ -4,15 +4,14 @@ import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.EntityScope;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.logical.FeatureOutputNode;
-import com.example.featuredag.logical.LiteralNode;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.LogicalNode;
 import com.example.featuredag.logical.OperatorNode;
 import com.example.featuredag.logical.SourceNode;
 import com.example.featuredag.operator.OperatorRegistry;
+import com.example.featuredag.operator.SequenceMatchMode;
 import com.example.featuredag.operator.SequenceMatchSemantic;
 import com.example.featuredag.physical.CachePolicy;
-import com.example.featuredag.physical.ExecutionEnvironment;
 import com.example.featuredag.physical.ExecutionMode;
 import com.example.featuredag.physical.ExecutionStage;
 import com.example.featuredag.physical.MaterializationPolicy;
@@ -23,36 +22,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-/** C8/C10：按语义和引用关系选择等值频次或存在性索引，计划中保留所有特征边界。 */
-public final class SequenceMatchRule implements PhysicalRewriteRule {
-    private final boolean presenceOnly;
+/** C8/C10：两条规则共用的等值计数子图校验和执行器配置。 */
+final class SequenceMatchSupport {
+    private SequenceMatchSupport() {}
 
-    public SequenceMatchRule(boolean presenceOnly) {
-        this.presenceOnly = presenceOnly;
-    }
-
-    @Override public String ruleId() { return presenceOnly ? "sequence-presence" : "sequence-frequency"; }
-    @Override public int priority() { return presenceOnly ? 210 : 200; }
-
-    @Override
-    public Optional<PhysicalRewrite> match(
-            OptimizedLogicalPlan optimized,
-            String rootNodeId,
-            ExecutionEnvironment environment,
-            OperatorRegistry operators) {
-        if (environment != ExecutionEnvironment.ONLINE) return Optional.empty();
+    /** C9：下标必须独占。计数是否可被消费由外层规则根据融合范围判断。 */
+    static Optional<OperatorNode> matchPositionsForCount(
+            OptimizedLogicalPlan optimized, OperatorRegistry operators, LogicalNode length) {
         LogicalDag dag = optimized.dag();
-        LogicalNode root = dag.node(rootNodeId);
-        LogicalNode length = root;
-        if (presenceOnly) {
-            if (!matches(optimized, operators, root, SequenceMatchSemantic.MINIMUM, 2, ValueShape.SCALAR)
-                    || !(dag.node(root.inputs().get(1).nodeId()) instanceof LiteralNode cap)
-                    || cap.outputType() != DataType.INT || !Integer.valueOf(1).equals(cap.value())) {
-                return Optional.empty();
-            }
-            length = dag.node(root.inputs().get(0).nodeId());
-            if (!exclusive(optimized, length)) return Optional.empty();
-        }
         if (!matches(optimized, operators, length, SequenceMatchSemantic.LENGTH, 1, ValueShape.SCALAR)) {
             return Optional.empty();
         }
@@ -67,15 +44,18 @@ public final class SequenceMatchRule implements PhysicalRewriteRule {
                 || !isStringSource(dag, key, ValueShape.SCALAR) || !key.entityScopes().contains(EntityScope.ITEM)) {
             return Optional.empty();
         }
-        // C9：共享计数只能作为融合根，位置序列或内部计数被复用时不得吞掉。
-        List<String> consumed = presenceOnly
-                ? List.of(pos.nodeId(), length.nodeId(), rootNodeId)
-                : List.of(pos.nodeId(), rootNodeId);
-        return Optional.of(new PhysicalRewrite(ruleId(), priority(), 1L, rootNodeId,
-                consumed, List.of(seq.nodeId(), key.nodeId()), PhysicalExecutorIds.SEQUENCE_MATCH,
+        return Optional.of(positions);
+    }
+
+    // C9：按依赖顺序记录融合节点，最后一个节点保留输出槽，外部输入只有序列和候选键。
+    static PhysicalRewrite rewrite(PhysicalRewriteRule rule, SequenceMatchMode mode,
+            OperatorNode positions, List<String> consumed) {
+        var inputs = positions.inputs();
+        return new PhysicalRewrite(rule.ruleId(), rule.priority(), 1L, consumed.getLast(),
+                consumed, List.of(inputs.get(0).nodeId(), inputs.get(1).nodeId()), PhysicalExecutorIds.SEQUENCE_MATCH,
                 ExecutionStage.CANDIDATE_BATCH, ExecutionMode.BATCH, CachePolicy.NONE,
                 MaterializationPolicy.LAZY, true,
-                Map.of("presenceOnly", presenceOnly, "sourceOperator", positions.operatorName())));
+                Map.of("matchMode", mode, "sourceOperator", positions.operatorName()));
     }
 
     private static boolean isStringSource(LogicalDag dag, LogicalNode input, ValueShape shape) {
@@ -84,12 +64,12 @@ public final class SequenceMatchRule implements PhysicalRewriteRule {
                 && input.outputType() == DataType.STRING && input.valueShape() == shape;
     }
 
-    private static boolean exclusive(OptimizedLogicalPlan plan, LogicalNode node) {
+    static boolean exclusive(OptimizedLogicalPlan plan, LogicalNode node) {
         return !plan.dag().rootNodeIds().contains(node.nodeId())
                 && plan.metadata().node(node.nodeId()).referenceCount() == 1;
     }
 
-    private static boolean matches(OptimizedLogicalPlan plan, OperatorRegistry registry, LogicalNode node,
+    static boolean matches(OptimizedLogicalPlan plan, OperatorRegistry registry, LogicalNode node,
             SequenceMatchSemantic semantic, int arity, ValueShape shape) {
         return node instanceof OperatorNode op && op.inputs().size() == arity
                 && op.valueShape() == shape && op.outputType() == DataType.INT

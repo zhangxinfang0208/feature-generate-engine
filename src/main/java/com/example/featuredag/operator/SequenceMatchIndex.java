@@ -44,21 +44,23 @@ public final class SequenceMatchIndex {
         return index;
     }
 
-    public static SequenceMatchIndex counts(List<?> sequence, boolean presenceOnly) {
+    public static SequenceMatchIndex counts(List<?> sequence, SequenceMatchMode mode) {
+        Objects.requireNonNull(mode, "mode");
         SequenceMatchIndex index = new SequenceMatchIndex(sequence.size(), false);
-        for (Object key : sequence) index.increment(key, presenceOnly);
+        for (Object key : sequence) index.increment(key, mode);
         return index;
     }
 
-    public static SequenceMatchIndex counts(int size, IntFunction<Object> elementAt, boolean presenceOnly) {
+    public static SequenceMatchIndex counts(int size, IntFunction<Object> elementAt, SequenceMatchMode mode) {
+        Objects.requireNonNull(mode, "mode");
         SequenceMatchIndex index = new SequenceMatchIndex(size, false);
-        for (int i = 0; i < size; i++) index.increment(elementAt.apply(i), presenceOnly);
+        for (int i = 0; i < size; i++) index.increment(elementAt.apply(i), mode);
         return index;
     }
 
-    private void increment(Object key, boolean presenceOnly) {
+    private void increment(Object key, SequenceMatchMode mode) {
         int slot = slot(key);
-        write(slot, key, presenceOnly ? 1 : read(slot, key) + 1);
+        write(slot, key, mode == SequenceMatchMode.PRESENCE ? 1 : read(slot, key) + 1);
     }
 
     public int count(Object key) {

@@ -2,6 +2,7 @@ package com.example.featuredag.runtime;
 
 import com.example.featuredag.operator.OperatorSequence;
 import com.example.featuredag.operator.SequenceMatchIndex;
+import com.example.featuredag.operator.SequenceMatchMode;
 import com.example.featuredag.physical.PhysicalNode;
 
 import java.util.ArrayList;
@@ -14,7 +15,7 @@ public final class SequenceMatchExecutor implements PhysicalExecutor {
     @Override
     public void validate(PhysicalNode node) {
         if (node.inputSlots().size() != 2
-                || !(node.executorConfig().get("presenceOnly") instanceof Boolean)
+                || !(node.executorConfig().get("matchMode") instanceof SequenceMatchMode)
                 || !(node.executorConfig().get("sourceOperator") instanceof String)) {
             throw new IllegalArgumentException("Invalid sequence-match node: " + node.physicalNodeId());
         }
@@ -24,7 +25,7 @@ public final class SequenceMatchExecutor implements PhysicalExecutor {
     public ValueHandle execute(PhysicalNode node, ExecutionContext context, RuntimeNodeState state) {
         var seq = context.requireSlot(node.inputSlots().get(0));
         var keys = context.requireSlot(node.inputSlots().get(1));
-        boolean presenceOnly = (Boolean) node.executorConfig().get("presenceOnly");
+        SequenceMatchMode mode = (SequenceMatchMode) node.executorConfig().get("matchMode");
         String operator = (String) node.executorConfig().get("sourceOperator");
         var output = new ArrayList<Object>(Collections.nCopies(context.candidateCount(), null));
         var missing = context.missingRows(node.outputSlot());
@@ -48,14 +49,14 @@ public final class SequenceMatchExecutor implements PhysicalExecutor {
                     // 即使只判命中也扫描至末尾，保留后续非法元素的异常语义。
                     if (!scanned) {
                         int count = scan(raw, key, operator);
-                        output.set(row, presenceOnly ? Math.min(count, 1) : count);
+                        output.set(row, mode == SequenceMatchMode.PRESENCE ? Math.min(count, 1) : count);
                         scanned = true;
                         continue;
                     }
                     if (index == null) {
                         index = raw instanceof OperatorSequence view
-                                ? SequenceMatchIndex.counts(view.size(), view::elementAt, presenceOnly)
-                                : SequenceMatchIndex.counts((List<?>) raw, presenceOnly);
+                                ? SequenceMatchIndex.counts(view.size(), view::elementAt, mode)
+                                : SequenceMatchIndex.counts((List<?>) raw, mode);
                     }
                     output.set(row, index.count(key));
                 } catch (RuntimeException error) {

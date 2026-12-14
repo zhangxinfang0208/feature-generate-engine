@@ -47,13 +47,20 @@ USER、SCENE 等共享序列和每个 ITEM 的普通随机访问序列（如 `Ar
 
 ## 什么时候融合
 
-`SequenceMatchRule` 按算子声明的 `SequenceMatchSemantic` 以及引用关系匹配。首期仅接受一条请求共享的 STRING BASE 序列和一个 ITEM 域的 STRING BASE 标量。被合并的算子必须确定、无副作用，中间节点必须非根且只有一个消费者。规则不穿过中间特征的默认值边界。
+开启 `.onlineSequenceFusion(true)` 后，在线引擎在初始化时注册两条独立规则。两条规则共用 `SequenceMatchSupport`，按算子声明的 `SequenceMatchSemantic` 和节点引用关系匹配。首期仅接受一条请求共享的 STRING BASE 序列和一个 ITEM 域的 STRING BASE 标量。被合并的算子必须确定、无副作用，中间节点必须非根且只有一个消费者。规则不穿过中间特征的默认值边界。
+
+| 规则类 | 规则 ID | 优先级 | 计划中的 matchMode |
+|---|---|---:|---|
+| `SequencePresenceRule` | `sequence-presence` | 210 | `PRESENCE` |
+| `SequenceFrequencyRule` | `sequence-frequency` | 200 | `FREQUENCY` |
+
+同一条链同时满足两条规则时，规划器优先选择存在性融合，跳过与它重叠的计数融合。互不重叠的链可以在同一计划中使用不同模式。两条规则生成的物理节点共用 `SequenceMatchExecutor`。首个有效候选的扫描和后续建表都使用节点配置中的 `SequenceMatchMode` 枚举。可在 `engine.describePhysicalPlan()` 中查看 `rewriteRuleId` 和 `matchMode`，业务表达式和开关保持不变。
 
 | 表达式或约束 | 执行结果 |
 |---|---|
 | `get_seq_length(find_indices(s, k))` | 返回整个序列中 k 的出现次数 |
 | `min(get_seq_length(find_indices(s, k)), 1)` | 右操作数必须为 INT 常量 1。如果计数没有其他消费者，直接返回 0 或 1 |
-| 计数有多个消费者 | 只融合到计数根，其他消费者共享该输出槽 |
+| 计数有多个消费者，或 `min` 的上限不满足存在性规则（如整数 2） | 只融合到计数根，保留完整次数供下游使用 |
 | 下标另有消费者、序列随 ITEM 变化、离线计划或类型不匹配 | 保留通用链路 |
 
 若 s 为 `["a","b","a"]`，k 为 `"a"`，下标为 `[0,2]`、次数为 2、命中为 1。输出下标的截断策略不会缩短计数范围。键的比较不隐式转换类型，接入端需保证离在线原始字段映射和 ID 类型一致。
@@ -71,8 +78,8 @@ USER、SCENE 等共享序列和每个 ITEM 的普通随机访问序列（如 `Ar
 ## 验证
 
 ```bash
-mvn -Dtest=OnlineItemSequenceTest,CandidateVectorOwnershipTest,OnlineColumnarInputTest,OnlineColumnarOutputTest,OnlineBorrowedSequenceTest,OnlineBorrowedInputTest,ListSliceViewTest,PositionOutputReuseTest,SequenceMatchInputTest,SequenceMatchIndexTest,PositionIndexIsolationTest,OnlineSequenceFusionTest,BoundOnlinePlanTest test
-./scripts/run-self-test.sh
+mvn -Dtest=OnlineItemSequenceTest,CandidateVectorOwnershipTest,OnlineColumnarInputTest,OnlineColumnarOutputTest,OnlineBorrowedSequenceTest,OnlineBorrowedInputTest,ListSliceViewTest,PositionOutputReuseTest,SequenceFusionRulesTest,SequenceMatchInputTest,SequenceMatchIndexTest,PositionIndexIsolationTest,OnlineSequenceFusionTest,BoundOnlinePlanTest test
+bash scripts/run-self-test.sh
 ```
 
 灰度对照时固定到达速率、CPU 配额和其他业务负载，分别比较进程 CPU 毫秒/请求、分配量、错误率、吞吐、GC 暂停及调度延迟。单独记录输入转换、引擎、回写和端到端 P99。低负载与饱和档都需验证，不能将各阶段的分位数相加。

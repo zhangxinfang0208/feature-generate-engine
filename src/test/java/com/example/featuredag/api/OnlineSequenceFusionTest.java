@@ -46,17 +46,45 @@ public class OnlineSequenceFusionTest {
                 .environment(ExecutionEnvironment.OFFLINE).onlineSequenceFusion(true).build())));
         var e = engine(both, true, true);
         assertEquals(1, fused(e));
+        assertTrue(e.describePhysicalPlan().contains("matchMode=FREQUENCY"));
         var req = new OnlineGenerateRequest("r", Map.of("seq", List.of("a", "a", "b")), KEYS);
         var rows = e.generate(req).candidateFeatureValues();
         assertEquals(List.of(List.of(2), List.of(0), List.of(1)), rows.stream().map(r -> r.get("amount")).toList());
         assertEquals(List.of(List.of(1), List.of(0), List.of(1)), rows.stream().map(r -> r.get("hits")).toList());
         var onlyHit = CONFIG.formatted(output("hits", HIT));
-        assertTrue(engine(onlyHit, true, true).describePhysicalPlan().contains("presenceOnly=true"));
-        assertFalse(engine(onlyHit.replace(",1)", ",2)"), true, true)
-                .describePhysicalPlan().contains("presenceOnly=true"));
+        var onlyPresence = engine(onlyHit, true, true);
+        assertEquals(1, fused(onlyPresence));
+        assertTrue(onlyPresence.describePhysicalPlan().contains("matchMode=PRESENCE"));
+        var capped = engine(CONFIG.formatted(output("capped", "min(" + COUNT + ",2)")), true, true);
+        assertEquals(1, fused(capped));
+        assertTrue(capped.describePhysicalPlan().contains("matchMode=FREQUENCY"));
+        assertEquals(List.of(2), capped.generate(new OnlineGenerateRequest("cap",
+                Map.of("seq", List.of("a", "a", "a")), KEYS)).candidateFeatureValues().getFirst().get("capped"));
         assertEquals(0, fused(engine(both.replace("USER", "ITEM"), true, true)));
         assertEquals(0, fused(engine(both.replace("ITEM", "USER"), true, true)));
         assertEquals(0, fused(engine(both.replace("STRING", "INT").replace("\"missing\"", "0"), true, true)));
+    }
+
+    @Test
+    public void independentChainsUseBothModesInOnePlanForScanAndIndex() {
+        var config = CONFIG.formatted("""
+                {"definition_type":"BASE","name":"other","type":"STRING","value_shape":"SEQUENCE","entity_scopes":["USER"]},
+                %s,%s
+                """.formatted(output("hits", HIT), output("amount", "get_seq_length(find_indices(other,app))")));
+        var optimized = engine(config, true, true);
+        assertEquals(2, fused(optimized));
+        var plan = optimized.describePhysicalPlan();
+        assertTrue(plan.lines().anyMatch(line -> line.contains("rewriteRuleId=sequence-presence")
+                && line.contains("matchMode=PRESENCE")));
+        assertTrue(plan.lines().anyMatch(line -> line.contains("rewriteRuleId=sequence-frequency")
+                && line.contains("matchMode=FREQUENCY")));
+        var req = new OnlineGenerateRequest("both", Map.of(
+                "seq", List.of("a", "a", "b", "b"),
+                "other", List.of("a", "a", "b", "b", "b")), KEYS);
+        var rows = optimized.generate(req).candidateFeatureValues();
+        assertEquals(engine(config, false, true).generate(req).candidateFeatureValues(), rows);
+        assertEquals(List.of(List.of(1), List.of(0), List.of(1)), rows.stream().map(r -> r.get("hits")).toList());
+        assertEquals(List.of(List.of(2), List.of(0), List.of(3)), rows.stream().map(r -> r.get("amount")).toList());
     }
 
     @Test

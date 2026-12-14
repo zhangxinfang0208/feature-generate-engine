@@ -29,7 +29,9 @@ public class SequenceMatchIndexTest {
             @Override public int hashCode() { throw new IllegalArgumentException("unhashable"); }
         };
         assertEquals(List.of(), SequenceMatchIndex.positions(0, i -> null).positionsOf(key));
-        assertEquals(0, SequenceMatchIndex.counts(List.of(), false).count(key));
+        for (SequenceMatchMode mode : SequenceMatchMode.values()) {
+            assertEquals(0, SequenceMatchIndex.counts(List.of(), mode).count(key));
+        }
     }
 
     @Test
@@ -46,8 +48,8 @@ public class SequenceMatchIndexTest {
 
     private static void check(List<?> sequence, List<?> keys) {
         var positions = SequenceMatchIndex.positions(sequence.size(), sequence::get);
-        var counts = SequenceMatchIndex.counts(sequence, false);
-        var hits = SequenceMatchIndex.counts(sequence, true);
+        var counts = SequenceMatchIndex.counts(sequence, SequenceMatchMode.FREQUENCY);
+        var hits = SequenceMatchIndex.counts(sequence, SequenceMatchMode.PRESENCE);
         for (Object key : keys) {
             var expected = new ArrayList<Integer>();
             for (int i = 0; i < sequence.size(); i++) {

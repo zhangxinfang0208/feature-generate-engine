@@ -21,7 +21,7 @@ list_concat(seq1, seq2, {"delimiter":"|"})
 
 ## `hit`
 
-`hit(seq_kv, seq_key)` 将 `seq_key` 转为查询集合，再按 `seq_kv` 原顺序扫描事件：
+`hit(seq_kv, seq_key)` 按查询键过滤事件。Single 顺序扫描事件。原生 Batch 对同组内连续至少 4 行共享、长度至少为 32 的事件序列构建位置索引。即使查询为空也会校验全部事件。
 
 - 命中事件原样进入结果，额外字段和值类型不会被改写；
 - `seq_kv` 中的重复事件会保留；

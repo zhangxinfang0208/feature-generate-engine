@@ -8,6 +8,10 @@
 `price: [99, 50]` 这类按候选顺序排列的特征列；旧 `generate()` / `generateBatch()`
 调用保持不变。输入、默认值和借用约束见 [列式在线输入](docs/architecture/online-columnar-input.md)。
 
+通过 `InitOptions.Builder.addFusionExtension(...)` 可以为当前引擎注册融合规则和专用执行器。
+例如 `new SequenceFirstMatchFusion()` 将按标签匹配、切片、取首项合并为一个物理节点。
+[接入示例与扩展约束](docs/architecture/operator-optimization-extension.md#融合扩展入口)。
+
 ## 标准算子
 
 `OperatorRegistry.standard()` 注册以下 32 个算子：
@@ -16,7 +20,7 @@
 | --- | --- | --- |
 | `discrete` | `discrete(value, boundaries)` | 对数值标量/序列分桶；序列元素共享同一组边界 |
 | `log_base` | `log_base(value, base, maxValue)` | value/base 支持等长序列与标量广播，maxValue 保持共享标量 |
-| `slice_by_indices` | `slice_by_indices(sequence, indices)` | 按下标选取序列元素 |
+| `slice_by_indices` | `slice_by_indices(sequence, indices)` | 按下标选取序列元素，引擎快照可自动使用[只读切片视图](docs/architecture/online-sequence-execution.md#普通列表的切片视图) |
 | `find_indices` | `find_indices(sequence, target)` | 返回所有匹配元素的下标 |
 | `find_indices_any` | `find_indices_any(sequence, targets)` | 返回命中任一目标值的全部下标并保持源顺序 |
 | `compare_smaller` | `compare_smaller(sequence, value)` | 返回严格小于数值阈值的全部零基下标，保持顺序 |
@@ -53,7 +57,9 @@
 
 每个算子都拥有独立的 `.java` 实现类，负责自己的元数据、类型/shape 推断和单值求值。`InitialBusinessOperators` 是唯一的标准算子清单，`OperatorRegistry.standard()` 直接注册该清单。
 
-`find_indices`、`find_indices_any`、`count_distinct`、`zip_concat`、`calc_delta_seq` 提供原生 `BatchOperatorKernel`（批内按 identity 键复用收益显著）；其余 27 个（包括 `concat`、`append`、`join`、`list_concat`、`hit`、`group_count_concat`）不提供原生 Batch，由 `SCALAR_ADAPTER` 逐行适配。`find_indices_any` 会在共享长序列时复用源索引，在短序列、无复用或密集命中时自适应使用线性路径。
+`find_indices`、`find_indices_any`、`hit`、`intersection`、`count_distinct`、`zip_concat`、`calc_delta_seq` 提供批内复用。`to_int` 和 `to_bigint` 按列转换。其余标准算子由 `SCALAR_ADAPTER` 逐行适配。
+
+`find_indices_any` 和 `hit` 可以复用同组内连续候选共享的源序列索引。`intersection` 支持任意一侧共享，始终保留左侧的原值和首次出现顺序。启用条件与验证方式见 [批量执行说明](docs/architecture/operator-single-batch-execution.md)。
 
 ## 算子异常与衍生默认值
 

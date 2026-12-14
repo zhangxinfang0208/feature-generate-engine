@@ -104,13 +104,62 @@ Native，兼容已有实现。
 捕获范围只包围 Kernel 求值，不包括注册、参数数量、推断、物理路由或结果行数校验。扩展 Kernel
 不得依赖引擎重试或事务回滚；失败前已产生的外部副作用无法撤销，因此推荐显式声明并实现无副作用。
 
+## 融合扩展入口
+
+业务工程使用 `com.example.featuredag.api.FusionExtension` 将一组规则与一个执行器一起注册。下面两个选项可以独立使用。
+
+```java
+InitOptions options = InitOptions.builder()
+        .environment(ExecutionEnvironment.ONLINE)
+        .onlineSequenceFusion(true)
+        .addFusionExtension(new SequenceFirstMatchFusion())
+        .build();
+FeatureDagEngine engine = FeatureDagEngine.init(json, options);
+System.out.println(engine.describePhysicalPlan());
+```
+
+| 入口 | 作用 |
+|---|---|
+| `.onlineSequenceFusion(true)` | 在线自动装配 `SequenceMatchFusion`，计数和存在性共用执行器。默认关闭 |
+| `.addFusionExtension(extension)` | 追加一个显式扩展。每条规则根据传入的执行环境决定是否匹配 |
+| `.fusionExtensions(list)` | 替换显式扩展列表，传入空列表或 null 可清空，内置开关不受影响 |
+| `.addOperatorExtension(operator)` | 注册普通表达式算子，融合前后都需要普通算子完成逻辑推断 |
+
+### 如何接入新的融合算法
+
+1. 实现 `PhysicalRewriteRule`，通过 `OperatorSemantic` 识别算子，按下节检查可安全消费的节点。将稳定的执行器 ID 定义在业务扩展或规则中。
+2. 实现 `PhysicalExecutor`，通过 `validate` 检查节点配置，在 `execute` 读取有序输入槽。使用 `context.requireSlot(slot)` 可直接读已绑定槽，避免将整张槽表转换成 Map。通过 `context.isMissing(node.outputSlot(), row)` 跳过缺失行。将 `PhysicalExecutor.isFailure(value)` 识别出的上游失败原样传递。在线候选行新发生的算子异常可用 `PhysicalExecutor.candidateFailure(context, state, row, operatorName, error)` 记录并写回对应行，保留失败位置和上层默认值。注册错误和输入槽错误应直接抛出。
+3. 实现 `FusionExtension` 并在初始化时加入 builder。无需修改引擎核心、标准算子清单或全局 ID 清单。已有表达式仍可关闭扩展走通用路径。
+
+下面是首项匹配扩展的完整装配方式。多条规则可以从 `rules()` 返回同一个列表，每条规则的 `PhysicalRewrite.executorId()` 必须与扩展一致。
+
+```java
+public final class SequenceFirstMatchFusion implements FusionExtension {
+    @Override public List<PhysicalRewriteRule> rules() {
+        return List.of(new SequenceFirstMatchRule());
+    }
+
+    @Override public String executorId() { return SequenceFirstMatchRule.EXECUTOR_ID; }
+    @Override public PhysicalExecutor executor() { return new SequenceFirstMatchExecutor(); }
+    @Override public boolean supportsBorrowedSequences() { return true; }
+}
+```
+
+### 注册、并发和回退
+
+- 注册表按引擎实例隔离。扩展必须提供非空规则列表、非空白的规则与执行器 ID、有效执行器。重复注册将导致初始化失败。开启内置开关时无需再次显式注册 `SequenceMatchFusion`。
+- 匹配结果的规则 ID、优先级、根和执行器 ID 在仲裁前校验。多条独立规则匹配同一子图时仍按原优先级仲裁。只有被选中的执行器参与物理计划执行。
+- `InitOptions` 对扩展列表做不可变快照。每次初始化装配一次，执行器在多个请求间并发复用，索引和临时数据应保存在本次调用中。显式扩展默认禁用在线序列借用。只有所有扩展都保证不跨同步调用持有借用输入、切片和外部容器时，才可声明 `supportsBorrowedSequences()` 返回 true。原始值追踪、普通算子扩展的快照保护仍生效。
+- 高层 API 会自动装配执行器。若直接用低层 `DagRuntime` 回放含自定义执行器的物理计划，调用方须在自己的 `PhysicalExecutorRegistry` 注册对应 ID 和执行器。移除扩展并重建引擎即可回退。
+- 可运行 `mvn -Dtest=FusionExtensionTest,SequenceFirstMatchFusionTest,OnlineSequenceFusionTest test`。跨包示例见 [FusionExtensionTest](../../src/test/java/com/example/featuredag/extension/FusionExtensionTest.java)，首项匹配的表达式和适用范围见[在线序列执行](online-sequence-execution.md#可选的首项匹配)。
+
 ## 4. 注册物理改写规则
 
 所有融合规则实现 `PhysicalRewriteRule`，并注册到 `PhysicalRewriteRegistry`。规则必须：
 
 1. 根据 `OperatorSemantic` 和 DAG 边匹配，不判断业务算子名；
 2. 检查 `ExecutionEnvironment`；
-3. 检查被消费节点不是根且引用数为 1；
+3. 检查融合根之外的中间节点不属于输出根，且引用数为 1；
 4. 检查算子确定性和无副作用；
 5. 返回 root、consumed nodes、external inputs、executorId 和完整执行策略；
 6. 不修改任何 `LogicalNode`。
@@ -141,9 +190,9 @@ SequenceCardinality(
 
 ## 5. 注册专用执行器
 
-新增专用物理算法时：
+直接装配低层注册表时可按以下步骤操作。
 
-1. 在 `PhysicalExecutorIds` 增加稳定的 `executorId`；
+1. 选择稳定的 `executorId`，业务扩展可自行定义；
 2. 实现 `PhysicalExecutor`；
 3. 注册到 `PhysicalExecutorRegistry`；
 4. 由改写规则生成相同的 `executorId`；

@@ -1,13 +1,16 @@
 package com.example.featuredag.operator.builtin;
 
 import com.example.featuredag.definition.DataType;
+import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.operator.BatchOperatorCall;
 import com.example.featuredag.operator.BatchOperatorResult;
 import com.example.featuredag.operator.BatchOperatorResultBuilder;
-import com.example.featuredag.operator.OperatorInputMetadata;
-import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.operator.OperatorInference;
+import com.example.featuredag.operator.OperatorInputMetadata;
+import com.example.featuredag.operator.OperatorSemantic;
 import com.example.featuredag.operator.RecoverableBatchOperatorKernel;
+import com.example.featuredag.operator.SequenceMatchIndex;
+import com.example.featuredag.operator.SequenceMatchSemantic;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -19,10 +22,11 @@ import java.util.Objects;
 /** 返回目标值在序列中的全部逻辑下标，未命中时返回不可变空列表。 */
 public final class FindIndicesOperator extends AbstractBuiltinOperator
         implements RecoverableBatchOperatorKernel {
-    private static final Map<Object, List<Integer>> UNINDEXED = Collections.emptyMap();
+    private static final SequenceMatchIndex UNINDEXED = SequenceMatchIndex.positions(0, i -> null);
 
     public FindIndicesOperator() {
-        super("find_indices", 2, 2, true, true);
+        super("find_indices", 2, 2, true, true,
+                Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.POSITIONS));
     }
 
     @Override
@@ -40,31 +44,42 @@ public final class FindIndicesOperator extends AbstractBuiltinOperator
         BatchOperatorResultBuilder result = new BatchOperatorResultBuilder(call.rowCount());
         // C10：算法选择留在 Kernel 内；首次查询直接扫描，同组同一序列再次出现才建索引。
         // 独立序列不支付全量索引成本；所有请求状态仅保存在本次调用的局部 Map 中。
-        Map<OperatorSupport.IdentityBatchKey, Map<Object, List<Integer>>> indexes =
-                new LinkedHashMap<OperatorSupport.IdentityBatchKey, Map<Object, List<Integer>>>();
+        Map<OperatorSupport.IdentityBatchKey, SequenceMatchIndex> indexes =
+                new LinkedHashMap<OperatorSupport.IdentityBatchKey, SequenceMatchIndex>();
+        // 最近建好的索引按组号加序列引用缓存，连续重复行不再分配 IdentityBatchKey。
+        int cachedGroupIndex = -1;
+        Object cachedSequence = null;
+        SequenceMatchIndex cachedIndex = null;
         for (int rowIndex = 0; rowIndex < call.rowCount(); rowIndex++) {
             Object sequence = call.arguments().get(0).valueAt(rowIndex);
             Object target = call.arguments().get(1).valueAt(rowIndex);
             int groupIndex = call.layout().groupIndexAt(rowIndex);
             try {
-                OperatorSupport.IdentityBatchKey key = OperatorSupport.identityBatchKey(
-                        groupIndex, sequence);
-                Map<Object, List<Integer>> index = indexes.get(key);
-                if (index == null) {
-                    List<Integer> positions = find(sequence, target);
-                    indexes.put(key, UNINDEXED);
-                    result.addValue(positions);
-                    continue;
+                SequenceMatchIndex index;
+                if (cachedIndex != null && cachedGroupIndex == groupIndex
+                        && cachedSequence == sequence) {
+                    index = cachedIndex;
+                } else {
+                    OperatorSupport.IdentityBatchKey key = OperatorSupport.identityBatchKey(
+                            groupIndex, sequence);
+                    index = indexes.get(key);
+                    if (index == null) {
+                        List<Integer> positions = find(sequence, target);
+                        indexes.put(key, UNINDEXED);
+                        result.addValue(positions);
+                        continue;
+                    }
+                    if (index == UNINDEXED) {
+                        int size = OperatorSupport.sequenceSize(sequence, name(), "sequence");
+                        index = SequenceMatchIndex.positions(size, i ->
+                                OperatorSupport.sequenceElementAt(sequence, i, name(), "sequence"));
+                        indexes.put(key, index);
+                    }
+                    cachedGroupIndex = groupIndex;
+                    cachedSequence = sequence;
+                    cachedIndex = index;
                 }
-                if (index == UNINDEXED) {
-                    int size = OperatorSupport.sequenceSize(sequence, name(), "sequence");
-                    index = OperatorSupport.buildPositionIndex(sequence, size, name());
-                    indexes.put(key, index);
-                }
-                List<Integer> positions = index.get(target);
-                result.addValue(positions == null
-                        ? Collections.<Integer>emptyList()
-                        : positions);
+                result.addValue(index.positionsOf(target));
             } catch (RuntimeException error) {
                 result.addFailure(error);
             }

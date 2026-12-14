@@ -53,8 +53,8 @@ public final class SequenceKeyCountExecutor implements PhysicalExecutor {
         }
         SequenceKeyDomain keyDomain = keyDomain(node);
         SequenceIndexProvider provider = indexRegistry.require(keyDomain);
-        ValueHandle sequenceHandle = requireSlot(context, node.inputSlots().get(0));
-        ValueHandle keyHandle = requireSlot(context, node.inputSlots().get(1));
+        ValueHandle sequenceHandle = context.requireSlot(node.inputSlots().get(0));
+        ValueHandle keyHandle = context.requireSlot(node.inputSlots().get(1));
         // 在线分组批的序列按请求组变化，需要逐组建索引；单请求则可直接复用下面的统一候选向量路径。
         if (context.isOnlineBatch()) {
             return executeOnlineBatch(
@@ -326,12 +326,6 @@ public final class SequenceKeyCountExecutor implements PhysicalExecutor {
                     "Candidate input has incompatible runtime value handle");
         }
         return handle.raw();
-    }
-
-    private static ValueHandle requireSlot(ExecutionContext context, String slot) {
-        ValueHandle value = context.resultSlots().get(slot);
-        if (value == null) throw new IllegalStateException("Input slot not available: " + slot);
-        return value;
     }
 
     private static SequenceKeyDomain keyDomain(PhysicalNode node) {

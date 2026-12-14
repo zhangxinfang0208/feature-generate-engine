@@ -108,7 +108,7 @@ sequenceCardinality(上述结果)               // 统计过滤后的元素个�
 
 ### 4.2 一个具体规则：CountAfterKeyedSequenceFilterRule（默认不注册）
 
-它是当前仓库唯一的融合规则，默认不进入 `standard()` 注册表；需要开启时显式
+该规则用于低层注册示例。高层 API 支持[按引擎注册融合扩展](operator-optimization-extension.md#融合扩展入口)。低层启用此规则时可显式
 `new PhysicalRewriteRegistry().register(new CountAfterKeyedSequenceFilterRule())`
 并传给 `PhysicalPlanner`。它匹配的模式（`physical/rewrite/CountAfterKeyedSequenceFilterRule.java:26`）：
 
@@ -269,8 +269,7 @@ feature:matching_count → slot:5
 3. 先看现有规则能否匹配新模式，能匹配就不要新增规则；
 4. 确需新规则时实现 `PhysicalRewriteRule`，注册到 `PhysicalRewriteRegistry`，
    在 `match()` 里检查：环境、语义、非根、引用计数 1、外部输入齐全；
-5. 新算法时在 `PhysicalExecutorIds` 加 executorId、实现 `PhysicalExecutor` 并注册到
-   `PhysicalExecutorRegistry`；新索引结构时注册 `SequenceIndexProvider`；
+5. 新算法实现 `PhysicalExecutor`，在 `FusionExtension` 中将规则与执行器绑定，通过 `InitOptions.Builder.addFusionExtension` 注册；
 6. 补充测试：语义别名可匹配、无语义不匹配、ONLINE/OFFLINE、根与共享节点安全、
    FeatureOutput 中转、空序列/空候选/重复 key、缓存隔离、fail-fast；
 7. 更新本文档与扩展规范（`operator-optimization-extension.md`）及 C1–C10 相关注解。

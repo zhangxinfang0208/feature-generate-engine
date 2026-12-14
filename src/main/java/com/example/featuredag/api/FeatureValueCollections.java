@@ -1,5 +1,7 @@
 package com.example.featuredag.api;
 
+import com.example.featuredag.operator.SequenceList;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -12,7 +14,7 @@ final class FeatureValueCollections {
 
     static List<?> immutableList(List<?> values) {
         Objects.requireNonNull(values, "feature values");
-        return Collections.unmodifiableList(new ArrayList<>(values));
+        return SequenceList.copyOf(values);
     }
 
     static List<?> singleton(Object value) {

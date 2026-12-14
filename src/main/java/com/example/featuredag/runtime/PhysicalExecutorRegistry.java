@@ -45,6 +45,7 @@ public final class PhysicalExecutorRegistry {
     public static PhysicalExecutorRegistry standard(SequenceIndexRegistry indexRegistry) {
         return new PhysicalExecutorRegistry().register(
                 PhysicalExecutorIds.SEQUENCE_KEY_COUNT,
-                new SequenceKeyCountExecutor(indexRegistry));
+                new SequenceKeyCountExecutor(indexRegistry))
+                .register(PhysicalExecutorIds.SEQUENCE_MATCH, new SequenceMatchExecutor());
     }
 }

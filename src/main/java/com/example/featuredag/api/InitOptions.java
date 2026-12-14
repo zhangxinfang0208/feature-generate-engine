@@ -19,6 +19,7 @@ import java.util.Set;
 
 public final class InitOptions {
     private final boolean propagateMissingInputs;
+    private final boolean onlineSequenceFusion;
     private final ExecutionEnvironment environment;
     private final String planId;
     private final Set<String> targetFeatures;
@@ -28,9 +29,11 @@ public final class InitOptions {
     private final RuntimeObserver runtimeObserver;
     private final RuntimeTraceObserver runtimeTraceObserver;
     private final List<OperatorDefinition> operatorExtensions;
+    private final List<FusionExtension> fusionExtensions;
 
     private InitOptions(Builder builder) {
         this.propagateMissingInputs = builder.propagateMissingInputs;
+        this.onlineSequenceFusion = builder.onlineSequenceFusion;
         this.environment = Objects.requireNonNull(builder.environment, "environment");
         this.planId = blankToNull(builder.planId);
         this.targetFeatures = Collections.unmodifiableSet(
@@ -51,6 +54,7 @@ public final class InitOptions {
                 builder.runtimeTraceObserver, "runtimeTraceObserver");
         this.operatorExtensions = Collections.unmodifiableList(
                 new ArrayList<OperatorDefinition>(builder.operatorExtensions));
+        this.fusionExtensions = List.copyOf(builder.fusionExtensions);
     }
 
     public static Builder builder() { return new Builder(); }
@@ -64,6 +68,7 @@ public final class InitOptions {
     }
 
     public ExecutionEnvironment environment() { return environment; }
+    public boolean onlineSequenceFusion() { return onlineSequenceFusion; }
     public boolean propagateMissingInputs() { return propagateMissingInputs; }
     public String planId() { return planId; }
     public Set<String> targetFeatures() { return targetFeatures; }
@@ -75,6 +80,9 @@ public final class InitOptions {
     public RuntimeObserver runtimeObserver() { return runtimeObserver; }
     public RuntimeTraceObserver runtimeTraceObserver() { return runtimeTraceObserver; }
     public List<OperatorDefinition> operatorExtensions() { return operatorExtensions; }
+
+    /** 仅返回显式注册的扩展，不含由内置开关启用的规则。 */
+    public List<FusionExtension> fusionExtensions() { return fusionExtensions; }
 
     private static String blankToNull(String value) {
         if (value == null) return null;
@@ -101,6 +109,14 @@ public final class InitOptions {
 
     public static final class Builder {
         private boolean propagateMissingInputs;
+        private boolean onlineSequenceFusion;
+
+        /** 默认关闭。仅在线计划可融合安全的等值序列计数和命中表达式。 */
+        public Builder onlineSequenceFusion(boolean enabled) {
+            this.onlineSequenceFusion = enabled;
+            return this;
+        }
+
         private ExecutionEnvironment environment;
 
         /** 模型级策略：缺失 BASE 短路，成功得到的空序列保留；默认沿用历史回退。 */
@@ -119,6 +135,7 @@ public final class InitOptions {
         private RuntimeObserver runtimeObserver = RuntimeObserver.noop();
         private RuntimeTraceObserver runtimeTraceObserver = RuntimeTraceObserver.noop();
         private final List<OperatorDefinition> operatorExtensions = new ArrayList<>();
+        private final List<FusionExtension> fusionExtensions = new ArrayList<>();
 
         public Builder environment(ExecutionEnvironment value) {
             this.environment = value;
@@ -189,6 +206,19 @@ public final class InitOptions {
                     addOperatorExtension(value);
                 }
             }
+            return this;
+        }
+
+        /** 注册当前引擎的融合扩展。与内置序列开关独立，适用环境由每条规则判断。 */
+        public Builder addFusionExtension(FusionExtension value) {
+            fusionExtensions.add(Objects.requireNonNull(value, "fusionExtension"));
+            return this;
+        }
+
+        /** 替换显式注册的融合扩展，传入 null 或空列表可清空。 */
+        public Builder fusionExtensions(List<? extends FusionExtension> values) {
+            fusionExtensions.clear();
+            if (values != null) values.forEach(this::addFusionExtension);
             return this;
         }
 

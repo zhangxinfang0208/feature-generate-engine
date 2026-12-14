@@ -3,6 +3,9 @@ package com.example.featuredag.operator.builtin;
 import com.example.featuredag.operator.BorrowedArgumentsKernel;
 import com.example.featuredag.operator.OperatorInputMetadata;
 import com.example.featuredag.operator.OperatorInference;
+import com.example.featuredag.operator.OperatorSemantic;
+import com.example.featuredag.operator.SequenceMatchSemantic;
+import com.example.featuredag.operator.SequenceList;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -17,7 +20,8 @@ import java.util.List;
  */
 public final class SliceByIndicesOperator extends AbstractBuiltinOperator implements BorrowedArgumentsKernel {
     public SliceByIndicesOperator() {
-        super("slice_by_indices", 2, 2, true, true);
+        super("slice_by_indices", 2, 2, true, true,
+                Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.SLICE));
     }
 
     @Override
@@ -31,22 +35,28 @@ public final class SliceByIndicesOperator extends AbstractBuiltinOperator implem
         return slice(arguments.get(0), arguments.get(1));
     }
 
-    private List<Object> slice(Object rawSequence, Object rawIndices) {
+    private List<?> slice(Object rawSequence, Object rawIndices) {
         int sequenceSize = OperatorSupport.sequenceSize(rawSequence, name(), "sequence");
         int indexCount = OperatorSupport.sequenceSize(rawIndices, name(), "indices");
+        if (rawSequence instanceof SequenceList<?>) {
+            if (indexCount == 0) return Collections.emptyList();
+            return ((SequenceList<?>) rawSequence).select(rawIndices, indexCount,
+                    p -> checkedIndex(rawIndices, p, sequenceSize));
+        }
         List<Object> result = new ArrayList<Object>(indexCount);
         // 每个下标先做整数和边界校验；允许重复下标，并严格保持 indices 的顺序。
         for (int position = 0; position < indexCount; position++) {
-            int index = OperatorSupport.asSequenceIndex(
-                    OperatorSupport.sequenceElementAt(
-                            rawIndices, position, name(), "indices"),
-                    position,
-                    sequenceSize,
-                    name());
+            int index = checkedIndex(rawIndices, position, sequenceSize);
             result.add(OperatorSupport.sequenceElementAt(
                     rawSequence, index, name(), "sequence"));
         }
         // result 为本次调用独占的局部列表，包装后不再修改，无需再次复制。
         return Collections.unmodifiableList(result);
+    }
+
+    private int checkedIndex(Object indices, int position, int size) {
+        return OperatorSupport.asSequenceIndex(
+                OperatorSupport.sequenceElementAt(indices, position, name(), "indices"),
+                position, size, name());
     }
 }

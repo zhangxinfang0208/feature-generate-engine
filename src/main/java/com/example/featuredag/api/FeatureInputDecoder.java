@@ -5,6 +5,8 @@ import com.example.featuredag.definition.EntityScope;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.SourceNode;
+import com.example.featuredag.operator.SequenceList;
+import com.example.featuredag.runtime.DecodedCandidateColumn;
 import com.example.featuredag.runtime.SequenceBlock;
 
 import java.math.BigDecimal;
@@ -28,11 +30,15 @@ final class FeatureInputDecoder {
             ValueShape shape,
             boolean itemScoped) {}
 
+    private enum InputMode { COPY, READ_ONLY, ONLINE_VIEW }
+
+    private final InputMode onlineMode;
     private final List<SourceSpec> sources;
     private final List<SourceSpec> sharedSources;
     private final List<SourceSpec> itemSources;
 
-    private FeatureInputDecoder(List<SourceSpec> sources) {
+    private FeatureInputDecoder(List<SourceSpec> sources, boolean borrowOnlineSequences) {
+        this.onlineMode = borrowOnlineSequences ? InputMode.ONLINE_VIEW : InputMode.COPY;
         this.sources = List.copyOf(sources);
         // C1/C10：实体域来自已验证的逻辑源节点，初始化时固化在线解码分组。
         this.sharedSources = this.sources.stream().filter(source -> !source.itemScoped()).toList();
@@ -40,17 +46,18 @@ final class FeatureInputDecoder {
     }
 
     static FeatureInputDecoder from(LogicalDag dag) {
+        return from(dag, true);
+    }
+
+    static FeatureInputDecoder from(LogicalDag dag, boolean borrowOnlineSequences) {
         List<SourceSpec> sources = dag.orderedNodes().stream()
                 .filter(SourceNode.class::isInstance)
                 .map(SourceNode.class::cast)
                 // 解码规则直接取自已验证的逻辑源节点，避免 API 层重新解释原始配置。
-                .map(source -> new SourceSpec(
-                        source.sourceBinding(),
-                        source.outputType(),
-                        source.valueShape(),
-                        source.entityScopes().contains(EntityScope.ITEM)))
+                .map(source -> new SourceSpec(source.sourceBinding(), source.outputType(),
+                        source.valueShape(), source.entityScopes().contains(EntityScope.ITEM)))
                 .toList();
-        return new FeatureInputDecoder(sources);
+        return new FeatureInputDecoder(sources, borrowOnlineSequences);
     }
 
     Map<String, Object> decodeOffline(Map<String, List<?>> external) {
@@ -64,11 +71,11 @@ final class FeatureInputDecoder {
 
     /** C1：仅接收离线请求已快照冻结或显式借用的稳定输入。 */
     Map<String, Object> decodeOfflineReadOnly(Map<String, List<?>> external) {
-        return decode(external, sources, true);
+        return decode(external, sources, InputMode.READ_ONLY);
     }
 
     List<Map<String, Object>> decodeOfflineBatchReadOnly(List<Map<String, List<?>>> rows) {
-        return rows.stream().map(row -> decode(row, sources, true)).toList();
+        return rows.stream().map(row -> decode(row, sources, InputMode.READ_ONLY)).toList();
     }
 
     Map<String, Object> decodeOnlineShared(Map<String, List<?>> external) {
@@ -77,19 +84,19 @@ final class FeatureInputDecoder {
 
     /** C1：仅接收在线请求已快照冻结或显式借用的稳定输入。 */
     Map<String, Object> decodeOnlineSharedReadOnly(Map<String, List<?>> external) {
-        return decode(external, sharedSources, true);
+        return decode(external, sharedSources, onlineMode);
     }
 
     List<Map<String, Object>> decodeOnlineCandidatesReadOnly(
             List<Map<String, List<?>>> externalCandidates) {
         List<Map<String, Object>> decoded = new ArrayList<>(externalCandidates.size());
         for (Map<String, List<?>> candidate : externalCandidates) {
-            decoded.add(decode(candidate, itemSources, true));
+            decoded.add(decode(candidate, itemSources, onlineMode));
         }
         return Collections.unmodifiableList(decoded);
     }
 
-    /** C1/C6：按特征列解码；不构建候选 Map 或标量单元素 List，必要转换才复制整列。 */
+    /** C1/C6：普通标量直接读列，需要校验或转换的列逐个单元解码并记录缺失。 */
     Map<String, List<?>> decodeOnlineColumnsReadOnly(Map<String, List<?>> external, int candidateCount) {
         Map<String, List<?>> decoded = new LinkedHashMap<>(
                 FeatureValueCollections.mapCapacity(Math.min(external.size(), itemSources.size())));
@@ -100,41 +107,35 @@ final class FeatureInputDecoder {
                 throw new IllegalArgumentException("Invalid candidate column " + source.sourceBinding()
                         + ": expected " + candidateCount + " values");
             }
-            // 防止 LinkedList 等输入在按候选下标访问时退化为平方复杂度。
-            if (!(column instanceof RandomAccess)) column = new ArrayList<>(column);
             if (source.shape() != ValueShape.SEQUENCE && source.shape() != ValueShape.CANDIDATE_VECTOR
                     && source.dataType() != DataType.BIGINT) {
                 // 普通标量列已是运行时载体；数值规范化仍在既有 FEATURE_OUTPUT 边界完成。
+                if (!(column instanceof RandomAccess)) column = new ArrayList<>(column);
                 decoded.put(source.sourceBinding(), Collections.unmodifiableList(column));
                 continue;
             }
-            List<Object> converted = null;
-            for (int index = 0; index < column.size(); index++) {
-                Object original = column.get(index);
-                Object value;
+            // 同时支持链表。一次遍历原列，保留 DECODE 阶段的候选下标错误定位。
+            var cells = column.iterator();
+            decoded.put(source.sourceBinding(), new DecodedCandidateColumn(candidateCount, index -> {
                 try {
-                    value = decodeColumnCell(source, original, index);
+                    return decodeColumnCell(source, cells.next(), index);
                 } catch (RuntimeException error) {
                     throw new IllegalArgumentException("Invalid feature " + source.sourceBinding()
                             + " for candidate " + index + ": " + error.getMessage(), error);
                 }
-                if (converted == null && value != original) converted = new ArrayList<>(column);
-                if (converted != null) converted.set(index, value);
-            }
-            decoded.put(source.sourceBinding(), Collections.unmodifiableList(
-                    converted == null ? column : converted));
+            }));
         }
         return decoded;
     }
 
-    private static Object decodeColumnCell(SourceSpec source, Object value, int candidateIndex) {
+    private Object decodeColumnCell(SourceSpec source, Object value, int candidateIndex) {
         // null 单元对应行式输入中缺失的 key，默认值仍由 SOURCE_BINDING 处理。
         if (value == null) return null;
         if (source.shape() == ValueShape.SEQUENCE || source.shape() == ValueShape.CANDIDATE_VECTOR) {
             if (!(value instanceof List<?> values)) {
                 throw new IllegalArgumentException("Expected a List cell for " + source.shape());
             }
-            return decodeValue(source, values, true);
+            return decodeValue(source, values, onlineMode);
         }
         return source.dataType() == DataType.BIGINT
                 ? decodeBigintValue(source.sourceBinding(), value, candidateIndex) : value;
@@ -162,13 +163,13 @@ final class FeatureInputDecoder {
     private static Map<String, Object> decode(
             Map<String, List<?>> external,
             List<SourceSpec> sources) {
-        return decode(external, sources, false);
+        return decode(external, sources, InputMode.COPY);
     }
 
     private static Map<String, Object> decode(
             Map<String, List<?>> external,
             List<SourceSpec> sources,
-            boolean readOnlyInputs) {
+            InputMode mode) {
         Map<String, Object> result = new LinkedHashMap<>(
                 FeatureValueCollections.mapCapacity(Math.min(external.size(), sources.size())));
         for (SourceSpec source : sources) {
@@ -176,26 +177,36 @@ final class FeatureInputDecoder {
             List<?> values = external.get(source.sourceBinding());
             // 显式 null 仍由 decodeValue 报错；正常非空输入只查找一次。
             if (values == null && !external.containsKey(source.sourceBinding())) continue;
-            Object decoded = decodeValue(source, values, readOnlyInputs);
+            Object decoded = decodeValue(source, values, mode);
             result.put(source.sourceBinding(), decoded);
         }
         return result;
     }
 
-    private static Object decodeValue(SourceSpec source, List<?> values, boolean readOnlyInputs) {
+    private static Object decodeValue(SourceSpec source, List<?> values, InputMode mode) {
         if (values == null) {
             throw new IllegalArgumentException(
                     "Feature " + source.sourceBinding() + " values must not be null");
         }
+        boolean readOnlyInputs = mode != InputMode.COPY;
         if (source.shape() == ValueShape.SEQUENCE) {
             // 普通序列只冻结外部 List；事件序列额外转换为支持视图和索引的列式运行时表示。
             if (source.dataType() == DataType.EVENT_SEQUENCE) {
                 return decodeEventSequence(source.sourceBinding(), values);
             }
+            // C1/C6：同步在线共享源与 ITEM 单元均可借用，保留事件解码和 BIGINT 逐项校验。
+            if (mode == InputMode.ONLINE_VIEW) {
+                if (source.dataType() == DataType.BIGINT) {
+                    List<?> input = values instanceof RandomAccess ? values : SequenceList.copyOf(values);
+                    return SequenceList.borrowed(decodeBigintValues(source.sourceBinding(), input, true));
+                }
+                return SequenceList.borrowed(values);
+            }
             if (source.dataType() == DataType.BIGINT) {
                 return decodeBigintValues(source.sourceBinding(), values, readOnlyInputs);
             }
-            // 请求已快照冻结或显式只读借用（C1/C6），只加只读视图，不再复制序列。
+            // C1/C6：保留快照身份。借用的普通列表不具备跨边界复用的所有权。
+            if (values instanceof SequenceList<?>) return SequenceList.copyOf(values);
             return readOnlyInputs ? Collections.unmodifiableList(values) : FeatureValueCollections.immutableList(values);
         }
         if (source.shape() == ValueShape.CANDIDATE_VECTOR) {

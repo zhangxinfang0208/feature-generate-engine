@@ -5,9 +5,12 @@ import com.example.featuredag.operator.BorrowedArgumentsKernel;
 import com.example.featuredag.operator.OperatorInputMetadata;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.operator.OperatorInference;
+import com.example.featuredag.operator.OperatorSemantic;
+import com.example.featuredag.operator.SequenceMatchSemantic;
 import com.example.featuredag.operator.OperatorSequence;
 
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -19,7 +22,8 @@ import java.util.List;
  */
 public final class GetSequenceLengthOperator extends AbstractBuiltinOperator implements BorrowedArgumentsKernel {
     public GetSequenceLengthOperator() {
-        super("get_seq_length", 1, 1, true, true);
+        super("get_seq_length", 1, 1, true, true,
+                Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.LENGTH));
     }
 
     @Override

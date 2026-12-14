@@ -15,14 +15,36 @@ import java.util.Set;
 
 /** 物理改写规则注册表；按优先级、收益和拓扑序确定性选择互不重叠的改写。 */
 public final class PhysicalRewriteRegistry {
-    private final Map<String, PhysicalRewriteRule> rules = new LinkedHashMap<>();
+    private record Registration(String id, PhysicalRewriteRule rule, String executorId) {
+        // C9/C10：仲裁前检查扩展的归属，避免错误路由到同一引擎中其他扩展的执行器。
+        void validate(String nodeId, PhysicalRewrite rewrite) {
+            if (executorId == null) return;
+            if (!executorId.equals(rewrite.executorId())) {
+                throw new IllegalArgumentException("Fusion rule " + id + " expected executor "
+                        + executorId + ", got " + rewrite.executorId());
+            }
+            if (!id.equals(rewrite.ruleId()) || !nodeId.equals(rewrite.rootNodeId())
+                    || rule.priority() != rewrite.priority()) {
+                throw new IllegalArgumentException("Inconsistent rewrite for rule " + id + " at node " + nodeId);
+            }
+        }
+    }
+
+    private final Map<String, Registration> rules = new LinkedHashMap<>();
 
     public PhysicalRewriteRegistry register(PhysicalRewriteRule rule) {
+        return register(rule, null);
+    }
+
+    /** C8：扩展绑定执行器 ID。低层单独注册规则时允许由规则选择执行器。 */
+    public PhysicalRewriteRegistry register(PhysicalRewriteRule rule, String executorId) {
         Objects.requireNonNull(rule, "rule");
+        String id = Objects.requireNonNull(rule.ruleId(), "ruleId");
+        if (id.isBlank()) throw new IllegalArgumentException("ruleId must not be blank");
         // ruleId 是计划配置和诊断中的稳定标识，重复注册通常意味着装配错误。
-        PhysicalRewriteRule previous = rules.putIfAbsent(rule.ruleId(), rule);
+        Registration previous = rules.putIfAbsent(id, new Registration(id, rule, executorId));
         if (previous != null) {
-            throw new IllegalArgumentException("Physical rewrite rule already registered: " + rule.ruleId());
+            throw new IllegalArgumentException("Physical rewrite rule already registered: " + id);
         }
         return this;
     }
@@ -39,8 +61,12 @@ public final class PhysicalRewriteRegistry {
         List<PhysicalRewrite> candidates = new ArrayList<>();
         // 每条规则都可从任意拓扑节点尝试匹配；规则本身负责验证模式、环境和融合安全条件。
         for (String nodeId : optimized.dag().topologicalOrder()) {
-            for (PhysicalRewriteRule rule : rules.values()) {
-                rule.match(optimized, nodeId, environment, operatorRegistry).ifPresent(candidates::add);
+            for (Registration registration : rules.values()) {
+                var match = registration.rule().match(optimized, nodeId, environment, operatorRegistry);
+                if (match.isEmpty()) continue;
+                PhysicalRewrite rewrite = match.get();
+                registration.validate(nodeId, rewrite);
+                candidates.add(rewrite);
             }
         }
         // C8/C9：先按优先级和收益择优，再用拓扑位置与规则 ID 消除遍历顺序带来的不确定性。

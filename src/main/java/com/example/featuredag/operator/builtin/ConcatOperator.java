@@ -13,6 +13,10 @@ import java.util.Map;
 /** 拼接两个或更多标量值，可用末尾对象字面量覆盖分隔符。 */
 public final class ConcatOperator extends AbstractBuiltinOperator implements BorrowedArgumentsKernel {
     private static final String DEFAULT_DELIMITER = "#";
+    // 两种常用分隔符各保留至多 510 个固定字符串，不缓存请求数据或任意配置。
+    private static final int MAX_FLAGS = 8;
+    private static final String[] DEFAULT_FLAGS = flagStrings(DEFAULT_DELIMITER);
+    private static final String[] UNDERSCORE_FLAGS = flagStrings("_");
 
     public ConcatOperator() {
         super("concat", 2, Integer.MAX_VALUE, true, false);
@@ -54,9 +58,28 @@ public final class ConcatOperator extends AbstractBuiltinOperator implements Bor
             throw new IllegalArgumentException("concat requires at least two scalar values");
         }
 
+        if (valueCount <= MAX_FLAGS) {
+            String[] table = "_".equals(delimiter) ? UNDERSCORE_FLAGS
+                    : DEFAULT_DELIMITER.equals(delimiter) ? DEFAULT_FLAGS : null;
+            if (table != null) {
+                String flags = lookupFlags(arguments, valueCount, table);
+                if (flags != null) return flags;
+            }
+        }
+
         StringBuilder result = new StringBuilder();
         for (int index = 0; index < valueCount; index++) {
             Object value = arguments.get(index);
+            if (index > 0) result.append(delimiter);
+            // 计数可能超过 1，直接写入十进制字符，避免为每个整数构造临时字符串。
+            if (value instanceof Integer) {
+                result.append(((Integer) value).intValue());
+                continue;
+            }
+            if (value instanceof Long) {
+                result.append(((Long) value).longValue());
+                continue;
+            }
             if (value instanceof List<?> || value instanceof OperatorSequence) {
                 throw new IllegalArgumentException(
                         "concat expects scalar value at argument " + index
@@ -66,10 +89,32 @@ public final class ConcatOperator extends AbstractBuiltinOperator implements Bor
                 throw new IllegalArgumentException(
                         "concat does not support object value at argument " + index);
             }
-            if (index > 0) result.append(delimiter);
             result.append(String.valueOf(value));
         }
         return result.toString();
+    }
+
+    private static String lookupFlags(List<Object> arguments, int count, String[] table) {
+        // 起始位 1 标记长度，保留前导零，例如 0_1 和 0_0_1 的下标分别为 5 和 9。
+        int code = 1;
+        for (int i = 0; i < count; i++) {
+            Object value = arguments.get(i);
+            if (!(value instanceof Integer)) return null;
+            int bit = ((Integer) value).intValue();
+            if (bit != 0 && bit != 1) return null;
+            code = (code << 1) | bit;
+        }
+        return table[code];
+    }
+
+    private static String[] flagStrings(String delimiter) {
+        String[] table = new String[1 << (MAX_FLAGS + 1)];
+        table[2] = "0";
+        table[3] = "1";
+        for (int code = 4; code < table.length; code++) {
+            table[code] = table[code >>> 1] + delimiter + (code & 1);
+        }
+        return table;
     }
 
     private static int valueCount(List<OperatorInputMetadata> inputs) {

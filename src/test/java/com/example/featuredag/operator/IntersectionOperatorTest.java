@@ -14,13 +14,14 @@ import static org.junit.Assert.*;
 public final class IntersectionOperatorTest {
     private final OperatorRegistry registry = OperatorRegistry.standard();
 
-    @Test public void registersIndependentPureOperatorWithScalarAdapter() {
+    @Test public void registersIndependentPureOperatorWithRecoverableNativeBatch() {
         assertEquals(32, InitialBusinessOperators.definitions().size());
         assertTrue(registry.require("intersection") instanceof IntersectionOperator);
         assertTrue(registry.require("intersection").deterministic());
         assertTrue(registry.require("intersection").sideEffectFree());
         assertTrue(registry.require("intersection").supportsSequenceView());
-        assertEquals(BatchKernelKind.SCALAR_ADAPTER, registry.batchKernelKind("intersection"));
+        assertEquals(BatchKernelKind.NATIVE, registry.batchKernelKind("intersection"));
+        assertEquals(BatchKernelKind.NATIVE, registry.recoveringBatchKernelKind("intersection"));
         assertThrows(IllegalArgumentException.class,
                 () -> registry.evaluate("intersection", List.of(List.of(1))));
         assertThrows(IllegalArgumentException.class,

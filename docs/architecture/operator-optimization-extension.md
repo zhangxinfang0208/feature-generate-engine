@@ -106,24 +106,40 @@ Native，兼容已有实现。
 
 ## 融合扩展入口
 
-业务工程使用 `com.example.featuredag.api.FusionExtension` 将一组规则与一个执行器一起注册。下面两个选项可以独立使用。
+每个 `FusionExtension` 将一组规则和一个执行器绑定在一起。业务侧可将模型的布尔配置传给 `fusionEnabled`。只需要标准融合时，配置如下。
 
 ```java
 InitOptions options = InitOptions.builder()
         .environment(ExecutionEnvironment.ONLINE)
-        .onlineSequenceFusion(true)
-        .addFusionExtension(new SequenceFirstMatchFusion())
+        .fusionEnabled(true)
         .build();
 FeatureDagEngine engine = FeatureDagEngine.init(json, options);
 System.out.println(engine.describePhysicalPlan());
 ```
 
-| 入口 | 作用 |
+| 初始化配置 | 本次装配的融合扩展 |
 |---|---|
-| `.onlineSequenceFusion(true)` | 在线自动装配 `SequenceMatchFusion`，计数和存在性共用执行器。默认关闭 |
-| `.addFusionExtension(extension)` | 追加一个显式扩展。每条规则根据传入的执行环境决定是否匹配 |
-| `.fusionExtensions(list)` | 替换显式扩展列表，传入空列表或 null 可清空，内置开关不受影响 |
-| `.addOperatorExtension(operator)` | 注册普通表达式算子，融合前后都需要普通算子完成逻辑推断 |
+| 无融合配置 | 无 |
+| `.fusionEnabled(false)` | 无。即使同时设置了旧开关、标准扩展或业务扩展，调用顺序也不影响关闭效果 |
+| 仅 `.fusionEnabled(true)` | `FusionExtension.standard()` 中的 `SequenceMatchFusion` 和 `SequenceFirstMatchFusion` |
+| `.fusionEnabled(true).addFusionExtension(new SequenceMatchFusion())` | 只装配计数和存在性规则 |
+| `.fusionEnabled(true).fusionExtensions(list)` | 只装配显式清单。空列表和 `null` 均表示清空，后续可用 `addFusionExtension` 追加 |
+| 未设置总开关，显式指定了扩展 | 保持原行为，装配指定的扩展 |
+
+第一次调用 `addFusionExtension` 就会开始使用显式清单。要在标准融合的基础上追加业务扩展，可这样配置。
+
+```java
+InitOptions options = InitOptions.builder()
+        .environment(ExecutionEnvironment.ONLINE)
+        .fusionEnabled(enabled)
+        .fusionExtensions(FusionExtension.standard())
+        .addFusionExtension(customFusion)
+        .build();
+```
+
+旧选项 `.onlineSequenceFusion(true)` 仅在在线环境向显式清单追加 `SequenceMatchFusion`，保留原有范围。与总开关混用时，`false` 会关闭全部融合，`true` 保持旧选项指定的范围。迁移时移除旧选项即可使用新开关的标准清单。普通表达式算子仍通过 `addOperatorExtension` 注册，独立于融合总开关。
+
+`options.fusionExtensions()` 仅返回显式配置，`options.resolvedFusionExtensions()` 返回本次实际装配的扩展。每条规则自行检查环境与子图。当前标准规则仅匹配在线计划，离线可注册适用于离线的业务规则。排查某个表达式是否融合时，查看 `engine.describePhysicalPlan()` 中的 `executor=SPECIALIZED/...` 和 `rewriteRuleId`。开关在初始化时生效，修改后需要重建引擎。
 
 ### 如何接入新的融合算法
 
@@ -147,11 +163,11 @@ public final class SequenceFirstMatchFusion implements FusionExtension {
 
 ### 注册、并发和回退
 
-- 注册表按引擎实例隔离。扩展必须提供非空规则列表、非空白的规则与执行器 ID、有效执行器。重复注册将导致初始化失败。开启内置开关时无需再次显式注册 `SequenceMatchFusion`。
+- 注册表按引擎实例隔离。扩展必须提供非空规则列表、非空白的规则与执行器 ID、有效执行器。重复注册将导致初始化失败。使用旧开关或已加载标准清单时，请勿重复注册 `SequenceMatchFusion`。
 - 匹配结果的规则 ID、优先级、根和执行器 ID 在仲裁前校验。多条独立规则匹配同一子图时仍按原优先级仲裁。只有被选中的执行器参与物理计划执行。
-- `InitOptions` 对扩展列表做不可变快照。每次初始化装配一次，执行器在多个请求间并发复用，索引和临时数据应保存在本次调用中。显式扩展默认禁用在线序列借用。只有所有扩展都保证不跨同步调用持有借用输入、切片和外部容器时，才可声明 `supportsBorrowedSequences()` 返回 true。原始值追踪、普通算子扩展的快照保护仍生效。
+- `InitOptions` 对扩展列表做不可变快照。每次初始化装配一次，执行器在多个请求间并发复用，索引和临时数据应保存在本次调用中。关闭融合时不读取扩展的借用能力。生效的业务扩展默认禁用在线序列借用。只有所有生效扩展都保证不跨同步调用持有借用输入、切片和外部容器时，才可声明 `supportsBorrowedSequences()` 返回 true。原始值追踪、普通算子扩展的快照保护仍生效。
 - 高层 API 会自动装配执行器。若直接用低层 `DagRuntime` 回放含自定义执行器的物理计划，调用方须在自己的 `PhysicalExecutorRegistry` 注册对应 ID 和执行器。移除扩展并重建引擎即可回退。
-- 可运行 `mvn -Dtest=FusionExtensionTest,SequenceFirstMatchFusionTest,OnlineSequenceFusionTest test`。跨包示例见 [FusionExtensionTest](../../src/test/java/com/example/featuredag/extension/FusionExtensionTest.java)，首项匹配的表达式和适用范围见[在线序列执行](online-sequence-execution.md#可选的首项匹配)。
+- 可运行 `mvn -Dtest=FusionSwitchTest,FusionExtensionTest,SequenceFirstMatchFusionTest,OnlineSequenceFusionTest test`。跨包示例见 [FusionExtensionTest](../../src/test/java/com/example/featuredag/extension/FusionExtensionTest.java)，首项匹配的表达式和适用范围见[在线序列执行](online-sequence-execution.md#可选的首项匹配)。
 
 ## 4. 注册物理改写规则
 

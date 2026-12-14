@@ -9,7 +9,7 @@ import com.example.featuredag.runtime.SequenceMatchExecutor;
 
 import java.util.List;
 
-/** 内置等值序列融合，由 onlineSequenceFusion(true) 在在线引擎初始化时启用。 */
+/** 标准在线等值序列融合，计数和存在性规则共用执行器。 */
 public final class SequenceMatchFusion implements FusionExtension {
     @Override public List<PhysicalRewriteRule> rules() {
         return List.of(new SequencePresenceRule(), new SequenceFrequencyRule());

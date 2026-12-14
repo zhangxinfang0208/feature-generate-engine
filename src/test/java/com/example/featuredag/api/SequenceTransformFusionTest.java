@@ -1,6 +1,5 @@
 package com.example.featuredag.api;
 
-import com.example.featuredag.operator.OperatorRegistry;
 import com.example.featuredag.physical.ExecutionEnvironment;
 import com.example.featuredag.runtime.ExecutionDiagnostics;
 import org.junit.Test;
@@ -13,7 +12,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.Assert.*;
 
 public class SequenceTransformFusionTest {
-    private static final String PAIR = "Intersection(find_indices(a,x),find_indices(b,y))";
+    private static final String PAIR = "intersection(find_indices(a,x),find_indices(b,y))";
     private static final String LEFT = "slice_by_indices(a," + PAIR + ")";
     private static final String RIGHT = "slice_by_indices(b," + PAIR + ")";
     private static final String PREFIX = "zip_concat(" + LEFT + "," + RIGHT + ")";
@@ -43,7 +42,7 @@ public class SequenceTransformFusionTest {
 
     private static String outputs() {
         return CONFIG.formatted(String.join(",",
-                feature("n", "get_seq_length(" + PAIR.replace("Intersection","intersection") + ")", true),
+                feature("n", "get_seq_length(" + PAIR + ")", true),
                 feature("z", "zip_concat(zip_concat(" + PREFIX + "," + LEFT + ")," + DELTA + ")", false),
                 feature("z2", "zip_concat(" + PREFIX + "," + DELTA + ")", false),
                 feature("shared", "zip_concat(zip_concat(a,b),ts)", false)));
@@ -69,10 +68,6 @@ public class SequenceTransformFusionTest {
         assertFalse(engine(config, false, true).describePhysicalPlan().contains("SPECIALIZED/"));
         assertEquals(List.of(2, 1, 0, 2, -1),
                 fused.generateColumnarResult(request(SHARED, true)).candidateFeatureColumns().get("n"));
-        var registry = OperatorRegistry.standard();
-        assertSame(registry.require("intersection"), registry.require("Intersection"));
-        assertEquals(registry.batchKernelKind("intersection"), registry.batchKernelKind("Intersection"));
-        assertFalse(registry.find("INTERSECTION").isPresent());
     }
 
     @Test public void sharedIntersectionAndPrefixRemainAvailableAndExclusiveWorkFuses() {

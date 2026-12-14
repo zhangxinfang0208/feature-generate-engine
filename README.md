@@ -8,7 +8,7 @@
 `price: [99, 50]` 这类按候选顺序排列的特征列；旧 `generate()` / `generateBatch()`
 调用保持不变。输入、默认值和借用约束见 [列式在线输入](docs/architecture/online-columnar-input.md)。
 
-在 `InitOptions.Builder` 上设置 `.fusionEnabled(true)` 即可启用标准融合，当前支持在线序列计数、命中和首项匹配。
+在 `InitOptions.Builder` 上设置 `.fusionEnabled(true)` 即可启用标准融合。在线支持序列计数、命中、首项匹配，以及[有序下标求交、切片时间差和多列拼接](docs/architecture/online-sequence-execution.md#有序下标求交和序列拼接)。
 通过 `.fusionExtensions(list)` 或 `.addFusionExtension(...)` 可以指定要装配的扩展。
 设置 `.fusionEnabled(false)` 并重建引擎可关闭全部融合。未配置任何融合选项时默认关闭。
 [接入示例与扩展约束](docs/architecture/operator-optimization-extension.md#融合扩展入口)。

@@ -20,6 +20,16 @@ public final class OperatorRegistry {
     private final Map<String, BatchOperatorKernel> batchKernels = new ConcurrentHashMap<>();
     private final Map<String, BatchOperatorKernel> scalarBatchAdapters = new ConcurrentHashMap<>();
 
+    private final Map<String, String> aliases;
+
+    public OperatorRegistry() {
+        this(Map.of());
+    }
+
+    private OperatorRegistry(Map<String, String> aliases) {
+        this.aliases = aliases;
+    }
+
     public OperatorRegistry register(OperatorDefinition definition) {
         Objects.requireNonNull(definition, "definition");
         validateParameterNames(definition);
@@ -35,8 +45,16 @@ public final class OperatorRegistry {
         return this;
     }
 
+    private OperatorDefinition lookup(String name) {
+        // 显式注册的同名扩展优先于标准别名。
+        OperatorDefinition exact = definitions.get(name);
+        if (exact != null) return exact;
+        String target = aliases.get(name);
+        return target == null ? null : definitions.get(target);
+    }
+
     public OperatorDefinition require(String name) {
-        OperatorDefinition definition = definitions.get(name);
+        OperatorDefinition definition = lookup(name);
         if (definition == null) {
             throw new IllegalArgumentException("Unknown operator: " + name);
         }
@@ -44,7 +62,7 @@ public final class OperatorRegistry {
     }
 
     public Optional<OperatorDefinition> find(String name) {
-        return Optional.ofNullable(definitions.get(name));
+        return Optional.ofNullable(lookup(name));
     }
 
     public OperatorInference infer(
@@ -173,13 +191,11 @@ public final class OperatorRegistry {
     }
 
     public BatchKernelKind batchKernelKind(String name) {
-        require(name);
-        return batchKernel(name).batchKernelKind();
+        return batchKernel(require(name).name()).batchKernelKind();
     }
 
     public BatchKernelKind recoveringBatchKernelKind(String name) {
-        require(name);
-        BatchOperatorKernel registered = batchKernel(name);
+        BatchOperatorKernel registered = batchKernel(require(name).name());
         return registered.batchKernelKind() == BatchKernelKind.NATIVE
                 && registered instanceof RecoverableBatchOperatorKernel
                 ? BatchKernelKind.NATIVE
@@ -190,7 +206,7 @@ public final class OperatorRegistry {
             String operatorName,
             Class<T> semanticType) {
         Objects.requireNonNull(semanticType, "semanticType");
-        OperatorDefinition definition = definitions.get(operatorName);
+        OperatorDefinition definition = lookup(operatorName);
         if (definition == null) return Optional.empty();
         return definition.semantics().stream()
                 .filter(semanticType::isInstance)
@@ -199,7 +215,7 @@ public final class OperatorRegistry {
     }
 
     public static OperatorRegistry standard() {
-        OperatorRegistry registry = new OperatorRegistry();
+        OperatorRegistry registry = new OperatorRegistry(InitialBusinessOperators.aliases());
         for (OperatorDefinition definition : InitialBusinessOperators.definitions()) {
             registry.register(definition);
         }

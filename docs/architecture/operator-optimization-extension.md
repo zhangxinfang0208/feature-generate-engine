@@ -121,7 +121,7 @@ System.out.println(engine.describePhysicalPlan());
 |---|---|
 | 无融合配置 | 无 |
 | `.fusionEnabled(false)` | 无。即使同时设置了旧开关、标准扩展或业务扩展，调用顺序也不影响关闭效果 |
-| 仅 `.fusionEnabled(true)` | `FusionExtension.standard()` 中的 `SequenceMatchFusion` 和 `SequenceFirstMatchFusion` |
+| 仅 `.fusionEnabled(true)` | `FusionExtension.standard()` 中的 `SequenceMatchFusion`、`SequenceFirstMatchFusion` 和 [`SequenceTransformFusion`](online-sequence-execution.md#有序下标求交和序列拼接) |
 | `.fusionEnabled(true).addFusionExtension(new SequenceMatchFusion())` | 只装配计数和存在性规则 |
 | `.fusionEnabled(true).fusionExtensions(list)` | 只装配显式清单。空列表和 `null` 均表示清空，后续可用 `addFusionExtension` 追加 |
 | 未设置总开关，显式指定了扩展 | 保持原行为，装配指定的扩展 |

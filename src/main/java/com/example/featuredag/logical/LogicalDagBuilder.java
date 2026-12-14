@@ -391,6 +391,7 @@ public final class LogicalDagBuilder {
         OperatorInference inference;
         try {
             definition = operatorRegistry.require(operatorName);
+            operatorName = definition.name(); // 别名和规范名称共享同一签名、内核及执行槽。
             inference = operatorRegistry.infer(operatorName, inputs);
         } catch (RuntimeException ex) {
             throw new DagBuildException(

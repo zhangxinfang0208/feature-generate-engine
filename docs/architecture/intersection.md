@@ -1,5 +1,7 @@
 # intersection 序列交集
 
+标准注册表额外接受历史写法 `Intersection`，两种拼写在构图时共用规范名称和输出槽。显式注册的同名自定义算子优先。其他大小写组合仍按精确名称查找。两路 `find_indices` 的结果可在开启[在线融合](online-sequence-execution.md#有序下标求交和序列拼接)时走有序下标求交。
+
 表达式：`intersection(left, right)`，也支持命名参数 `intersection(left=left_values, right=right_values)`。
 
 两个参数都必须是 SEQUENCE，支持 STRING、BOOLEAN、INT、BIGINT、DOUBLE。除数值类型可混用外，双方元素类型必须一致。不支持对象、事件序列、嵌套序列或标量参数。

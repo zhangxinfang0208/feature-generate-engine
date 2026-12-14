@@ -21,8 +21,6 @@ import com.example.featuredag.physical.PhysicalPlan;
 import com.example.featuredag.physical.PhysicalPlanner;
 import com.example.featuredag.physical.PhysicalPlanPrinter;
 import com.example.featuredag.physical.rewrite.PhysicalRewriteRegistry;
-import com.example.featuredag.physical.rewrite.SequenceFrequencyRule;
-import com.example.featuredag.physical.rewrite.SequencePresenceRule;
 import com.example.featuredag.planning.LogicalDagOptimizer;
 import com.example.featuredag.runtime.CandidateBatchValue;
 import com.example.featuredag.runtime.CandidateVectorValue;
@@ -45,7 +43,6 @@ import com.example.featuredag.runtime.RuntimeNodeState;
 import com.example.featuredag.runtime.RuntimeObservabilityController;
 import com.example.featuredag.runtime.RuntimeObserver;
 import com.example.featuredag.runtime.RuntimeTraceObserver;
-import com.example.featuredag.runtime.SequenceIndexRegistry;
 import com.example.featuredag.runtime.SequenceValue;
 import com.example.featuredag.runtime.ValueHandle;
 
@@ -785,13 +782,14 @@ public final class FeatureDagEngine {
                 operators.register(extension);
             }
             PhysicalRewriteRegistry rewriteRules = PhysicalRewriteRegistry.standard();
-            // C8/C10：只为显式启用的在线引擎注册改写，离线和默认计划保持原路由。
+            // C8/C10：每个引擎仅装配自己的规则及配套执行器，低层独立回放仍使用标准执行器注册表。
+            PhysicalExecutorRegistry executors = new PhysicalExecutorRegistry();
             if (options.environment() == ExecutionEnvironment.ONLINE && options.onlineSequenceFusion()) {
-                rewriteRules.register(new SequencePresenceRule())
-                        .register(new SequenceFrequencyRule());
+                registerFusion(new SequenceMatchFusion(), rewriteRules, executors);
             }
-            SequenceIndexRegistry sequenceIndexes = SequenceIndexRegistry.standard();
-            PhysicalExecutorRegistry executors = PhysicalExecutorRegistry.standard(sequenceIndexes);
+            for (FusionExtension extension : options.fusionExtensions()) {
+                registerFusion(extension, rewriteRules, executors);
+            }
             // 各扩展点共用同一组注册实例，保证逻辑推断、物理改写和运行执行看到一致能力集合。
             // C1：按「定义 → 逻辑 → 规划 → 物理 → 运行时」逐层构建，各层产物依次作为下一层的输入
             LogicalDag dag = new LogicalDagBuilder(new ExpressionParser(), operators)
@@ -800,10 +798,11 @@ public final class FeatureDagEngine {
                     new LogicalDagOptimizer(operators).analyze(dag), options.environment(), planId);
             // C10：在线由 bindOnline 一次性校验并绑定，离线仍在发布前校验全部专用执行器。
             if (options.environment() == ExecutionEnvironment.OFFLINE) executors.validate(plan);
-            // C1/C10：原始值追踪与扩展算子可能保留共享与 ITEM 序列引用，需保留快照。
+            // C1/C10：原始值追踪、扩展算子或自定义执行器可能保留共享与 ITEM 序列引用，需保留快照。
             boolean borrowOnlineSequences = options.environment() == ExecutionEnvironment.ONLINE
                     && options.runtimeTraceObserver() == RuntimeTraceObserver.NOOP
-                    && options.operatorExtensions().isEmpty();
+                    && options.operatorExtensions().isEmpty()
+                    && options.fusionExtensions().stream().allMatch(FusionExtension::supportsBorrowedSequences);
             FeatureInputDecoder inputDecoder = FeatureInputDecoder.from(dag, borrowOnlineSequences);
             FeatureOutputEncoder outputEncoder = FeatureOutputEncoder.from(
                     dag, mapped.outputs());
@@ -819,6 +818,15 @@ public final class FeatureDagEngine {
             throw initializationFailure(
                     error, featureSetName, version, configuredPlanId);
         }
+    }
+
+    private static void registerFusion(FusionExtension extension,
+            PhysicalRewriteRegistry rules, PhysicalExecutorRegistry executors) {
+        String executorId = extension.executorId();
+        var declared = Objects.requireNonNull(extension.rules(), "fusion rules");
+        if (declared.isEmpty()) throw new IllegalArgumentException("No fusion rules for executor: " + executorId);
+        executors.register(executorId, extension.executor());
+        for (var rule : declared) rules.register(rule, executorId);
     }
 
     private static FeatureDagInitializationException initializationFailure(

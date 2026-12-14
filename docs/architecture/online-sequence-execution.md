@@ -67,6 +67,20 @@ USER、SCENE 等共享序列和每个 ITEM 的普通随机访问序列（如 `Ar
 
 低层调用方传入的 `OperatorSequence` 按逻辑下标扫描和建表。绑定时检查生产者，未绑定执行时也会验证输入槽。缺少生产者属于计划错误，不能使用业务默认值掩盖。
 
+## 可选的首项匹配
+
+在业务使用的 `InitOptions.Builder` 上调用 `.addFusionExtension(new SequenceFirstMatchFusion())`，重新初始化引擎后检查计划中的 `executor=SPECIALIZED/sequence-first-match`。该扩展独立于 `.onlineSequenceFusion(true)`。单独开启原开关仍只启用计数和存在性规则。
+
+```text
+first_element(slice_by_indices(times, find_indices(tags, key)))
+```
+
+当 `tags = ["a","b","a"]`，`times = [100,200,300]`，`key = "a"` 时，结果为 100。首项由输入顺序决定。序列按时间倒序排列时，它代表最近一次匹配。若 `times` 缩短为 `[100,200]`，命中下标 2 越界，整行仍按切片失败处理。没有命中时沿用空序列取首项的错误语义。有输出默认值时按行回退，缺失传播沿用原配置。
+
+- `SequenceFirstMatchRule` 优先级为 230。规则只匹配在线直接匿名链，标签和目标键满足上文 STRING 约束，取值列为请求共享的数值、字符串或布尔 BASE 序列。下标或切片被其他分支使用时保留原链路。
+- 首个有效候选完整扫描标签，之后按组建立位置索引并按需取下标。升序下标通过末项校验后只读取目标序列的第一个命中元素。组间、请求间不共享查询状态。
+- 该扩展支持借用输入。外部自定义融合默认采用快照，具体契约见[融合扩展入口](operator-optimization-extension.md#融合扩展入口)。
+
 ## 内存与并发
 
 - C9 保留物理计划的命名槽。绑定阶段按拓扑顺序分配整数槽，验证输入已产生、输出唯一及根输出可达。每个请求单独分配值数组。扩展执行器如需访问 `ExecutionContext.resultSlots()`，运行时会把已产生的结果按原顺序写入 Map，此后复用同一份 Map。
@@ -78,7 +92,7 @@ USER、SCENE 等共享序列和每个 ITEM 的普通随机访问序列（如 `Ar
 ## 验证
 
 ```bash
-mvn -Dtest=OnlineItemSequenceTest,CandidateVectorOwnershipTest,OnlineColumnarInputTest,OnlineColumnarOutputTest,OnlineBorrowedSequenceTest,OnlineBorrowedInputTest,ListSliceViewTest,PositionOutputReuseTest,SequenceFusionRulesTest,SequenceMatchInputTest,SequenceMatchIndexTest,PositionIndexIsolationTest,OnlineSequenceFusionTest,BoundOnlinePlanTest test
+mvn -Dtest=FusionExtensionTest,SequenceFirstMatchFusionTest,OnlineItemSequenceTest,CandidateVectorOwnershipTest,OnlineColumnarInputTest,OnlineColumnarOutputTest,OnlineBorrowedSequenceTest,OnlineBorrowedInputTest,ListSliceViewTest,PositionOutputReuseTest,SequenceFusionRulesTest,SequenceMatchInputTest,SequenceMatchIndexTest,PositionIndexIsolationTest,OnlineSequenceFusionTest,BoundOnlinePlanTest test
 bash scripts/run-self-test.sh
 ```
 

@@ -60,12 +60,7 @@ public final class SequenceMatchExecutor implements PhysicalExecutor {
                     }
                     output.set(row, index.count(key));
                 } catch (RuntimeException error) {
-                    String at = context.isOnlineBatch()
-                            ? "online batch group " + group + " (" + context.onlineGroupExecutionId(group)
-                                    + "), candidate " + (row - start)
-                            : "candidate " + row;
-                    output.set(row, EvaluationFailure.operatorRow(node.physicalNodeId(), at, operator, error));
-                    state.addOperatorFailures(1);
+                    output.set(row, PhysicalExecutor.candidateFailure(context, state, row, operator, error));
                 }
             }
         }

@@ -3,6 +3,8 @@ package com.example.featuredag.operator.builtin;
 import com.example.featuredag.operator.BorrowedArgumentsKernel;
 import com.example.featuredag.operator.OperatorInputMetadata;
 import com.example.featuredag.operator.OperatorInference;
+import com.example.featuredag.operator.OperatorSemantic;
+import com.example.featuredag.operator.SequenceMatchSemantic;
 import com.example.featuredag.operator.SequenceList;
 
 import java.util.ArrayList;
@@ -18,7 +20,8 @@ import java.util.List;
  */
 public final class SliceByIndicesOperator extends AbstractBuiltinOperator implements BorrowedArgumentsKernel {
     public SliceByIndicesOperator() {
-        super("slice_by_indices", 2, 2, true, true);
+        super("slice_by_indices", 2, 2, true, true,
+                Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.SLICE));
     }
 
     @Override

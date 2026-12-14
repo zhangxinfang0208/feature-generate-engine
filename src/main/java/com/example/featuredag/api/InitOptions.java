@@ -29,6 +29,7 @@ public final class InitOptions {
     private final RuntimeObserver runtimeObserver;
     private final RuntimeTraceObserver runtimeTraceObserver;
     private final List<OperatorDefinition> operatorExtensions;
+    private final List<FusionExtension> fusionExtensions;
 
     private InitOptions(Builder builder) {
         this.propagateMissingInputs = builder.propagateMissingInputs;
@@ -53,6 +54,7 @@ public final class InitOptions {
                 builder.runtimeTraceObserver, "runtimeTraceObserver");
         this.operatorExtensions = Collections.unmodifiableList(
                 new ArrayList<OperatorDefinition>(builder.operatorExtensions));
+        this.fusionExtensions = List.copyOf(builder.fusionExtensions);
     }
 
     public static Builder builder() { return new Builder(); }
@@ -78,6 +80,9 @@ public final class InitOptions {
     public RuntimeObserver runtimeObserver() { return runtimeObserver; }
     public RuntimeTraceObserver runtimeTraceObserver() { return runtimeTraceObserver; }
     public List<OperatorDefinition> operatorExtensions() { return operatorExtensions; }
+
+    /** 仅返回显式注册的扩展，不含由内置开关启用的规则。 */
+    public List<FusionExtension> fusionExtensions() { return fusionExtensions; }
 
     private static String blankToNull(String value) {
         if (value == null) return null;
@@ -130,6 +135,7 @@ public final class InitOptions {
         private RuntimeObserver runtimeObserver = RuntimeObserver.noop();
         private RuntimeTraceObserver runtimeTraceObserver = RuntimeTraceObserver.noop();
         private final List<OperatorDefinition> operatorExtensions = new ArrayList<>();
+        private final List<FusionExtension> fusionExtensions = new ArrayList<>();
 
         public Builder environment(ExecutionEnvironment value) {
             this.environment = value;
@@ -200,6 +206,19 @@ public final class InitOptions {
                     addOperatorExtension(value);
                 }
             }
+            return this;
+        }
+
+        /** 注册当前引擎的融合扩展。与内置序列开关独立，适用环境由每条规则判断。 */
+        public Builder addFusionExtension(FusionExtension value) {
+            fusionExtensions.add(Objects.requireNonNull(value, "fusionExtension"));
+            return this;
+        }
+
+        /** 替换显式注册的融合扩展，传入 null 或空列表可清空。 */
+        public Builder fusionExtensions(List<? extends FusionExtension> values) {
+            fusionExtensions.clear();
+            if (values != null) values.forEach(this::addFusionExtension);
             return this;
         }
 

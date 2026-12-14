@@ -8,6 +8,10 @@
 `price: [99, 50]` 这类按候选顺序排列的特征列；旧 `generate()` / `generateBatch()`
 调用保持不变。输入、默认值和借用约束见 [列式在线输入](docs/architecture/online-columnar-input.md)。
 
+通过 `InitOptions.Builder.addFusionExtension(...)` 可以为当前引擎注册融合规则和专用执行器。
+例如 `new SequenceFirstMatchFusion()` 将按标签匹配、切片、取首项合并为一个物理节点。
+[接入示例与扩展约束](docs/architecture/operator-optimization-extension.md#融合扩展入口)。
+
 ## 标准算子
 
 `OperatorRegistry.standard()` 注册以下 32 个算子：

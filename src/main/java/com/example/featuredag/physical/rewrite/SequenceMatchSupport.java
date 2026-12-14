@@ -22,7 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-/** C8/C10：两条规则共用的等值计数子图校验和执行器配置。 */
+/** C8/C10：等值序列匹配规则共用的子图校验和计数执行器配置。 */
 final class SequenceMatchSupport {
     private SequenceMatchSupport() {}
 
@@ -33,7 +33,12 @@ final class SequenceMatchSupport {
         if (!matches(optimized, operators, length, SequenceMatchSemantic.LENGTH, 1, ValueShape.SCALAR)) {
             return Optional.empty();
         }
-        LogicalNode pos = dag.node(length.inputs().get(0).nodeId());
+        return matchPositions(optimized, operators, dag.node(length.inputs().get(0).nodeId()));
+    }
+
+    static Optional<OperatorNode> matchPositions(
+            OptimizedLogicalPlan optimized, OperatorRegistry operators, LogicalNode pos) {
+        LogicalDag dag = optimized.dag();
         if (!(pos instanceof OperatorNode positions) || !exclusive(optimized, pos)
                 || !matches(optimized, operators, pos, SequenceMatchSemantic.POSITIONS, 2, ValueShape.SEQUENCE)) {
             return Optional.empty();
@@ -59,9 +64,12 @@ final class SequenceMatchSupport {
     }
 
     private static boolean isStringSource(LogicalDag dag, LogicalNode input, ValueShape shape) {
-        return input instanceof FeatureOutputNode output
-                && dag.node(output.producerNodeId()) instanceof SourceNode
-                && input.outputType() == DataType.STRING && input.valueShape() == shape;
+        return input.outputType() == DataType.STRING && isSource(dag, input, shape);
+    }
+
+    static boolean isSource(LogicalDag dag, LogicalNode input, ValueShape shape) {
+        return input instanceof FeatureOutputNode output && input.valueShape() == shape
+                && dag.node(output.producerNodeId()) instanceof SourceNode;
     }
 
     static boolean exclusive(OptimizedLogicalPlan plan, LogicalNode node) {
@@ -71,8 +79,13 @@ final class SequenceMatchSupport {
 
     static boolean matches(OptimizedLogicalPlan plan, OperatorRegistry registry, LogicalNode node,
             SequenceMatchSemantic semantic, int arity, ValueShape shape) {
+        return node.outputType() == DataType.INT && matchesSemantic(plan, registry, node, semantic, arity, shape);
+    }
+
+    static boolean matchesSemantic(OptimizedLogicalPlan plan, OperatorRegistry registry, LogicalNode node,
+            SequenceMatchSemantic semantic, int arity, ValueShape shape) {
         return node instanceof OperatorNode op && op.inputs().size() == arity
-                && op.valueShape() == shape && op.outputType() == DataType.INT
+                && op.valueShape() == shape
                 && plan.metadata().node(op.nodeId()).cacheEligible()
                 && registry.semantic(op.operatorName(), SequenceMatchSemantic.class).orElse(null) == semantic;
     }

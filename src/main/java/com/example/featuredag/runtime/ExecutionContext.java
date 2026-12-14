@@ -73,10 +73,16 @@ public final class ExecutionContext {
     }
 
     /** C9：槽缺失属于计划错误，与已绑定句柄中的业务缺失值分开处理。 */
-    ValueHandle requireSlot(String slot) {
+    public ValueHandle requireSlot(String slot) {
         ValueHandle value = result(slot);
         if (value == null) throw new IllegalStateException("Input slot not available: " + slot);
         return value;
+    }
+
+    /** C9：扩展执行器按输出槽的执行域判断缺失行，无需访问内部位图或物化整个槽表。 */
+    public boolean isMissing(String slot, int row) {
+        MissingRows rows = missingRows(slot);
+        return rows != null && rows.contains(row);
     }
 
     MissingRows missingRows(String slot) {

@@ -10,5 +10,9 @@ public enum SequenceMatchSemantic implements OperatorSemantic {
     /** 唯一参数为序列，返回其完整长度（INT）。 */
     LENGTH,
     /** 返回数值最小值，相等取最左输入，允许二元比较。 */
-    MINIMUM
+    MINIMUM,
+    /** 按给定下标顺序切片，逐项校验所有下标，保留元素类型。 */
+    SLICE,
+    /** 取第一个标量元素，空序列失败。 */
+    FIRST
 }

@@ -25,20 +25,35 @@ public final class DagEngineBridgeInputsBenchmark {
     private static final int CANDIDATES = 300;
     private static final int POOL_SIZE = 4;
     private static final int DEFAULT = -999;
+    private static final boolean STRING_MATCH = "STRING".equals(System.getProperty("bridge.matchKeyType", "INT"));
     private static volatile Object sink;
 
     private enum Scenario { CLEAN, MISSING50 }
-    private enum Mode { ROW_BRIDGE, COLUMN_BRIDGE, ROW_END_TO_END, COLUMN_END_TO_END, COLUMN_RESULT_END_TO_END }
+    private enum Mode {
+        ROW_BRIDGE, COLUMN_BRIDGE, NATIVE_COLUMN_BRIDGE,
+        ROW_END_TO_END, COLUMN_END_TO_END, COLUMN_RESULT_END_TO_END, NATIVE_COLUMN_RESULT_END_TO_END
+    }
     private record Fixture(String id, Map<String, Object> shared,
-            Map<String, Map<String, Object>> items, List<String> ids, List<Map<String, List<?>>> expected) {}
+            Map<String, Map<String, Object>> items, Map<String, List<?>> columns,
+            List<String> ids, List<Map<String, List<?>>> expected) {}
+
+    // 原有 INT 模型保留为对照。仅把 40 条计数链使用的共享序列和对应的 20 个 ITEM 键改为 STRING。
+    private static boolean stringSource(int i) {
+        return STRING_MATCH && i % 4 == 0 && (i < 160 || i >= 240);
+    }
+
+    private static String numericSource(int i) {
+        return stringSource(i) ? "to_int(b" + i + ")" : "b" + i;
+    }
 
     private static String config() {
         StringJoiner features = new StringJoiner(",");
         for (int i = 0; i < BASES; i++) {
             features.add("""
-                    {"name":"b%d","definition_type":"BASE","type":"INT","value_shape":"%s",
-                     "entity_scopes":["%s"],"dft":-1}
-                    """.formatted(i, i < 160 ? "SEQUENCE" : "SCALAR", i < 200 ? "USER" : i < 240 ? "SCENE" : "ITEM"));
+                    {"name":"b%d","definition_type":"BASE","type":"%s","value_shape":"%s",
+                     "entity_scopes":["%s"],"dft":%s}
+                    """.formatted(i, stringSource(i) ? "STRING" : "INT", i < 160 ? "SEQUENCE" : "SCALAR",
+                    i < 200 ? "USER" : i < 240 ? "SCENE" : "ITEM", stringSource(i) ? "\"-1\"" : "-1"));
         }
         for (int i = 0; i < OUTPUTS; i++) {
             String item = "b" + (240 + i % 80);
@@ -52,7 +67,7 @@ public final class DagEngineBridgeInputsBenchmark {
                     default -> "slice_by_indices(b" + i + "," + selection + ")";
                 };
             } else {
-                expr = "add(mul(b" + i + ",2)," + item + ")";
+                expr = "add(mul(" + numericSource(i) + ",2)," + numericSource(240 + i % 80) + ")";
             }
             features.add("""
                     {"name":"d%d","definition_type":"DERIVED","type":"INT","value_shape":"%s",
@@ -82,8 +97,11 @@ public final class DagEngineBridgeInputsBenchmark {
         Map<String, Object> shared = new LinkedHashMap<>();
         for (int i = 0; i < 240; i++) {
             if (i < 160) {
-                List<Integer> sequence = new ArrayList<>(HISTORY);
-                for (int j = 0; j < HISTORY; j++) sequence.add(sequenceValue(i, j, seed));
+                List<Object> sequence = new ArrayList<>(HISTORY);
+                for (int j = 0; j < HISTORY; j++) {
+                    int value = sequenceValue(i, j, seed);
+                    sequence.add(stringSource(i) ? Integer.toString(value) : value);
+                }
                 shared.put("raw_b" + i, sequence);
             } else {
                 shared.put("raw_b" + i, List.of(Integer.toString(sharedScalar(i, seed))));
@@ -106,7 +124,18 @@ public final class DagEngineBridgeInputsBenchmark {
             items.put(id, values);
             expected.add(expectedRow(row, seed, missing));
         }
-        return new Fixture("pool-" + seed, shared, items, ids, expected);
+        // 上游已经按列提供原始字符串。数据准备在计时之外，字符串到 INT 的转换仍由桥接执行。
+        Map<String, List<?>> columns = new HashMap<>();
+        for (int i = 240; i < BASES; i++) {
+            String field = "raw_b" + i;
+            List<Object> column = new ArrayList<>(CANDIDATES);
+            for (String id : ids) {
+                List<?> raw = (List<?>) items.get(id).get(field);
+                column.add(raw == null ? null : raw.getFirst());
+            }
+            columns.put(field, column);
+        }
+        return new Fixture("pool-" + seed, shared, items, columns, ids, expected);
     }
 
     /** Independent formula oracle; never calls a DAG operator or reuses bridge-normalized values. */
@@ -174,6 +203,8 @@ public final class DagEngineBridgeInputsBenchmark {
             verifyRows(fixture, engine.generate(rows));
             verifyRows(fixture, engine.generateColumnar(columns));
             verifyColumns(fixture, engine.generateColumnarResult(columns));
+            var nativeColumns = bridge.fromColumns(fixture.id, fixture.shared, fixture.columns, fixture.ids);
+            verifyColumns(fixture, engine.generateColumnarResult(nativeColumns));
         }
     }
 
@@ -181,11 +212,14 @@ public final class DagEngineBridgeInputsBenchmark {
         return switch (mode) {
             case ROW_BRIDGE -> () -> sink = bridge.toOnlineRequest(f.id, f.shared, f.items, f.ids);
             case COLUMN_BRIDGE -> () -> sink = bridge.toOnlineColumnarRequest(f.id, f.shared, f.items, f.ids);
+            case NATIVE_COLUMN_BRIDGE -> () -> sink = bridge.fromColumns(f.id, f.shared, f.columns, f.ids);
             case ROW_END_TO_END -> () -> sink = engine.generate(bridge.toOnlineRequest(f.id, f.shared, f.items, f.ids));
             case COLUMN_END_TO_END -> () -> sink = engine.generateColumnar(
                     bridge.toOnlineColumnarRequest(f.id, f.shared, f.items, f.ids));
             case COLUMN_RESULT_END_TO_END -> () -> sink = engine.generateColumnarResult(
                     bridge.toOnlineColumnarRequest(f.id, f.shared, f.items, f.ids));
+            case NATIVE_COLUMN_RESULT_END_TO_END -> () -> sink = engine.generateColumnarResult(
+                    bridge.fromColumns(f.id, f.shared, f.columns, f.ids));
         };
     }
 
@@ -198,8 +232,13 @@ public final class DagEngineBridgeInputsBenchmark {
         int round = Integer.parseInt(args[4]);
         if (warmupSeconds < 0 || requests < 1 || round < 1) throw new IllegalArgumentException("invalid run length");
         String config = config();
+        boolean fusion = Boolean.getBoolean("bridge.fusionEnabled");
         var engine = FeatureDagEngine.init(config, InitOptions.builder().environment(ExecutionEnvironment.ONLINE)
-                .propagateMissingInputs(true).build());
+                .fusionEnabled(fusion).propagateMissingInputs(true).build());
+        long matches = engine.describePhysicalPlan().lines().filter(line -> line.contains("matchMode=FREQUENCY")).count();
+        if (matches != (fusion && STRING_MATCH ? 40 : 0)) {
+            throw new AssertionError("Unexpected frequency fusion count: " + matches);
+        }
         Map<String, String> fields = new HashMap<>();
         for (int i = 0; i < BASES; i++) fields.put("b" + i, "raw_b" + i);
         var bridge = new DagEngineBridgeInputs(FeatureConfigLoader.load(config), engine, fields, "^");

@@ -2,12 +2,22 @@
 # Usage: scripts/run-online-input-bridge-benchmark.sh /path/to/current-engine-all.jar [output-directory]
 set -euo pipefail
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
-engine_jar=$(realpath "${1:?provide the #59 or newer engine -all.jar}")
+engine_jar=$(realpath "${1:?provide the #65 or newer engine -all.jar}")
 output_dir=${2:-"$repo_root/online-code/target/bridge-benchmark"}
 mkdir -p "$output_dir"
 output_dir=$(cd "$output_dir" && pwd)
 if [[ -e "$output_dir/raw.csv" ]]; then
     echo "Choose a new output directory; raw.csv already exists." >&2
+    exit 1
+fi
+fusion=${FUSION_ENABLED:-false}
+if [[ "$fusion" != true && "$fusion" != false ]]; then
+    echo "FUSION_ENABLED must be true or false." >&2
+    exit 1
+fi
+match_type=${MATCH_KEY_TYPE:-INT}
+if [[ "$match_type" != INT && "$match_type" != STRING ]]; then
+    echo "MATCH_KEY_TYPE must be INT or STRING." >&2
     exit 1
 fi
 rounds=${ROUNDS:-3}
@@ -27,6 +37,8 @@ javac --release 21 -encoding UTF-8 -cp "$engine_jar" -d "$classes" \
     "$repo_root/online-code/src/test/java/DagEngineBridgeInputsBenchmark.java"
 {
     java -version 2>&1
+    printf 'fusion_enabled=%s\n' "$fusion"
+    printf 'match_key_type=%s\n' "$match_type"
     printf 'engine_jar=%s\n' "$engine_jar"
     sha256sum "$engine_jar"
     git -C "$repo_root" rev-parse HEAD
@@ -38,15 +50,18 @@ javac --release 21 -encoding UTF-8 -cp "$engine_jar" -d "$classes" \
 printf 'round,scenario,mode,warmup_seconds,requests,thread_cpu_ms,process_cpu_ms,bytes_per_request,p50_ms,p99_ms,elapsed_seconds,zgc_cycles,zgc_cycle_ms\n' > "$output_dir/raw.csv"
 for ((round=1; round<=rounds; round++)); do
     for scenario in CLEAN MISSING50; do
-        modes=(ROW_BRIDGE COLUMN_BRIDGE ROW_END_TO_END COLUMN_END_TO_END COLUMN_RESULT_END_TO_END)
+        modes=(ROW_BRIDGE COLUMN_BRIDGE NATIVE_COLUMN_BRIDGE
+               ROW_END_TO_END COLUMN_END_TO_END COLUMN_RESULT_END_TO_END NATIVE_COLUMN_RESULT_END_TO_END)
         if (( round % 2 == 0 )); then
-            modes=(COLUMN_BRIDGE ROW_BRIDGE COLUMN_RESULT_END_TO_END COLUMN_END_TO_END ROW_END_TO_END)
+            modes=(NATIVE_COLUMN_BRIDGE COLUMN_BRIDGE ROW_BRIDGE
+                   NATIVE_COLUMN_RESULT_END_TO_END COLUMN_RESULT_END_TO_END COLUMN_END_TO_END ROW_END_TO_END)
         fi
         for mode in "${modes[@]}"; do
             requests=$end_requests
             if [[ "$mode" == *_BRIDGE ]]; then requests=$bridge_requests; fi
             printf 'Running round=%s scenario=%s mode=%s\n' "$round" "$scenario" "$mode" >&2
-            java -Xms1g -Xmx1g -XX:+UseZGC -XX:ActiveProcessorCount=4 \
+            java -Dbridge.fusionEnabled="$fusion" -Dbridge.matchKeyType="$match_type" \
+                -Xms1g -Xmx1g -XX:+UseZGC -XX:ActiveProcessorCount=4 \
                 -cp "$classes:$engine_jar" DagEngineBridgeInputsBenchmark \
                 "$mode" "$scenario" "$warmup" "$requests" "$round" \
                 | tee -a "$output_dir/raw.csv"

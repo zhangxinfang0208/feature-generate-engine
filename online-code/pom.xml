@@ -9,7 +9,7 @@
     <properties>
         <maven.compiler.release>21</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <!-- 本接入分支的根工程是旧引擎；测试依赖另行安装的 #59 或更新版本。 -->
+        <!-- 本接入分支的根工程是旧引擎；测试依赖另行安装的 #65 或更新版本。 -->
         <featuredag.version>1.0.0-SNAPSHOT</featuredag.version>
     </properties>
 
@@ -36,6 +36,7 @@
                 <version>3.13.0</version>
                 <configuration>
                     <includes>
+                        <include>DagEngineBridge.java</include>
                         <include>DagEngineBridgeInputs.java</include>
                     </includes>
                 </configuration>

@@ -55,6 +55,8 @@
 
 ## 验证与复跑
 
+以下命令对应 [2f72f89 的五种模式](https://github.com/zhangxinfang0208/feature-generate-engine/tree/2f72f89b66fc89976858722ec0992401510450c5/online-code)。复现历史数据时请在该提交运行。当前分支新增原生列和融合对照，使用含 #65 的引擎，见[新版运行方法](../README.md#桥接性能用例)。
+
 - 10 项桥接 JUnit 测试通过；所有 30 个基准进程的独立输出校验通过。
 - 显式执行根目录 `scripts/run-self-test.sh`，仍停在冻结的 `Expected 20 operators, got 25` 断言，与上次已对照的 PR 基线一致；全仓未标记为全绿。
 - `bash -n scripts/run-online-input-bridge-benchmark.sh` 与 `git diff --check` 通过。
@@ -65,4 +67,4 @@ bash scripts/run-online-input-bridge-benchmark.sh \
     online-code/target/bridge-benchmark-new
 ```
 
-基准源码：[DagEngineBridgeInputsBenchmark.java](../src/test/java/DagEngineBridgeInputsBenchmark.java)。逐轮数据：[columnar-input-bridge.csv](columnar-input-bridge.csv)。引擎 JAR SHA-256：`e9819b42e34d3534aa940dcc7bd941d862155b1a7cd80d3cbc1339cd18a8fb58`。
+基准源码：[DagEngineBridgeInputsBenchmark.java](https://github.com/zhangxinfang0208/feature-generate-engine/blob/2f72f89b66fc89976858722ec0992401510450c5/online-code/src/test/java/DagEngineBridgeInputsBenchmark.java)。逐轮数据：[columnar-input-bridge.csv](columnar-input-bridge.csv)。引擎 JAR SHA-256：`e9819b42e34d3534aa940dcc7bd941d862155b1a7cd80d3cbc1339cd18a8fb58`。

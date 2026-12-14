@@ -784,10 +784,8 @@ public final class FeatureDagEngine {
             PhysicalRewriteRegistry rewriteRules = PhysicalRewriteRegistry.standard();
             // C8/C10：每个引擎仅装配自己的规则及配套执行器，低层独立回放仍使用标准执行器注册表。
             PhysicalExecutorRegistry executors = new PhysicalExecutorRegistry();
-            if (options.environment() == ExecutionEnvironment.ONLINE && options.onlineSequenceFusion()) {
-                registerFusion(new SequenceMatchFusion(), rewriteRules, executors);
-            }
-            for (FusionExtension extension : options.fusionExtensions()) {
+            List<FusionExtension> fusions = options.resolvedFusionExtensions();
+            for (FusionExtension extension : fusions) {
                 registerFusion(extension, rewriteRules, executors);
             }
             // 各扩展点共用同一组注册实例，保证逻辑推断、物理改写和运行执行看到一致能力集合。
@@ -802,7 +800,7 @@ public final class FeatureDagEngine {
             boolean borrowOnlineSequences = options.environment() == ExecutionEnvironment.ONLINE
                     && options.runtimeTraceObserver() == RuntimeTraceObserver.NOOP
                     && options.operatorExtensions().isEmpty()
-                    && options.fusionExtensions().stream().allMatch(FusionExtension::supportsBorrowedSequences);
+                    && fusions.stream().allMatch(FusionExtension::supportsBorrowedSequences);
             FeatureInputDecoder inputDecoder = FeatureInputDecoder.from(dag, borrowOnlineSequences);
             FeatureOutputEncoder outputEncoder = FeatureOutputEncoder.from(
                     dag, mapped.outputs());

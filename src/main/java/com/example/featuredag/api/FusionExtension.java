@@ -11,6 +11,11 @@ import java.util.List;
  * 所有匹配结果必须指向本扩展的 executorId。执行器在请求间并发复用，不能保存请求状态。
  */
 public interface FusionExtension {
+    /** 标准融合清单。每条规则自行检查适用环境和子图安全条件。 */
+    static List<FusionExtension> standard() {
+        return List.of(new SequenceMatchFusion(), new SequenceFirstMatchFusion());
+    }
+
     List<PhysicalRewriteRule> rules();
     String executorId();
     PhysicalExecutor executor();

@@ -53,6 +53,8 @@ public final class PhysicalRewriteRegistry {
             OptimizedLogicalPlan optimized,
             ExecutionEnvironment environment,
             OperatorRegistry operatorRegistry) {
+        // C8：未装配融合规则时直接保留原图，省去拓扑索引和候选收集。
+        if (rules.isEmpty()) return Map.of();
         Map<String, Integer> topologicalIndex = new LinkedHashMap<>();
         for (int index = 0; index < optimized.dag().topologicalOrder().size(); index++) {
             topologicalIndex.put(optimized.dag().topologicalOrder().get(index), index);

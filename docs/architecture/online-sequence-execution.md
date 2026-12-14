@@ -2,17 +2,17 @@
 
 ## 如何启用
 
-引擎初始化后应在请求间复用。在线计划会自动绑定槽位和执行器。批内位置索引也自动生效。在线序列融合需要在初始化时单独打开，默认关闭。
+引擎初始化后应在请求间复用。在线计划会自动绑定槽位和执行器。批内位置索引也自动生效。未配置任何融合选项时默认关闭。单独打开融合总开关即可启用在线序列计数、命中和首项匹配。
 
 ```java
 InitOptions options = InitOptions.builder()
         .environment(ExecutionEnvironment.ONLINE)
-        .onlineSequenceFusion(true)
+        .fusionEnabled(true)
         .build();
 FeatureDagEngine engine = FeatureDagEngine.init(json, options);
 ```
 
-已有服务应在原有 builder 上设置该选项，沿用目标特征、缺失传播和观测配置。使用 `engine.describePhysicalPlan()` 检查是否出现 `SPECIALIZED/sequence-match`。开关仅影响本次构建的在线计划。关闭开关并重建引擎即可回退融合，回退数组索引和预绑定需切回旧制品。
+已有服务应在原有 builder 上设置该选项，沿用目标特征、缺失传播和观测配置。通过 `engine.describePhysicalPlan()` 检查是否出现 `SPECIALIZED/sequence-match` 或 `SPECIALIZED/sequence-first-match`。设置 `.fusionEnabled(false)` 并重建引擎即可回退全部融合，包含业务扩展。总开关不影响批内索引和预绑定。显式扩展清单和旧开关的兼容规则见[融合扩展入口](operator-optimization-extension.md#融合扩展入口)。
 
 ## 同步在线请求借用共享序列和 ITEM 序列
 
@@ -47,7 +47,7 @@ USER、SCENE 等共享序列和每个 ITEM 的普通随机访问序列（如 `Ar
 
 ## 什么时候融合
 
-开启 `.onlineSequenceFusion(true)` 后，在线引擎在初始化时注册两条独立规则。两条规则共用 `SequenceMatchSupport`，按算子声明的 `SequenceMatchSemantic` 和节点引用关系匹配。首期仅接受一条请求共享的 STRING BASE 序列和一个 ITEM 域的 STRING BASE 标量。被合并的算子必须确定、无副作用，中间节点必须非根且只有一个消费者。规则不穿过中间特征的默认值边界。
+标准清单中的 `SequenceMatchFusion` 在初始化时注册两条独立规则。两条规则共用 `SequenceMatchSupport`，按算子声明的 `SequenceMatchSemantic` 和节点引用关系匹配。首期仅接受一条请求共享的 STRING BASE 序列和一个 ITEM 域的 STRING BASE 标量。被合并的算子必须确定、无副作用，中间节点必须非根且只有一个消费者。规则不穿过中间特征的默认值边界。
 
 | 规则类 | 规则 ID | 优先级 | 计划中的 matchMode |
 |---|---|---:|---|
@@ -69,7 +69,7 @@ USER、SCENE 等共享序列和每个 ITEM 的普通随机访问序列（如 `Ar
 
 ## 可选的首项匹配
 
-在业务使用的 `InitOptions.Builder` 上调用 `.addFusionExtension(new SequenceFirstMatchFusion())`，重新初始化引擎后检查计划中的 `executor=SPECIALIZED/sequence-first-match`。该扩展独立于 `.onlineSequenceFusion(true)`。单独开启原开关仍只启用计数和存在性规则。
+标准清单已包含 `SequenceFirstMatchFusion`。若只需首项匹配，可调用 `.fusionEnabled(true).addFusionExtension(new SequenceFirstMatchFusion())`。重新初始化后检查计划中的 `executor=SPECIALIZED/sequence-first-match`。旧开关 `.onlineSequenceFusion(true)` 单独使用时仍只启用计数和存在性规则。
 
 ```text
 first_element(slice_by_indices(times, find_indices(tags, key)))
@@ -92,7 +92,7 @@ first_element(slice_by_indices(times, find_indices(tags, key)))
 ## 验证
 
 ```bash
-mvn -Dtest=FusionExtensionTest,SequenceFirstMatchFusionTest,OnlineItemSequenceTest,CandidateVectorOwnershipTest,OnlineColumnarInputTest,OnlineColumnarOutputTest,OnlineBorrowedSequenceTest,OnlineBorrowedInputTest,ListSliceViewTest,PositionOutputReuseTest,SequenceFusionRulesTest,SequenceMatchInputTest,SequenceMatchIndexTest,PositionIndexIsolationTest,OnlineSequenceFusionTest,BoundOnlinePlanTest test
+mvn -Dtest=FusionSwitchTest,FusionExtensionTest,SequenceFirstMatchFusionTest,OnlineItemSequenceTest,CandidateVectorOwnershipTest,OnlineColumnarInputTest,OnlineColumnarOutputTest,OnlineBorrowedSequenceTest,OnlineBorrowedInputTest,ListSliceViewTest,PositionOutputReuseTest,SequenceFusionRulesTest,SequenceMatchInputTest,SequenceMatchIndexTest,PositionIndexIsolationTest,OnlineSequenceFusionTest,BoundOnlinePlanTest test
 bash scripts/run-self-test.sh
 ```
 

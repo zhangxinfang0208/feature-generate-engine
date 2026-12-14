@@ -19,6 +19,7 @@ import java.util.Set;
 
 public final class InitOptions {
     private final boolean propagateMissingInputs;
+    private final boolean fusionEnabled;
     private final boolean onlineSequenceFusion;
     private final ExecutionEnvironment environment;
     private final String planId;
@@ -30,6 +31,7 @@ public final class InitOptions {
     private final RuntimeTraceObserver runtimeTraceObserver;
     private final List<OperatorDefinition> operatorExtensions;
     private final List<FusionExtension> fusionExtensions;
+    private final List<FusionExtension> resolvedFusionExtensions;
 
     private InitOptions(Builder builder) {
         this.propagateMissingInputs = builder.propagateMissingInputs;
@@ -54,7 +56,25 @@ public final class InitOptions {
                 builder.runtimeTraceObserver, "runtimeTraceObserver");
         this.operatorExtensions = Collections.unmodifiableList(
                 new ArrayList<OperatorDefinition>(builder.operatorExtensions));
-        this.fusionExtensions = List.copyOf(builder.fusionExtensions);
+        boolean useDefaults = builder.fusionExtensions == null;
+        this.fusionExtensions = useDefaults ? List.of() : List.copyOf(builder.fusionExtensions);
+        // 未设置总开关时保留旧调用的行为。显式关闭始终优先，与 Builder 调用顺序无关。
+        this.fusionEnabled = builder.fusionEnabled != null
+                ? builder.fusionEnabled : onlineSequenceFusion || !fusionExtensions.isEmpty();
+        this.resolvedFusionExtensions = resolveFusionExtensions(useDefaults);
+    }
+
+    private List<FusionExtension> resolveFusionExtensions(boolean useDefaults) {
+        if (!fusionEnabled) return List.of();
+        if (onlineSequenceFusion) {
+            // 兼容原开关只追加在线计数和存在性规则的约定，保留重复注册校验。
+            if (environment != ExecutionEnvironment.ONLINE) return fusionExtensions;
+            List<FusionExtension> extensions = new ArrayList<>();
+            extensions.add(new SequenceMatchFusion());
+            extensions.addAll(fusionExtensions);
+            return List.copyOf(extensions);
+        }
+        return useDefaults ? FusionExtension.standard() : fusionExtensions;
     }
 
     public static Builder builder() { return new Builder(); }
@@ -68,6 +88,10 @@ public final class InitOptions {
     }
 
     public ExecutionEnvironment environment() { return environment; }
+    public boolean fusionEnabled() { return fusionEnabled; }
+
+    /** @deprecated 仅反映旧选项。请使用 {@link #fusionEnabled()} 和 {@link #resolvedFusionExtensions()}。 */
+    @Deprecated
     public boolean onlineSequenceFusion() { return onlineSequenceFusion; }
     public boolean propagateMissingInputs() { return propagateMissingInputs; }
     public String planId() { return planId; }
@@ -81,8 +105,11 @@ public final class InitOptions {
     public RuntimeTraceObserver runtimeTraceObserver() { return runtimeTraceObserver; }
     public List<OperatorDefinition> operatorExtensions() { return operatorExtensions; }
 
-    /** 仅返回显式注册的扩展，不含由内置开关启用的规则。 */
+    /** 仅返回显式配置的扩展，关闭融合时仍保留该配置。 */
     public List<FusionExtension> fusionExtensions() { return fusionExtensions; }
+
+    /** 当前引擎实际装配的不可变清单。是否匹配具体节点由规则决定。 */
+    public List<FusionExtension> resolvedFusionExtensions() { return resolvedFusionExtensions; }
 
     private static String blankToNull(String value) {
         if (value == null) return null;
@@ -109,9 +136,20 @@ public final class InitOptions {
 
     public static final class Builder {
         private boolean propagateMissingInputs;
+        private Boolean fusionEnabled;
         private boolean onlineSequenceFusion;
 
-        /** 默认关闭。仅在线计划可融合安全的等值序列计数和命中表达式。 */
+        /**
+         * 控制本次初始化的全部融合。单独开启时使用标准清单，显式指定扩展时只装配指定项。
+         * 关闭后跳过所有融合扩展。未设置时沿用旧选项和显式注册行为，默认无融合。
+         */
+        public Builder fusionEnabled(boolean enabled) {
+            this.fusionEnabled = enabled;
+            return this;
+        }
+
+        /** @deprecated 仅追加在线计数与存在性融合。新代码请使用 {@link #fusionEnabled(boolean)}。 */
+        @Deprecated
         public Builder onlineSequenceFusion(boolean enabled) {
             this.onlineSequenceFusion = enabled;
             return this;
@@ -135,7 +173,8 @@ public final class InitOptions {
         private RuntimeObserver runtimeObserver = RuntimeObserver.noop();
         private RuntimeTraceObserver runtimeTraceObserver = RuntimeTraceObserver.noop();
         private final List<OperatorDefinition> operatorExtensions = new ArrayList<>();
-        private final List<FusionExtension> fusionExtensions = new ArrayList<>();
+        // null 表示未指定清单，区别于调用方显式指定空清单。
+        private List<FusionExtension> fusionExtensions;
 
         public Builder environment(ExecutionEnvironment value) {
             this.environment = value;
@@ -209,15 +248,17 @@ public final class InitOptions {
             return this;
         }
 
-        /** 注册当前引擎的融合扩展。与内置序列开关独立，适用环境由每条规则判断。 */
+        /** 追加到显式清单。若需在标准清单上扩展，先调用 fusionExtensions(FusionExtension.standard())。 */
         public Builder addFusionExtension(FusionExtension value) {
-            fusionExtensions.add(Objects.requireNonNull(value, "fusionExtension"));
+            Objects.requireNonNull(value, "fusionExtension");
+            if (fusionExtensions == null) fusionExtensions = new ArrayList<>();
+            fusionExtensions.add(value);
             return this;
         }
 
         /** 替换显式注册的融合扩展，传入 null 或空列表可清空。 */
         public Builder fusionExtensions(List<? extends FusionExtension> values) {
-            fusionExtensions.clear();
+            fusionExtensions = new ArrayList<>();
             if (values != null) values.forEach(this::addFusionExtension);
             return this;
         }

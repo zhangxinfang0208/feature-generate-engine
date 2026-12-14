@@ -44,11 +44,17 @@ public final class SequenceTransformExecutor implements PhysicalExecutor {
         var transform = (SequenceTransform) node.executorConfig().get("transform");
         boolean candidate = node.executionStage() == ExecutionStage.CANDIDATE_BATCH;
         var inputs = new ValueHandle[node.inputSlots().size()];
-        for (int i = 0; i < inputs.length; i++) inputs[i] = context.requireSlot(node.inputSlots().get(i));
+        var missing = context.missingRows(node.outputSlot());
+        for (int i = 0; i < inputs.length; i++) {
+            inputs[i] = context.requireSlot(node.inputSlots().get(i));
+            // 与 DagRuntime 的通用路径一致。单请求的共享失败只回退一次，部分缺失仍需逐行处理。
+            if (inputs[i] instanceof FailedValueHandle failed && !context.isOnlineBatch() && missing == null) {
+                return new FailedValueHandle(node.logicalValueShape(), failed.failure());
+            }
+        }
         var evaluator = new RowEvaluator(transform, inputs);
         int size = candidate ? context.candidateCount() : context.onlineGroupCount();
         var output = new ArrayList<Object>(size);
-        var missing = context.missingRows(node.outputSlot());
         for (int group = 0; group < context.onlineGroupCount(); group++) {
             int start = candidate ? context.candidateGroupStart(group) : group;
             int end = candidate ? context.candidateGroupEnd(group) : group + 1;

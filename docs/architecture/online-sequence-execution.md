@@ -96,6 +96,8 @@ first_element(slice_by_indices(times, find_indices(tags, key)))
 
 拼接和时间差规则只消费同一执行域内的独占中间节点。共享前缀、其他目标输出、具名特征默认值边界和带配置对象的拼接保留各自输出槽。下标越界、长度不等或非法时间差按原特征的 `dft` 恢复。候选缺失遵循 `propagateMissingInputs`，失败不会跨行或跨请求组传播。
 
+单请求中，如果请求级上游算子失败且当前节点没有缺失行，`SequenceTransformFusion` 沿用通用路径的失败传播方式。即使下游依赖 ITEM，特征的 `dft` 也只回退一次，写入共享结果。存在部分候选缺失时仍逐行处理。分组批请求的候选输出按组隔离，失败组不会影响其他组。
+
 ## 内存与并发
 
 - C9 保留物理计划的命名槽。绑定阶段按拓扑顺序分配整数槽，验证输入已产生、输出唯一及根输出可达。每个请求单独分配值数组。扩展执行器如需访问 `ExecutionContext.resultSlots()`，运行时会把已产生的结果按原顺序写入 Map，此后复用同一份 Map。
@@ -107,7 +109,7 @@ first_element(slice_by_indices(times, find_indices(tags, key)))
 ## 验证
 
 ```bash
-mvn -Dtest=FusionSwitchTest,SequenceTransformFusionTest,PositionIntersectionTest,FusionExtensionTest,SequenceFirstMatchFusionTest,OnlineItemSequenceTest,CandidateVectorOwnershipTest,OnlineColumnarInputTest,OnlineColumnarOutputTest,OnlineBorrowedSequenceTest,OnlineBorrowedInputTest,ListSliceViewTest,PositionOutputReuseTest,SequenceFusionRulesTest,SequenceMatchInputTest,SequenceMatchIndexTest,PositionIndexIsolationTest,OnlineSequenceFusionTest,BoundOnlinePlanTest test
+mvn -Dtest=FusionSwitchTest,SequenceTransformFusionTest,SequenceTransformFailureRoutingTest,PositionIntersectionTest,FusionExtensionTest,SequenceFirstMatchFusionTest,OnlineItemSequenceTest,CandidateVectorOwnershipTest,OnlineColumnarInputTest,OnlineColumnarOutputTest,OnlineBorrowedSequenceTest,OnlineBorrowedInputTest,ListSliceViewTest,PositionOutputReuseTest,SequenceFusionRulesTest,SequenceMatchInputTest,SequenceMatchIndexTest,PositionIndexIsolationTest,OnlineSequenceFusionTest,BoundOnlinePlanTest test
 bash scripts/run-self-test.sh
 ```
 

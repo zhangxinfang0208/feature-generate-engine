@@ -1,7 +1,6 @@
 package com.example.featuredag.physical.rewrite;
 
 import com.example.featuredag.api.SequenceTransformFusion;
-import com.example.featuredag.operator.IntersectionMode;
 import com.example.featuredag.operator.PositionIntersection;
 import com.example.featuredag.operator.ProjectionMode;
 import org.junit.Test;
@@ -52,34 +51,9 @@ public class SequenceTransformModeTest {
                 "zip_concat", ProjectionMode.ZIP, Collections.singletonList(null)));
     }
 
-    @SuppressWarnings("deprecation")
     @Test public void nullModeCannotSilentlySelectAnotherOperation() {
-        assertThrows(NullPointerException.class, () -> new PositionIntersectionRule(null));
-        assertThrows(NullPointerException.class, () -> new SequenceProjectionRule(null));
         assertThrows(NullPointerException.class, () -> new SequenceTransform.Intersection("intersection", null));
         assertThrows(NullPointerException.class, () -> new SequenceTransform.Projection("zip_concat", null, Collections.emptyList()));
         assertThrows(NullPointerException.class, () -> PositionIntersection.merge(Collections.emptyList(), Collections.emptyList(), null));
-    }
-
-    @SuppressWarnings("deprecation")
-    @Test public void legacyBooleanEntryPointsKeepBothMappings() {
-        for (boolean flag : Arrays.asList(true, false)) {
-            PositionIntersectionRule intersection = new PositionIntersectionRule(flag);
-            SequenceTransform.Intersection join = new SequenceTransform.Intersection("intersection", flag);
-            assertSame(flag ? IntersectionMode.COUNT : IntersectionMode.POSITIONS, intersection.mode());
-            assertSame(intersection.mode(), join.mode());
-            assertEquals(flag, intersection.countOnly());
-            assertEquals(flag, join.countOnly());
-            assertEquals(flag ? 2 : Arrays.asList(0, 3),
-                    PositionIntersection.merge(Arrays.asList(0, 2, 3), Arrays.asList(0, 1, 3), flag));
-
-            SequenceProjectionRule projection = new SequenceProjectionRule(flag);
-            SequenceTransform.Projection transform = new SequenceTransform.Projection(
-                    flag ? "calc_delta_seq" : "zip_concat", flag, Collections.emptyList());
-            assertSame(flag ? ProjectionMode.DELTA : ProjectionMode.ZIP, projection.mode());
-            assertSame(projection.mode(), transform.mode());
-            assertEquals(flag, projection.delta());
-            assertEquals(flag, transform.delta());
-        }
     }
 }

@@ -43,16 +43,6 @@ public interface SequenceTransform {
         @Override public String toString() {
             return "Intersection[operator=" + operator + ", mode=" + mode + "]";
         }
-
-        /** @deprecated 请直接指定 {@link IntersectionMode}。 */
-        @Deprecated
-        public Intersection(String operator, boolean countOnly) {
-            this(operator, countOnly ? IntersectionMode.COUNT : IntersectionMode.POSITIONS);
-        }
-
-        /** @deprecated 使用 {@link #mode()}。 */
-        @Deprecated
-        public boolean countOnly() { return mode == IntersectionMode.COUNT; }
     }
 
     /** 切片列占用两个相邻输入槽（原序列、下标），普通列只占一个槽。 */
@@ -112,16 +102,6 @@ public interface SequenceTransform {
         @Override public String toString() {
             return "Projection[operator=" + operator + ", mode=" + mode + ", columns=" + columns + "]";
         }
-
-        /** @deprecated 请直接指定 {@link ProjectionMode}。 */
-        @Deprecated
-        public Projection(String operator, boolean delta, List<Column> columns) {
-            this(operator, delta ? ProjectionMode.DELTA : ProjectionMode.ZIP, columns);
-        }
-
-        /** @deprecated 使用 {@link #mode()}。 */
-        @Deprecated
-        public boolean delta() { return mode == ProjectionMode.DELTA; }
     }
 
     default PhysicalRewrite rewrite(PhysicalRewriteRule rule, OperatorNode root,

@@ -12,12 +12,6 @@ public final class PositionIntersection {
 
     private PositionIntersection() {}
 
-    /** @deprecated 请直接指定 {@link IntersectionMode}。 */
-    @Deprecated
-    public static Object merge(Object left, Object right, boolean countOnly) {
-        return merge(left, right, countOnly ? IntersectionMode.COUNT : IntersectionMode.POSITIONS);
-    }
-
     public static Object merge(Object left, Object right, IntersectionMode mode) {
         Objects.requireNonNull(mode, "mode");
         int leftSize = size(left);

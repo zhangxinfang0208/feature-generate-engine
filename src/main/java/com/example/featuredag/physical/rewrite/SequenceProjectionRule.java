@@ -10,12 +10,14 @@ import java.util.Optional;
 
 /** @deprecated 旧注册入口，使用 {@link SliceDeltaRule} 或 {@link SequenceZipRule}。 */
 @Deprecated
-public record SequenceProjectionRule(ProjectionMode mode) implements PhysicalRewriteRule {
+public final class SequenceProjectionRule implements PhysicalRewriteRule {
+    private final ProjectionMode mode;
+
     private static final SliceDeltaRule DELTA_RULE = new SliceDeltaRule();
     private static final SequenceZipRule ZIP_RULE = new SequenceZipRule();
 
-    public SequenceProjectionRule {
-        Objects.requireNonNull(mode, "mode");
+    public SequenceProjectionRule(ProjectionMode mode) {
+        this.mode = Objects.requireNonNull(mode, "mode");
     }
 
     public SequenceProjectionRule(boolean delta) {
@@ -25,11 +27,22 @@ public record SequenceProjectionRule(ProjectionMode mode) implements PhysicalRew
     public boolean delta() { return mode == ProjectionMode.DELTA; }
 
     private PhysicalRewriteRule delegate() {
-        return switch (mode) {
-            case DELTA -> DELTA_RULE;
-            case ZIP -> ZIP_RULE;
-        };
+        switch (mode) {
+            case DELTA: return DELTA_RULE;
+            case ZIP: return ZIP_RULE;
+            default: throw new AssertionError(mode);
+        }
     }
+
+    public ProjectionMode mode() { return mode; }
+
+    @Override public boolean equals(Object other) {
+        return other instanceof SequenceProjectionRule && mode == ((SequenceProjectionRule) other).mode;
+    }
+
+    @Override public int hashCode() { return mode.hashCode(); }
+
+    @Override public String toString() { return "SequenceProjectionRule[mode=" + mode + "]"; }
 
     @Override public String ruleId() { return delegate().ruleId(); }
     @Override public int priority() { return delegate().priority(); }

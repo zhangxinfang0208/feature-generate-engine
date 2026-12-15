@@ -42,11 +42,12 @@ final class SequenceProjectionSupport {
     }
 
     void addColumn(LogicalNode node) {
-        if (node instanceof OperatorNode slice && canConsume(slice)
-                && SequenceMatchSupport.matchesSemantic(plan, operators, slice,
+        if (node instanceof OperatorNode && canConsume(node)
+                && SequenceMatchSupport.matchesSemantic(plan, operators, node,
                         SequenceMatchSemantic.SLICE, 2, ValueShape.SEQUENCE)) {
-            var values = plan.dag().node(slice.inputs().get(0).nodeId());
-            var positions = plan.dag().node(slice.inputs().get(1).nodeId());
+            OperatorNode slice = (OperatorNode) node;
+            LogicalNode values = plan.dag().node(slice.inputs().get(0).nodeId());
+            LogicalNode positions = plan.dag().node(slice.inputs().get(1).nodeId());
             if (values.valueShape() == ValueShape.SEQUENCE && values.outputType() != DataType.EVENT_SEQUENCE
                     && positions.valueShape() == ValueShape.SEQUENCE
                     // 数组字面量声明为 OBJECT，由原切片内核逐项校验下标。

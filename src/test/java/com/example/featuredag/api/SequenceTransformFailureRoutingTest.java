@@ -6,6 +6,8 @@ import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
 
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -18,20 +20,26 @@ public class SequenceTransformFailureRoutingTest {
     private static final String ITEM = "slice_by_indices(ia," + POS + ")";
     private static final String SHARED = "slice_by_indices(ts," + POS + ")";
     private static final String JOIN = "intersection(find_indices(ia,1),find_indices(" + SHARED + ",1))";
-    private static final String CONFIG = """
-            {"feature_set_name":"routing","version":"1","features":[
-              {"name":"a","definition_type":"BASE","type":"INT","value_shape":"SEQUENCE","entity_scopes":["USER"]},
-              {"name":"b","definition_type":"BASE","type":"INT","value_shape":"SEQUENCE","entity_scopes":["USER"]},
-              {"name":"ts","definition_type":"BASE","type":"INT","value_shape":"SEQUENCE","entity_scopes":["USER"]},
-              {"name":"ia","definition_type":"BASE","type":"INT","value_shape":"SEQUENCE","entity_scopes":["ITEM"]},
-              {"name":"z","definition_type":"DERIVED","type":"%s","value_shape":"%s","dft":%s,"expression":"%s"}
-            ]}
-            """;
+    private static final String CONFIG =
+            "{\"feature_set_name\":\"routing\",\"version\":\"1\",\"features\":["
+            + "{\"name\":\"a\",\"definition_type\":\"BASE\",\"type\":\"INT\",\"value_shape\":\"SEQUENCE\",\"entity_scopes\":[\"USER\"]},"
+            + "{\"name\":\"b\",\"definition_type\":\"BASE\",\"type\":\"INT\",\"value_shape\":\"SEQUENCE\",\"entity_scopes\":[\"USER\"]},"
+            + "{\"name\":\"ts\",\"definition_type\":\"BASE\",\"type\":\"INT\",\"value_shape\":\"SEQUENCE\",\"entity_scopes\":[\"USER\"]},"
+            + "{\"name\":\"ia\",\"definition_type\":\"BASE\",\"type\":\"INT\",\"value_shape\":\"SEQUENCE\",\"entity_scopes\":[\"ITEM\"]},"
+            + "{\"name\":\"z\",\"definition_type\":\"DERIVED\",\"type\":\"%s\",\"value_shape\":\"%s\",\"dft\":%s,\"expression\":\"%s\"}"
+            + "]}";
     // 命中下标 [0, 1]。只有请求级 ts 太短，两个候选自身的切片都合法。
-    private static final Map<String, List<?>> SHORT = Map.of(
-            "a", List.of(1, 1), "b", List.of(1, 1), "ts", List.of(1));
-    private static final List<Map<String, List<?>>> ROWS = List.of(
-            Map.of("ia", List.of(1, 2)), Map.of("ia", List.of(4, 1)));
+    private static final Map<String, List<?>> SHORT = shared(Collections.singletonList(1));
+    private static final List<Map<String, List<?>>> ROWS = Arrays.asList(
+            Collections.singletonMap("ia", Arrays.asList(1, 2)), Collections.singletonMap("ia", Arrays.asList(4, 1)));
+
+    private static Map<String, List<?>> shared(List<Integer> times) {
+        Map<String, List<?>> values = new LinkedHashMap<>();
+        values.put("a", Arrays.asList(1, 1));
+        values.put("b", Arrays.asList(1, 1));
+        values.put("ts", times);
+        return Collections.unmodifiableMap(values);
+    }
 
     @Parameterized.Parameters(name = "{0}")
     public static Object[][] cases() {
@@ -49,55 +57,55 @@ public class SequenceTransformFailureRoutingTest {
 
     public SequenceTransformFailureRoutingTest(String rule, String expression, String type, String shape, Object dft) {
         this.rule = rule;
-        this.config = CONFIG.formatted(type, shape, dft instanceof String ? "\"" + dft + "\"" : dft, expression);
-        this.fallback = Map.of("z", List.of(dft));
+        this.config = String.format(CONFIG, type, shape, dft instanceof String ? "\"" + dft + "\"" : dft, expression);
+        this.fallback = Collections.singletonMap("z", Collections.singletonList(dft));
     }
 
     private FeatureDagEngine engine(boolean fusion, boolean propagate) {
-        var engine = FeatureDagEngine.init(config, InitOptions.builder().environment(ExecutionEnvironment.ONLINE)
+        FeatureDagEngine engine = FeatureDagEngine.init(config, InitOptions.builder().environment(ExecutionEnvironment.ONLINE)
                 .fusionEnabled(fusion).propagateMissingInputs(propagate).build());
-        assertEquals(fusion, engine.describePhysicalPlan().lines().anyMatch(line ->
+        assertEquals(fusion, Arrays.stream(engine.describePhysicalPlan().split("\n")).anyMatch(line ->
                 line.contains("stage=CANDIDATE_BATCH") && line.contains("rewriteRuleId=" + rule + "}")));
         return engine;
     }
 
     private static OnlineColumnarGenerateRequest columns(boolean partial) {
-        return new OnlineColumnarGenerateRequest("c", SHORT, List.of("1", "2"),
-                Map.of("ia", Arrays.asList(ROWS.getFirst().get("ia"), partial ? null : ROWS.getLast().get("ia"))));
+        return new OnlineColumnarGenerateRequest("c", SHORT, Arrays.asList("1", "2"),
+                Collections.singletonMap("ia", Arrays.asList(ROWS.get(0).get("ia"), partial ? null : ROWS.get(1).get("ia"))));
     }
 
     @Test public void singleRequestPreservesSharedFallbackAcrossAllEncoders() {
-        for (boolean propagate : List.of(false, true)) {
-            for (boolean fusion : List.of(false, true)) {
-                var engine = engine(fusion, propagate);
-                var result = engine.generateColumnarResult(columns(false));
+        for (boolean propagate : Arrays.asList(false, true)) {
+            for (boolean fusion : Arrays.asList(false, true)) {
+                FeatureDagEngine engine = engine(fusion, propagate);
+                OnlineColumnarGenerateResult result = engine.generateColumnarResult(columns(false));
                 assertEquals(fallback, result.sharedFeatureValues());
                 assertTrue(result.candidateFeatureColumns().isEmpty());
-                for (var rows : List.of(engine.generate(new OnlineGenerateRequest("r", SHORT, ROWS)),
+                for (GenerateResult rows : Arrays.asList(engine.generate(new OnlineGenerateRequest("r", SHORT, ROWS)),
                         engine.generateColumnar(columns(false)))) {
                     assertEquals(fallback, rows.featureValues());
-                    assertEquals(List.of(Map.of(), Map.of()), rows.candidateFeatureValues());
+                    assertEquals(Arrays.asList(Collections.emptyMap(), Collections.emptyMap()), rows.candidateFeatureValues());
                 }
             }
         }
     }
 
     @Test public void partialMissingInputStillRequiresPerCandidateFallback() {
-        for (boolean fusion : List.of(false, true)) {
-            var result = engine(fusion, true).generateColumnar(columns(true));
+        for (boolean fusion : Arrays.asList(false, true)) {
+            GenerateResult result = engine(fusion, true).generateColumnar(columns(true));
             assertTrue(result.featureValues().isEmpty());
-            assertEquals(List.of(fallback, fallback), result.candidateFeatureValues());
+            assertEquals(Arrays.asList(fallback, fallback), result.candidateFeatureValues());
         }
     }
 
     @Test public void groupedRequestsKeepFailureLocalToTheAffectedGroup() {
-        var valid = Map.<String, List<?>>of("a", List.of(1, 1), "b", List.of(1, 1), "ts", List.of(1, 4));
-        var request = new OnlineBatchGenerateRequest("batch", List.of(
+        Map<String, List<?>> valid = shared(Arrays.asList(1, 4));
+        OnlineBatchGenerateRequest request = new OnlineBatchGenerateRequest("batch", Arrays.asList(
                 new OnlineRequestGroup("short", SHORT, ROWS), new OnlineRequestGroup("valid", valid, ROWS)));
-        var plain = engine(false, true).generateBatch(request).groupResults();
-        var fused = engine(true, true).generateBatch(request).groupResults();
-        assertEquals(List.of(fallback, fallback), plain.getFirst().candidateFeatureValues());
-        assertNotEquals(fallback, plain.getLast().candidateFeatureValues().getFirst());
+        List<GenerateResult> plain = engine(false, true).generateBatch(request).groupResults();
+        List<GenerateResult> fused = engine(true, true).generateBatch(request).groupResults();
+        assertEquals(Arrays.asList(fallback, fallback), plain.get(0).candidateFeatureValues());
+        assertNotEquals(fallback, plain.get(plain.size() - 1).candidateFeatureValues().get(0));
         for (int group = 0; group < 2; group++) {
             assertEquals(plain.get(group).featureValues(), fused.get(group).featureValues());
             assertEquals(plain.get(group).candidateFeatureValues(), fused.get(group).candidateFeatureValues());

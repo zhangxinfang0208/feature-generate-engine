@@ -7,6 +7,9 @@ import java.util.Objects;
 
 /** 仅供规划期已证明两侧都是严格递增 INT 下标的路径使用。 */
 public final class PositionIntersection {
+    // 首次命中时最多预留 8 个位置，后续按需扩容，容量不超过较短输入的长度。
+    private static final int INITIAL_MATCH_CAPACITY = 8;
+
     private PositionIntersection() {}
 
     /** @deprecated 请直接指定 {@link IntersectionMode}。 */
@@ -29,8 +32,9 @@ public final class PositionIntersection {
             int b = position(right, j);
             if (a == b) {
                 if (mode == IntersectionMode.POSITIONS) {
-                    if (matches == null) matches = new int[Math.min(8, limit)];
-                    else if (count == matches.length) {
+                    if (matches == null) {
+                        matches = new int[Math.min(INITIAL_MATCH_CAPACITY, limit)];
+                    } else if (count == matches.length) {
                         matches = Arrays.copyOf(matches, count + Math.min(count, limit - count));
                     }
                     matches[count] = a;

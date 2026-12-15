@@ -9,16 +9,18 @@ import com.example.featuredag.physical.rewrite.SliceDeltaRule;
 import com.example.featuredag.runtime.PhysicalExecutor;
 import com.example.featuredag.runtime.SequenceTransformExecutor;
 
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 /** 在线有序下标求交、交集计数、切片时间差和多列拼接。 */
 public final class SequenceTransformFusion implements FusionExtension {
     @Override public List<PhysicalRewriteRule> rules() {
-        return List.of(
+        return Collections.unmodifiableList(Arrays.<PhysicalRewriteRule>asList(
                 new PositionIntersectionCountRule(),
                 new PositionIntersectionRule(),
                 new SliceDeltaRule(),
-                new SequenceZipRule());
+                new SequenceZipRule()));
     }
     @Override public String executorId() { return SequenceTransform.EXECUTOR_ID; }
     @Override public PhysicalExecutor executor() { return new SequenceTransformExecutor(); }

@@ -1,6 +1,7 @@
 package com.example.featuredag.runtime;
 
 import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.operator.IntersectionMode;
 import com.example.featuredag.operator.PositionIntersection;
 import com.example.featuredag.operator.builtin.CalculateDeltaSequenceOperator;
 import com.example.featuredag.operator.builtin.SliceByIndicesOperator;
@@ -13,6 +14,7 @@ import com.example.featuredag.physical.rewrite.SequenceTransform.Projection;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 /** 按计划的输入槽读取请求组或候选行。所有行缓冲区只在一次同步调用内复用。 */
@@ -23,38 +25,41 @@ public final class SequenceTransformExecutor implements PhysicalExecutor {
 
     @Override public void validate(PhysicalNode node) {
         Object config = node.executorConfig().get("transform");
-        if (config instanceof Intersection intersection && node.inputSlots().size() == 2
-                && node.logicalValueShape() == (intersection.countOnly() ? ValueShape.SCALAR : ValueShape.SEQUENCE)) {
-            return;
+        if (config instanceof Intersection && node.inputSlots().size() == 2) {
+            Intersection intersection = (Intersection) config;
+            ValueShape expected = intersection.mode() == IntersectionMode.COUNT
+                    ? ValueShape.SCALAR : ValueShape.SEQUENCE;
+            if (node.logicalValueShape() == expected) return;
         }
-        if (config instanceof Projection projection && projection.columns().size() >= 2
-                && node.logicalValueShape() == ValueShape.SEQUENCE) {
+        if (config instanceof Projection && node.logicalValueShape() == ValueShape.SEQUENCE) {
+            Projection projection = (Projection) config;
             int input = 0;
-            for (var column : projection.columns()) {
+            for (SequenceTransform.Column column : projection.columns()) {
                 if (column.input() != input) throw new IllegalArgumentException("Invalid projection column " + column);
                 input += column.sliced() ? 2 : 1;
             }
-            if (input == node.inputSlots().size()) return;
+            if (projection.columns().size() >= 2 && input == node.inputSlots().size()) return;
         }
         throw new IllegalArgumentException("Invalid sequence transform: " + node.physicalNodeId());
     }
 
     @Override
     public ValueHandle execute(PhysicalNode node, ExecutionContext context, RuntimeNodeState state) {
-        var transform = (SequenceTransform) node.executorConfig().get("transform");
+        SequenceTransform transform = (SequenceTransform) node.executorConfig().get("transform");
         boolean candidate = node.executionStage() == ExecutionStage.CANDIDATE_BATCH;
-        var inputs = new ValueHandle[node.inputSlots().size()];
-        var missing = context.missingRows(node.outputSlot());
+        ValueHandle[] inputs = new ValueHandle[node.inputSlots().size()];
+        MissingRows missing = context.missingRows(node.outputSlot());
         for (int i = 0; i < inputs.length; i++) {
             inputs[i] = context.requireSlot(node.inputSlots().get(i));
             // 与 DagRuntime 的通用路径一致。单请求的共享失败只回退一次，部分缺失仍需逐行处理。
-            if (inputs[i] instanceof FailedValueHandle failed && !context.isOnlineBatch() && missing == null) {
+            if (inputs[i] instanceof FailedValueHandle && !context.isOnlineBatch() && missing == null) {
+                FailedValueHandle failed = (FailedValueHandle) inputs[i];
                 return new FailedValueHandle(node.logicalValueShape(), failed.failure());
             }
         }
-        var evaluator = new RowEvaluator(transform, inputs);
+        RowEvaluator evaluator = new RowEvaluator(transform, inputs);
         int size = candidate ? context.candidateCount() : context.onlineGroupCount();
-        var output = new ArrayList<Object>(size);
+        List<Object> output = new ArrayList<Object>(size);
         for (int group = 0; group < context.onlineGroupCount(); group++) {
             int start = candidate ? context.candidateGroupStart(group) : group;
             int end = candidate ? context.candidateGroupEnd(group) : group + 1;
@@ -70,13 +75,13 @@ public final class SequenceTransformExecutor implements PhysicalExecutor {
                 }
             }
         }
-        var shape = node.logicalValueShape();
+        ValueShape shape = node.logicalValueShape();
         if (candidate) return context.isOnlineBatch() ? CandidateBatchValue.owned(output, shape)
                 : CandidateVectorValue.owned(output);
         if (context.isOnlineBatch()) return RequestBatchValue.owned(output, shape);
-        Object result = output.getFirst();
-        if (result instanceof EvaluationFailure failed) return new FailedValueHandle(shape, failed);
-        return result instanceof List<?> list ? ListSequenceValue.forExecution(context.executionId(), list)
+        Object result = output.get(0);
+        if (result instanceof EvaluationFailure) return new FailedValueHandle(shape, (EvaluationFailure) result);
+        return result instanceof List<?> ? ListSequenceValue.forExecution(context.executionId(), (List<?>) result)
                 : new ScalarValue(result);
     }
 
@@ -91,27 +96,23 @@ public final class SequenceTransformExecutor implements PhysicalExecutor {
             this.transform = transform;
             this.inputs = inputs;
             this.values = new Object[inputs.length];
-            this.args = transform instanceof Projection projection
-                    ? Arrays.asList(new Object[projection.columns().size()]) : List.of();
+            this.args = transform instanceof Projection
+                    ? Arrays.asList(new Object[((Projection) transform).columns().size()])
+                    : Collections.emptyList();
         }
 
         Object evaluate(int group, int row) {
             operator = transform.operator();
             for (int i = 0; i < inputs.length; i++) {
-                values[i] = switch (inputs[i]) {
-                    case CandidateBatchValue batch -> batch.valueAt(row);
-                    case CandidateVectorValue vector -> vector.valueAt(row);
-                    case RequestBatchValue batch -> batch.valueAt(group);
-                    default -> inputs[i].raw();
-                };
+                values[i] = inputValue(inputs[i], group, row);
                 if (values[i] instanceof EvaluationFailure) return values[i];
             }
-            if (transform instanceof Intersection intersection) {
-                return PositionIntersection.merge(values[0], values[1], intersection.countOnly());
+            if (transform instanceof Intersection) {
+                return PositionIntersection.merge(values[0], values[1], ((Intersection) transform).mode());
             }
-            var projection = (Projection) transform;
+            Projection projection = (Projection) transform;
             for (int i = 0; i < projection.columns().size(); i++) {
-                var column = projection.columns().get(i);
+                SequenceTransform.Column column = projection.columns().get(i);
                 int input = column.input();
                 Object value = values[input];
                 if (column.sliced()) {
@@ -122,8 +123,19 @@ public final class SequenceTransformExecutor implements PhysicalExecutor {
                 args.set(i, value);
             }
             operator = projection.operator();
-            return projection.delta() ? delta.evaluate(args) : zip.evaluate(args);
+            switch (projection.mode()) {
+                case DELTA: return delta.evaluate(args);
+                case ZIP: return zip.evaluate(args);
+                default: throw new AssertionError(projection.mode());
+            }
         }
+    }
+
+    private static Object inputValue(ValueHandle input, int group, int row) {
+        if (input instanceof CandidateBatchValue) return ((CandidateBatchValue) input).valueAt(row);
+        if (input instanceof CandidateVectorValue) return ((CandidateVectorValue) input).valueAt(row);
+        if (input instanceof RequestBatchValue) return ((RequestBatchValue) input).valueAt(group);
+        return input.raw();
     }
 
     private static Object failure(PhysicalNode node, ExecutionContext context, RuntimeNodeState state,

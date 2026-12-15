@@ -3,6 +3,8 @@ package com.example.featuredag.api;
 import com.example.featuredag.physical.rewrite.PhysicalRewriteRule;
 import com.example.featuredag.runtime.PhysicalExecutor;
 
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -13,7 +15,8 @@ import java.util.List;
 public interface FusionExtension {
     /** 标准融合清单。每条规则自行检查适用环境和子图安全条件。 */
     static List<FusionExtension> standard() {
-        return List.of(new SequenceMatchFusion(), new SequenceFirstMatchFusion(), new SequenceTransformFusion());
+        return Collections.unmodifiableList(Arrays.<FusionExtension>asList(
+                new SequenceMatchFusion(), new SequenceFirstMatchFusion(), new SequenceTransformFusion()));
     }
 
     List<PhysicalRewriteRule> rules();

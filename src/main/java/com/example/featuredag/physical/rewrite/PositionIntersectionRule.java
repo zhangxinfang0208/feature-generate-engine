@@ -1,54 +1,66 @@
 package com.example.featuredag.physical.rewrite;
 
-import com.example.featuredag.definition.ValueShape;
-import com.example.featuredag.logical.LogicalNode;
-import com.example.featuredag.logical.OperatorNode;
+import com.example.featuredag.operator.IntersectionMode;
 import com.example.featuredag.operator.OperatorRegistry;
-import com.example.featuredag.operator.SequenceMatchSemantic;
 import com.example.featuredag.physical.ExecutionEnvironment;
 import com.example.featuredag.planning.OptimizedLogicalPlan;
 
-import java.util.List;
+import java.util.Collections;
+import java.util.Objects;
 import java.util.Optional;
 
-/** 长度独占交集时直接计数；其他消费者需要下标时只替换交集内核。 */
-public record PositionIntersectionRule(boolean countOnly) implements PhysicalRewriteRule {
-    @Override public String ruleId() {
-        return countOnly ? "position-intersection-count" : "position-intersection";
+/** 保留有序交集下标，供切片、计数等下游共享。 */
+public final class PositionIntersectionRule implements PhysicalRewriteRule {
+    private final IntersectionMode mode;
+
+    // 仅供旧构造器转发计数请求。标准清单直接注册独立的计数规则。
+    private static final PositionIntersectionCountRule LEGACY_COUNT = new PositionIntersectionCountRule();
+
+    public PositionIntersectionRule() {
+        this(IntersectionMode.POSITIONS);
     }
 
-    @Override public int priority() { return countOnly ? 190 : 180; }
+    /** @deprecated 取下标用无参构造器，计数用 {@link PositionIntersectionCountRule}。 */
+    @Deprecated
+    public PositionIntersectionRule(IntersectionMode mode) {
+        this.mode = Objects.requireNonNull(mode, "mode");
+    }
+
+    /** @deprecated 取下标用无参构造器，计数用 {@link PositionIntersectionCountRule}。 */
+    @Deprecated
+    public PositionIntersectionRule(boolean countOnly) {
+        this(countOnly ? IntersectionMode.COUNT : IntersectionMode.POSITIONS);
+    }
+
+    /** @deprecated 使用 {@link #mode()}。 */
+    @Deprecated
+    public boolean countOnly() { return mode == IntersectionMode.COUNT; }
+
+    public IntersectionMode mode() { return mode; }
+
+    @Override public boolean equals(Object other) {
+        return other instanceof PositionIntersectionRule && mode == ((PositionIntersectionRule) other).mode;
+    }
+
+    @Override public int hashCode() { return mode.hashCode(); }
+
+    @Override public String toString() { return "PositionIntersectionRule[mode=" + mode + "]"; }
+
+    @Override public String ruleId() {
+        return mode == IntersectionMode.COUNT ? LEGACY_COUNT.ruleId() : "position-intersection";
+    }
+
+    @Override public int priority() {
+        return mode == IntersectionMode.COUNT ? LEGACY_COUNT.priority() : 180;
+    }
 
     @Override
     public Optional<PhysicalRewrite> match(OptimizedLogicalPlan plan, String id,
             ExecutionEnvironment environment, OperatorRegistry operators) {
-        var dag = plan.dag();
-        if (environment != ExecutionEnvironment.ONLINE || !(dag.node(id) instanceof OperatorNode root)) {
-            return Optional.empty();
-        }
-        LogicalNode target = root;
-        if (countOnly) {
-            if (!SequenceMatchSupport.matches(plan, operators, root,
-                    SequenceMatchSemantic.LENGTH, 1, ValueShape.SCALAR)) return Optional.empty();
-            target = dag.node(root.inputs().getFirst().nodeId());
-            if (!SequenceMatchSupport.exclusive(plan, target)) return Optional.empty();
-        }
-        if (!(target instanceof OperatorNode join) || !SequenceMatchSupport.matches(plan, operators,
-                join, SequenceMatchSemantic.INTERSECTION, 2, ValueShape.SEQUENCE)) return Optional.empty();
-
-        // INT 序列本身不保证有序。只接受两个直接的 POSITIONS 结果，不穿透具名特征默认值。
-        for (var edge : join.inputs()) {
-            var positions = dag.node(edge.nodeId());
-            if (!SequenceMatchSupport.matches(plan, operators, positions,
-                    SequenceMatchSemantic.POSITIONS, 2, ValueShape.SEQUENCE)
-                    || dag.node(positions.inputs().get(0).nodeId()).valueShape() != ValueShape.SEQUENCE
-                    || dag.node(positions.inputs().get(1).nodeId()).valueShape() != ValueShape.SCALAR) {
-                return Optional.empty();
-            }
-        }
-        var inputs = join.inputs().stream().map(edge -> edge.nodeId()).toList();
-        var consumed = countOnly ? List.of(join.nodeId(), id) : List.of(id);
-        return Optional.of(new SequenceTransform.Intersection(join.operatorName(), countOnly)
-                .rewrite(this, root, consumed, inputs));
+        if (mode == IntersectionMode.COUNT) return LEGACY_COUNT.match(plan, id, environment, operators);
+        if (environment != ExecutionEnvironment.ONLINE) return Optional.empty();
+        return PositionIntersectionSupport.match(plan, operators, plan.dag().node(id))
+                .map(join -> PositionIntersectionSupport.rewrite(this, IntersectionMode.POSITIONS,
+                        join, join, Collections.singletonList(id)));
     }
 }

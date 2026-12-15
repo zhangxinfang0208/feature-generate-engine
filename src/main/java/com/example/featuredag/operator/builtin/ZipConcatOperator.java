@@ -1,8 +1,6 @@
 package com.example.featuredag.operator.builtin;
 
 import com.example.featuredag.definition.DataType;
-import com.example.featuredag.operator.OperatorSemantic;
-import com.example.featuredag.operator.SequenceMatchSemantic;
 import com.example.featuredag.operator.BatchOperatorCall;
 import com.example.featuredag.operator.BatchOperatorResult;
 import com.example.featuredag.operator.BatchOperatorResultBuilder;
@@ -24,8 +22,7 @@ import java.util.Map;
 public final class ZipConcatOperator extends AbstractBuiltinOperator
         implements RecoverableBatchOperatorKernel {
     public ZipConcatOperator() {
-        super("zip_concat", 2, Integer.MAX_VALUE, true, true,
-                Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.ZIP));
+        super("zip_concat", 2, Integer.MAX_VALUE, true, true);
     }
 
     @Override

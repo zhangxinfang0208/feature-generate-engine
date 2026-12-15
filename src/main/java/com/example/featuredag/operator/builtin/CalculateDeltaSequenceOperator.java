@@ -1,8 +1,6 @@
 package com.example.featuredag.operator.builtin;
 
 import com.example.featuredag.definition.DataType;
-import com.example.featuredag.operator.OperatorSemantic;
-import com.example.featuredag.operator.SequenceMatchSemantic;
 import com.example.featuredag.operator.BatchOperatorCall;
 import com.example.featuredag.operator.BatchOperatorResult;
 import com.example.featuredag.operator.BatchOperatorResultBuilder;
@@ -34,8 +32,7 @@ public final class CalculateDeltaSequenceOperator extends AbstractBuiltinOperato
     private static final String NEED_CEIL_KEY = "need_ceil";
 
     public CalculateDeltaSequenceOperator() {
-        super("calc_delta_seq", 2, 3, true, false,
-                Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.DELTA));
+        super("calc_delta_seq", 2, 3, true, false);
     }
 
     @Override

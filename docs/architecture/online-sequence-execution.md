@@ -2,7 +2,7 @@
 
 ## 如何启用
 
-引擎初始化后应在请求间复用。在线计划会自动绑定槽位和执行器。批内位置索引也自动生效。未配置任何融合选项时默认关闭。单独打开融合总开关即可启用在线序列计数、命中、首项匹配、有序下标求交、切片时间差和多列拼接。
+引擎初始化后应在请求间复用。在线计划会自动绑定槽位和执行器。批内位置索引也自动生效。未配置任何融合选项时默认关闭。单独打开融合总开关即可启用在线序列计数、命中和首项匹配。
 
 ```java
 InitOptions options = InitOptions.builder()
@@ -12,7 +12,7 @@ InitOptions options = InitOptions.builder()
 FeatureDagEngine engine = FeatureDagEngine.init(json, options);
 ```
 
-已有服务应在原有 builder 上设置该选项，沿用目标特征、缺失传播和观测配置。通过 `engine.describePhysicalPlan()` 检查是否出现 `SPECIALIZED/sequence-match`、`SPECIALIZED/sequence-first-match` 或 `SPECIALIZED/sequence-transform`。设置 `.fusionEnabled(false)` 并重建引擎即可回退全部融合，包含业务扩展。总开关不影响批内索引和预绑定。显式扩展清单和旧开关的兼容规则见[融合扩展入口](operator-optimization-extension.md#融合扩展入口)。
+已有服务应在原有 builder 上设置该选项，沿用目标特征、缺失传播和观测配置。通过 `engine.describePhysicalPlan()` 检查是否出现 `SPECIALIZED/sequence-match` 或 `SPECIALIZED/sequence-first-match`。设置 `.fusionEnabled(false)` 并重建引擎即可回退全部融合，包含业务扩展。总开关不影响批内索引和预绑定。显式扩展清单和旧开关的兼容规则见[融合扩展入口](operator-optimization-extension.md#融合扩展入口)。
 
 ## 同步在线请求借用共享序列和 ITEM 序列
 
@@ -81,23 +81,6 @@ first_element(slice_by_indices(times, find_indices(tags, key)))
 - 首个有效候选完整扫描标签，之后按组建立位置索引并按需取下标。升序下标通过末项校验后只读取目标序列的第一个命中元素。组间、请求间不共享查询状态。
 - 该扩展支持借用输入。外部自定义融合默认采用快照，具体契约见[融合扩展入口](operator-optimization-extension.md#融合扩展入口)。
 
-## 有序下标求交和序列拼接
-
-`SequenceTransformFusion` 随标准清单启用，也可以单独通过 `.addFusionExtension(new SequenceTransformFusion())` 选择。旧开关 `onlineSequenceFusion(true)` 单独使用时不包含这些规则。离线执行仍使用原算子。通过 `describePhysicalPlan()` 查看 `rewriteRuleId` 和 `logical` 列表。
-
-| 规则 ID | 匹配示例 | 计划行为 |
-|---|---|---|
-| `position-intersection-count` | `get_seq_length(intersection(find_indices(a,x),find_indices(b,y)))` | 长度独占交集时用双指针直接计数，不分配交集列表 |
-| `position-intersection` | `intersection(find_indices(a,x),find_indices(b,y))` | 保留完整的有序下标供切片或其他下游使用 |
-| `slice-delta` | `calc_delta_seq(slice_by_indices(ts,idx),base,{"divisor":3600,"need_ceil":1})` | 切片独占时按行直接将结果交给原时间差内核，保留配置、数值检查和取整 |
-| `sequence-zip` | `zip_concat(zip_concat(slice_by_indices(a,idx),slice_by_indices(b,idx)),c)` | 展开独占的默认分隔符拼接，按各列自己的下标执行切片，一次完成多列拼接 |
-
-求交规则只接受直接来自两个 `POSITIONS` 算子的严格递增 INT 下标。保留这两个生产者，便于多个条件复用相同的匹配结果。普通 INT 序列仍保留通用交集的左序去重语义。假设计数和切片都使用相同的交集，计划会包含一个 `position-intersection` 和一个独立的长度节点。单独替换求交内核只对应一个逻辑节点，因而不计入 `fusedPhysicalNodeCount`。
-
-拼接和时间差规则只消费同一执行域内的独占中间节点。共享前缀、其他目标输出、具名特征默认值边界和带配置对象的拼接保留各自输出槽。下标越界、长度不等或非法时间差按原特征的 `dft` 恢复。候选缺失遵循 `propagateMissingInputs`，失败不会跨行或跨请求组传播。
-
-单请求中，如果请求级上游算子失败且当前节点没有缺失行，`SequenceTransformFusion` 沿用通用路径的失败传播方式。即使下游依赖 ITEM，特征的 `dft` 也只回退一次，写入共享结果。存在部分候选缺失时仍逐行处理。分组批请求的候选输出按组隔离，失败组不会影响其他组。
-
 ## 内存与并发
 
 - C9 保留物理计划的命名槽。绑定阶段按拓扑顺序分配整数槽，验证输入已产生、输出唯一及根输出可达。每个请求单独分配值数组。扩展执行器如需访问 `ExecutionContext.resultSlots()`，运行时会把已产生的结果按原顺序写入 Map，此后复用同一份 Map。
@@ -109,7 +92,7 @@ first_element(slice_by_indices(times, find_indices(tags, key)))
 ## 验证
 
 ```bash
-mvn -Dtest=FusionSwitchTest,SequenceTransformFusionTest,SequenceTransformFailureRoutingTest,PositionIntersectionTest,FusionExtensionTest,SequenceFirstMatchFusionTest,OnlineItemSequenceTest,CandidateVectorOwnershipTest,OnlineColumnarInputTest,OnlineColumnarOutputTest,OnlineBorrowedSequenceTest,OnlineBorrowedInputTest,ListSliceViewTest,PositionOutputReuseTest,SequenceFusionRulesTest,SequenceMatchInputTest,SequenceMatchIndexTest,PositionIndexIsolationTest,OnlineSequenceFusionTest,BoundOnlinePlanTest test
+mvn -Dtest=FusionSwitchTest,FusionExtensionTest,SequenceFirstMatchFusionTest,OnlineItemSequenceTest,CandidateVectorOwnershipTest,OnlineColumnarInputTest,OnlineColumnarOutputTest,OnlineBorrowedSequenceTest,OnlineBorrowedInputTest,ListSliceViewTest,PositionOutputReuseTest,SequenceFusionRulesTest,SequenceMatchInputTest,SequenceMatchIndexTest,PositionIndexIsolationTest,OnlineSequenceFusionTest,BoundOnlinePlanTest test
 bash scripts/run-self-test.sh
 ```
 

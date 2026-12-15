@@ -51,13 +51,12 @@ public abstract class SequenceList<E> extends AbstractList<E> implements RandomA
         @Override public T get(int index) { return (T) elements[index]; }
     }
 
-    /** 匹配索引或有序交集交付独占的升序下标数组，不持有源数据或整张索引。 */
+    /** 仅由匹配索引交付独占的升序下标数组，不持有源数据或整张索引。 */
     public static final class Positions extends SequenceList<Integer> {
         private final int[] indices;
 
         Positions(int[] indices) { this.indices = indices; }
         @Override public int size() { return indices.length; }
-        int positionAt(int index) { return indices[index]; }
         @Override public Integer get(int index) { return indices[index]; }
     }
 

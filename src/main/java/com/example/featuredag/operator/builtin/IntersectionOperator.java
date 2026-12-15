@@ -1,8 +1,6 @@
 package com.example.featuredag.operator.builtin;
 
 import com.example.featuredag.definition.DataType;
-import com.example.featuredag.operator.OperatorSemantic;
-import com.example.featuredag.operator.SequenceMatchSemantic;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.operator.BatchOperatorCall;
 import com.example.featuredag.operator.BatchOperatorResult;
@@ -26,8 +24,7 @@ import java.util.Set;
 public final class IntersectionOperator extends AbstractBuiltinOperator
         implements RecoverableBatchOperatorKernel, BorrowedArgumentsKernel {
     public IntersectionOperator() {
-        super("intersection", 2, 2, true, true,
-                Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.INTERSECTION));
+        super("intersection", 2, 2, true, true);
     }
 
     @Override

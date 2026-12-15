@@ -13,7 +13,7 @@ import java.util.List;
 public interface FusionExtension {
     /** 标准融合清单。每条规则自行检查适用环境和子图安全条件。 */
     static List<FusionExtension> standard() {
-        return List.of(new SequenceMatchFusion(), new SequenceFirstMatchFusion(), new SequenceTransformFusion());
+        return List.of(new SequenceMatchFusion(), new SequenceFirstMatchFusion());
     }
 
     List<PhysicalRewriteRule> rules();

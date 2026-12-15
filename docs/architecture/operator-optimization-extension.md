@@ -161,6 +161,12 @@ public final class SequenceFirstMatchFusion implements FusionExtension {
 }
 ```
 
+### 为已有执行器增加匹配规则
+
+以 [四条在线序列变换规则](online-sequence-execution.md#有序下标求交和序列拼接) 为例，每个类维护自己的匹配条件、规则 ID 和优先级。`PositionIntersectionSupport` 校验两路有序下标并绑定输入槽。`SequenceProjectionSupport` 为每次匹配单独收集切片列、外部输入和已消费节点。四条规则将 `IntersectionMode` 或 `ProjectionMode` 写入计划，统一交给 `SequenceTransformExecutor` 执行。
+
+若新增的表达式可以沿用已有执行模式和输入槽布局，单独实现规则并加入扩展的 `rules()` 即可。若需要新的输出语义，还要适配对应的枚举、计划校验和执行逻辑。[SequenceTransformRulesTest](../../src/test/java/com/example/featuredag/physical/rewrite/SequenceTransformRulesTest.java) 演示了单独注册、共享依赖保护和注册顺序验证。
+
 ### 注册、并发和回退
 
 - 注册表按引擎实例隔离。扩展必须提供非空规则列表、非空白的规则与执行器 ID、有效执行器。重复注册将导致初始化失败。使用旧开关或已加载标准清单时，请勿重复注册 `SequenceMatchFusion`。

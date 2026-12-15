@@ -85,18 +85,20 @@ first_element(slice_by_indices(times, find_indices(tags, key)))
 
 `SequenceTransformFusion` 随标准清单启用，也可以单独通过 `.addFusionExtension(new SequenceTransformFusion())` 选择。旧开关 `onlineSequenceFusion(true)` 单独使用时不包含这些规则。离线执行仍使用原算子。
 
-引擎初始化时根据表达式和下游引用关系自动选择模式。业务侧仍使用原有表达式和融合开关。通过 `describePhysicalPlan()` 可以在同一行看到 `rewriteRuleId` 和 `transform` 中的 `mode`。例如，独占计数显示 `mode=COUNT`，切片也需要该交集时显示 `mode=POSITIONS`。
+初始化时，`SequenceTransformFusion.rules()` 注册四个独立的规则类。引擎根据表达式和下游引用关系自动选择规则，选中的规则将执行模式写进物理计划。业务侧沿用原来的表达式和融合开关。
 
-| 模式 | 规则 ID | 匹配示例 | 计划行为 |
-|---|---|---|---|
-| `IntersectionMode.COUNT` | `position-intersection-count` | `get_seq_length(intersection(find_indices(a,x),find_indices(b,y)))` | 长度独占交集时用双指针直接计数，不分配交集列表 |
-| `IntersectionMode.POSITIONS` | `position-intersection` | `intersection(find_indices(a,x),find_indices(b,y))` | 保留完整的有序下标供切片或其他下游使用 |
-| `ProjectionMode.DELTA` | `slice-delta` | `calc_delta_seq(slice_by_indices(ts,idx),base,{"divisor":3600,"need_ceil":1})` | 切片独占时按行直接将结果交给原时间差内核，保留配置、数值检查和取整 |
-| `ProjectionMode.ZIP` | `sequence-zip` | `zip_concat(zip_concat(slice_by_indices(a,idx),slice_by_indices(b,idx)),c)` | 展开独占的默认分隔符拼接，按各列自己的下标执行切片，一次完成多列拼接 |
+| 规则类 | 规则 ID | 优先级 | 执行模式 | 匹配示例 |
+|---|---|---:|---|---|
+| `PositionIntersectionCountRule` | `position-intersection-count` | 190 | `IntersectionMode.COUNT` | `get_seq_length(intersection(find_indices(a,x),find_indices(b,y)))` |
+| `PositionIntersectionRule` | `position-intersection` | 180 | `IntersectionMode.POSITIONS` | `intersection(find_indices(a,x),find_indices(b,y))` |
+| `SliceDeltaRule` | `slice-delta` | 170 | `ProjectionMode.DELTA` | `calc_delta_seq(slice_by_indices(ts,idx),base,{"divisor":3600,"need_ceil":1})` |
+| `SequenceZipRule` | `sequence-zip` | 170 | `ProjectionMode.ZIP` | `zip_concat(zip_concat(slice_by_indices(a,idx),slice_by_indices(b,idx)),c)` |
 
-手动注册规则时使用 `new PositionIntersectionRule(IntersectionMode.COUNT)` 或 `new SequenceProjectionRule(ProjectionMode.ZIP)` 等枚举形式。旧布尔构造器和访问方法保留并标记为弃用。解析计划文本的工具需要将 `countOnly` 和 `delta` 改为读取对应的 `mode`。
+通过 `describePhysicalPlan()` 查看同一行的 `rewriteRuleId` 和 `transform` 中的 `mode`。只有长度节点使用交集时，优先选用 `COUNT`，双指针直接计数，省去交集列表。切片也需要同一个交集时，选用 `POSITIONS`，保留完整的有序下标。
 
-求交规则只接受直接来自两个 `POSITIONS` 算子的严格递增 INT 下标。保留这两个生产者，便于多个条件复用相同的匹配结果。普通 INT 序列仍保留通用交集的左序去重语义。假设计数和切片都使用相同的交集，计划会包含一个 `position-intersection` 和一个独立的长度节点。单独替换求交内核只对应一个逻辑节点，因而不计入 `fusedPhysicalNodeCount`。
+手动注册时使用表中规则的无参构造器。旧的 `PositionIntersectionRule(true)` 仍转发到计数规则，`PositionIntersectionRule(false)` 等价于无参构造器。`SequenceProjectionRule(true)` 和 `SequenceProjectionRule(false)` 分别转发到时间差和拼接规则。旧的带参入口已弃用。解析旧版计划文本的工具需将 `countOnly` 和 `delta` 改为读取对应的 `mode`。
+
+求交规则只接受直接来自两个 `POSITIONS` 算子的严格递增 INT 下标。保留这两个生产者，便于多个条件复用相同的匹配结果。普通 INT 序列仍保留通用交集的左序去重语义。计数和切片共享交集时，计划会包含一个 `position-intersection` 和一个独立的长度节点。单独替换求交内核只对应一个逻辑节点，因而不计入 `fusedPhysicalNodeCount`。
 
 拼接和时间差规则只消费同一执行域内的独占中间节点。共享前缀、其他目标输出、具名特征默认值边界和带配置对象的拼接保留各自输出槽。下标越界、长度不等或非法时间差按原特征的 `dft` 恢复。候选缺失遵循 `propagateMissingInputs`，失败不会跨行或跨请求组传播。
 
@@ -113,7 +115,7 @@ first_element(slice_by_indices(times, find_indices(tags, key)))
 ## 验证
 
 ```bash
-mvn -Dtest=FusionSwitchTest,SequenceTransformModeTest,SequenceTransformFusionTest,SequenceTransformFailureRoutingTest,PositionIntersectionTest,FusionExtensionTest,SequenceFirstMatchFusionTest,OnlineItemSequenceTest,CandidateVectorOwnershipTest,OnlineColumnarInputTest,OnlineColumnarOutputTest,OnlineBorrowedSequenceTest,OnlineBorrowedInputTest,ListSliceViewTest,PositionOutputReuseTest,SequenceFusionRulesTest,SequenceMatchInputTest,SequenceMatchIndexTest,PositionIndexIsolationTest,OnlineSequenceFusionTest,BoundOnlinePlanTest test
+mvn -Dtest=FusionSwitchTest,SequenceTransformModeTest,SequenceTransformRulesTest,SequenceTransformFusionTest,SequenceTransformFailureRoutingTest,PositionIntersectionTest,FusionExtensionTest,SequenceFirstMatchFusionTest,OnlineItemSequenceTest,CandidateVectorOwnershipTest,OnlineColumnarInputTest,OnlineColumnarOutputTest,OnlineBorrowedSequenceTest,OnlineBorrowedInputTest,ListSliceViewTest,PositionOutputReuseTest,SequenceFusionRulesTest,SequenceMatchInputTest,SequenceMatchIndexTest,PositionIndexIsolationTest,OnlineSequenceFusionTest,BoundOnlinePlanTest test
 bash scripts/run-self-test.sh
 ```
 

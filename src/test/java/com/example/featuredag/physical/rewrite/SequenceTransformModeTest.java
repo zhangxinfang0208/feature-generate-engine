@@ -16,16 +16,17 @@ public class SequenceTransformModeTest {
     @Test public void standardRulesKeepTheirIdsAndPriorities() {
         var rules = new SequenceTransformFusion().rules();
         assertEquals(Map.of(
-                "position-intersection-count", new PositionIntersectionRule(IntersectionMode.COUNT),
-                "position-intersection", new PositionIntersectionRule(IntersectionMode.POSITIONS),
-                "slice-delta", new SequenceProjectionRule(ProjectionMode.DELTA),
-                "sequence-zip", new SequenceProjectionRule(ProjectionMode.ZIP)),
-                rules.stream().collect(Collectors.toMap(PhysicalRewriteRule::ruleId, rule -> rule)));
+                "position-intersection-count", PositionIntersectionCountRule.class,
+                "position-intersection", PositionIntersectionRule.class,
+                "slice-delta", SliceDeltaRule.class,
+                "sequence-zip", SequenceZipRule.class),
+                rules.stream().collect(Collectors.toMap(PhysicalRewriteRule::ruleId, Object::getClass)));
         assertEquals(Map.of("position-intersection-count", 190, "position-intersection", 180,
                         "slice-delta", 170, "sequence-zip", 170),
                 rules.stream().collect(Collectors.toMap(PhysicalRewriteRule::ruleId, PhysicalRewriteRule::priority)));
     }
 
+    @SuppressWarnings("deprecation")
     @Test public void nullModeCannotSilentlySelectAnotherOperation() {
         assertThrows(NullPointerException.class, () -> new PositionIntersectionRule(null));
         assertThrows(NullPointerException.class, () -> new SequenceProjectionRule(null));

@@ -71,6 +71,8 @@ public class SequenceTransformRulesTest {
         Map<String, PhysicalRewrite> counts = select(plan, count);
         Map<String, PhysicalRewrite> indices = select(plan, positions);
         assertEquals(Arrays.asList(join, length), counts.get(length).consumedNodeIds());
+        SequenceTransform.Intersection transform = (SequenceTransform.Intersection) counts.get(length).executorConfig().get("transform");
+        assertSame(IntersectionMode.COUNT, transform.mode());
         assertEquals(Arrays.asList(join), indices.get(join).consumedNodeIds());
         assertEquals(2, counts.get(length).externalInputNodeIds().size());
         assertEquals(indices.get(join).externalInputNodeIds(), counts.get(length).externalInputNodeIds());
@@ -106,19 +108,18 @@ public class SequenceTransformRulesTest {
         assertSame(ProjectionMode.ZIP, ((SequenceTransform.Projection) z.executorConfig().get("transform")).mode());
     }
 
-    @SuppressWarnings("deprecation")
-    @Test public void legacyRegistrationsProduceTheSameRewrites() {
-        PhysicalRewriteRule[] rules = {new PositionIntersectionCountRule(), new PositionIntersectionRule(),
-                new SliceDeltaRule(), new SequenceZipRule()};
-        for (OptimizedLogicalPlan plan : Arrays.asList(plan(output("n", DataType.INT, COUNT)),
-                plan(output("time", DataType.DOUBLE, DELTA)), plan(output("joined", DataType.STRING, ZIP)))) {
-            Map<String, PhysicalRewrite> expected = select(plan, rules);
-            assertFalse(expected.isEmpty());
-            assertEquals(expected, select(plan, new PositionIntersectionRule(true), new PositionIntersectionRule(false),
-                    new SequenceProjectionRule(true), new SequenceProjectionRule(false)));
-            assertEquals(expected, select(plan, new PositionIntersectionRule(IntersectionMode.COUNT),
-                    new PositionIntersectionRule(IntersectionMode.POSITIONS),
-                    new SequenceProjectionRule(ProjectionMode.DELTA), new SequenceProjectionRule(ProjectionMode.ZIP)));
-        }
+    @Test public void deltaAndZipKeepTheirSharedSliceAsAnExternalInput() {
+        OptimizedLogicalPlan plan = plan(output("times", DataType.DOUBLE, DELTA), output("joined", DataType.STRING, ZIP));
+        String delta = plan.dag().featureOutput("times").producerNodeId();
+        String zip = plan.dag().featureOutput("joined").producerNodeId();
+        String sharedSlice = plan.dag().node(delta).inputs().get(0).nodeId();
+        String exclusiveSlice = plan.dag().node(zip).inputs().get(1).nodeId();
+
+        Map<String, PhysicalRewrite> selected = select(plan, new SliceDeltaRule(), new SequenceZipRule());
+        assertEquals(1, selected.size());
+        assertFalse(selected.containsKey(delta));
+        PhysicalRewrite rewrite = selected.get(zip);
+        assertEquals(Arrays.asList(exclusiveSlice, zip), rewrite.consumedNodeIds());
+        assertEquals(sharedSlice, rewrite.externalInputNodeIds().get(0));
     }
 }

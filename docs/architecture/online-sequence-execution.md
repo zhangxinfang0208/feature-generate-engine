@@ -96,7 +96,7 @@ first_element(slice_by_indices(times, find_indices(tags, key)))
 
 通过 `describePhysicalPlan()` 查看同一行的 `rewriteRuleId` 和 `transform` 中的 `mode`。只有长度节点使用交集时，优先选用 `COUNT`，双指针直接计数，省去交集列表。切片也需要同一个交集时，选用 `POSITIONS`，保留完整的有序下标。
 
-手动注册时使用表中规则的无参构造器。旧的 `PositionIntersectionRule(true)` 仍转发到计数规则，`PositionIntersectionRule(false)` 等价于无参构造器。`SequenceProjectionRule(true)` 和 `SequenceProjectionRule(false)` 分别转发到时间差和拼接规则。旧的带参入口已弃用。解析旧版计划文本的工具需将 `countOnly` 和 `delta` 改为读取对应的 `mode`。
+手动注册时，按上表选择规则并使用无参构造器。旧的带参规则构造器和布尔模式接口已移除，直接调用这些接口的扩展需要迁移并重新编译。构造 `SequenceTransform.Intersection` 或调用 `PositionIntersection.merge` 时传入 `IntersectionMode`，构造 `SequenceTransform.Projection` 时传入 `ProjectionMode`。从计划对象的 `mode()` 读取执行模式。
 
 求交规则只接受直接来自两个 `POSITIONS` 算子的严格递增 INT 下标。保留这两个生产者，便于多个条件复用相同的匹配结果。普通 INT 序列仍保留通用交集的左序去重语义。计数和切片共享交集时，计划会包含一个 `position-intersection` 和一个独立的长度节点。单独替换求交内核只对应一个逻辑节点，因而不计入 `fusedPhysicalNodeCount`。
 

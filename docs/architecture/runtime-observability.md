@@ -159,3 +159,19 @@ feature_dag_candidates
 
 首期仓库不再携带依赖非首期算子的 JMH profile 和基准脚本。需要验证性能优化时，应在业务方的
 代表性数据集上单独建立基准，并保留 fork、预热、延迟分位数、`alloc/op` 和 GC 数据。
+
+### 从 Runtime Trace 判断共享计算
+
+开启已有的 RuntimeTracePrinter 后，在算子节点上查看以下字段。自定义日志格式需要同步读取这些字段。
+单请求包含 100 个候选时，一个 USER 算子可能打印：
+
+```text
+  executionStage=REQUEST_SHARED entityScopes=[USER] consumerCount=1
+  invocationKind=SINGLE batchDomain=N/A batchRowCount=0 effectiveRows=1 kernelInvocationCount=1
+```
+
+- executionStage 是物理阶段，entityScopes 汇总上游源节点声明的实体域。consumerCount 统计不同的直接下游物理节点，同一节点重复读取一个槽只计一次。
+- kernelInvocationCount 统计运行时派发到 Single、Batch 或专用执行器的次数。一次批调用可能覆盖多个候选，计数不展开适配器内部循环或重试。
+- batchDomain 和 batchRowCount 表示通用批调用的域及筛选前行数。effectiveRows 是派发时的行数，Single 为 1，通用批调用剔除缺失和继承失败行，专用执行器按传入的完整执行域计数，可能在内部跳过部分行。完全短路时派发次数和行数均为 0。
+- 两个 Group 各有 100 个候选时，普通共享批算子可看到 ONLINE_REQUEST 和 2 行，候选算子可看到 ONLINE_CANDIDATE 和 200 行。两者都可能只派发一次。
+- cacheLookups 只统计 RuntimeCache 查询。cacheHit=false 且 cacheLookups=0 表示未查询，Slot 共享不会增加此值。

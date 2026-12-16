@@ -195,6 +195,7 @@ public final class DagRuntime {
                         state.recordOperatorInvocation(
                                 OperatorInvocationKind.SPECIALIZED, null, 0);
                         var executor = bound == null ? executorRegistry.require(node.executorId()) : bound.executor();
+                        state.recordDispatch(domainSize(node, context));
                         yield executor.execute(node, context, state);
                     }
                 };
@@ -495,6 +496,7 @@ public final class DagRuntime {
                 args.add(SequenceViewArgumentAdapter.adapt(
                         inputHandle.raw(), sequenceMode, materialized));
             }
+            state.recordDispatch(1);
             OperatorEvaluationResult result = bound == null
                     ? operatorRegistry.evaluateRecovering(
                             String.valueOf(node.executorConfig().getOrDefault("singleKernelId", operatorName)), args)
@@ -639,6 +641,7 @@ public final class DagRuntime {
         BatchOperatorResult result;
         try {
             BatchOperatorCall call = new BatchOperatorCall(layout, arguments);
+            state.recordDispatch(call.rowCount());
             result = bound == null
                     ? operatorRegistry.evaluateBatchRecovering(
                             String.valueOf(node.executorConfig().getOrDefault("batchKernelId", operatorName)),

@@ -1,10 +1,13 @@
 package com.example.featuredag.runtime;
 
+import com.example.featuredag.physical.ExecutorType;
 import com.example.featuredag.physical.PhysicalNode;
 import com.example.featuredag.physical.PhysicalPlan;
 
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.Objects;
 
@@ -34,7 +37,20 @@ public final class RuntimeTracePrinter {
         }
 
         Map<String, PhysicalNode> producersBySlot = new LinkedHashMap<>();
+        // 仅显式打印 Trace 时汇总依赖。同一节点重复读同一槽只算一个消费者。
+        Map<String, Integer> consumers = new LinkedHashMap<>();
+        Map<String, Set<String>> scopes = new LinkedHashMap<>();
         for (PhysicalNode node : plan.nodes()) {
+            Set<String> dependencies = new LinkedHashSet<>();
+            Object declared = node.executorConfig().get("entityScopes");
+            if (declared instanceof List<?>) {
+                for (Object scope : (List<?>) declared) dependencies.add(String.valueOf(scope));
+            }
+            for (String input : new LinkedHashSet<>(node.inputSlots())) {
+                consumers.merge(input, 1, Integer::sum);
+                if (scopes.containsKey(input)) dependencies.addAll(scopes.get(input));
+            }
+            scopes.put(node.outputSlot(), dependencies);
             producersBySlot.put(node.outputSlot(), node);
         }
 
@@ -55,6 +71,20 @@ public final class RuntimeTracePrinter {
                     .append(" status=")
                     .append(state == null ? ExecutionStatus.NOT_STARTED : state.status())
                     .append('\n');
+            builder.append("  executionStage=").append(node.executionStage())
+                    .append(" entityScopes=").append(scopes.get(node.outputSlot()))
+                    .append(" consumerCount=").append(consumers.getOrDefault(node.outputSlot(), 0))
+                    .append('\n');
+            if (state != null && (node.executorType() == ExecutorType.GENERIC_OPERATOR
+                    || node.executorType() == ExecutorType.SPECIALIZED)) {
+                builder.append("  invocationKind=")
+                        .append(state.operatorInvocationKind() == null ? "NONE" : state.operatorInvocationKind())
+                        .append(" batchDomain=").append(state.batchDomain() == null ? "N/A" : state.batchDomain())
+                        .append(" batchRowCount=").append(state.batchRowCount())
+                        .append(" effectiveRows=").append(state.effectiveRows())
+                        .append(" kernelInvocationCount=").append(state.kernelInvocationCount())
+                        .append('\n');
+            }
             Object operatorName = node.executorConfig().get("operatorName");
             if (operatorName != null) {
                 builder.append("  operator=").append(operatorName).append('\n');
@@ -86,6 +116,8 @@ public final class RuntimeTracePrinter {
                         .append(state.durationNanos())
                         .append(" cacheHit=")
                         .append(state.cacheHit())
+                        .append(" cacheLookups=").append(state.cacheStats().values().stream()
+                                .mapToLong(CacheStats::lookups).sum())
                         .append('\n');
                 if (state.operatorFailureCount() > 0) {
                     builder.append("  operatorFailureCount=").append(state.operatorFailureCount());

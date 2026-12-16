@@ -22,7 +22,10 @@ public final class JfrFlamegraphExporter {
     private JfrFlamegraphExporter() {}
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 2) throw new IllegalArgumentException("recording.jfr outputDirectory");
+        if (args.length < 2 || args.length > 3) {
+            throw new IllegalArgumentException("recording.jfr outputDirectory [fully.qualified.Type.method]");
+        }
+        String scope = args.length == 3 ? args[2] : null;
         Path output = Path.of(args[1]);
         Files.createDirectories(output);
         Map<String, Long> cpu = new TreeMap<>();
@@ -72,8 +75,12 @@ public final class JfrFlamegraphExporter {
                     frames.add(frame.getMethod().getType().getName() + "." + frame.getMethod().getName());
                 }
                 // Restrict both flame graphs to the timed API path, excluding JFR/JIT helper work.
-                if (!frames.contains(LargeOnlineBenchmark.class.getName() + ".executeRequest")
-                        && !frames.contains(LargeOfflineBenchmark.class.getName() + ".execute")) continue;
+                if (scope != null) {
+                    if (!frames.contains(scope)) continue;
+                } else if (!frames.contains(LargeOnlineBenchmark.class.getName() + ".executeRequest")
+                        && !frames.contains(LargeOfflineBenchmark.class.getName() + ".execute")) {
+                    continue;
+                }
                 if (stack.isTruncated()) truncated++;
                 String leaf = frames.get(0);
                 Collections.reverse(frames);
@@ -95,7 +102,9 @@ public final class JfrFlamegraphExporter {
         writeFolded(output.resolve("cpu.folded"), cpu);
         writeFolded(output.resolve("allocation.folded"), allocation);
         Map<String, Object> summary = new LinkedHashMap<>();
-        summary.put("note", "Java execution samples in online executeRequest or offline execute; allocation weights are estimates. Inclusive percentages overlap.");
+        summary.put("note", "Java execution samples in "
+                + (scope == null ? "online executeRequest or offline execute" : scope)
+                + ". Allocation weights are estimates. Inclusive percentages overlap.");
         summary.put("cpu_samples", retainedCpu);
         summary.put("all_execution_samples", events.getOrDefault("jdk.ExecutionSample", 0L));
         summary.put("excluded_execution_samples", events.getOrDefault("jdk.ExecutionSample", 0L) - retainedCpu);

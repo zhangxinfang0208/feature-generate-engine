@@ -121,6 +121,8 @@ mvn clean package
 
 自测试使用 Java `assert`，覆盖标准算子的注册清单、独立实现类与参数数量，以及首期 8 个算子的求值、异常校验、Batch 路由和 DAG 类型/shape 推断。
 
+设计压测或评审性能改动时，按[性能用例规范](docs/performance/benchmark-contract.md)验证目标分支和实际处理量。[多特征拼接用例](docs/performance/zip-fanout.md)提供过滤后命中数、表达式复用、两版对照和火焰图的复现命令。
+
 ## 调测 Demo
 
 三个 Demo 都通过公共 `FeatureDagEngine.init/generate` API 执行，并共用

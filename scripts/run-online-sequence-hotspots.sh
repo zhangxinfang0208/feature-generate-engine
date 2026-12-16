@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Usage: scripts/run-online-sequence-hotspots.sh /path/to/main-worktree
+# This suite tests one nested zip output and a separate eight-column zip.
+# For filtered lengths and repeated two-column joins, see run-zip-fanout.sh.
 set -euo pipefail
 baseline=$(cd "${1:?provide a baseline worktree}" && pwd)
 head_tree=$(cd "$(dirname "$0")/.." && pwd)

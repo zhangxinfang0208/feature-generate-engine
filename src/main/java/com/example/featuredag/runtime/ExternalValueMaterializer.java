@@ -1,6 +1,7 @@
 package com.example.featuredag.runtime;
 
 import com.example.featuredag.operator.SequenceList;
+import com.example.featuredag.operator.StringSequence;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -83,8 +84,9 @@ public final class ExternalValueMaterializer {
 
     private List<?> materializeList(List<?> values, int maxLength) {
         int size = Math.min(values.size(), maxLength);
-        // C6/C9：完整下标列表仅持有独立 int[]，可安全复用。切片和截断结果不得持有底表。
-        if (values instanceof SequenceList.Positions && size == values.size()) return values;
+        // 只复用持有独立数组、元素不可变的完整结果。借用视图、截断和嵌套值仍走物化。
+        if ((values instanceof SequenceList.Positions || values instanceof StringSequence)
+                && size == values.size()) return values;
         if (size == 1) return Collections.singletonList(materializeRaw(values.getFirst()));
         List<Object> result = new ArrayList<>(size);
         var iterator = values.iterator();

@@ -36,6 +36,11 @@ public final class ZipFanoutWorkload implements Supplier<Object> {
     /** -1 selects a balanced 0/1/16/64 mix. Missing rows omit the key entirely. */
     public ZipFanoutWorkload(int hits, int outputs, int distinct, boolean missing, boolean ceil)
             throws Exception {
+        this(hits, outputs, distinct, missing, ceil, Boolean.getBoolean("zip.fusion"));
+    }
+
+    public ZipFanoutWorkload(int hits, int outputs, int distinct, boolean missing, boolean ceil,
+                             boolean fusion) throws Exception {
         if (hits < -1 || hits > HISTORY || distinct <= 0 || distinct > outputs) {
             throw new IllegalArgumentException("Bad hit count or fanout");
         }
@@ -48,7 +53,16 @@ public final class ZipFanoutWorkload implements Supplier<Object> {
         String config = config(targets);
         engine = FeatureDagEngine.init(config, InitOptions.builder()
                 .environment(ExecutionEnvironment.ONLINE).propagateMissingInputs(true)
-                .fusionEnabled(false).targetFeatures(targets).build());
+                .fusionEnabled(fusion).targetFeatures(targets).build());
+        // Verify the actual rewrite outside the timed request, including in the timing JVM.
+        String plan = engine.describePhysicalPlan();
+        int zipNodes = 0;
+        for (String line : plan.split("\n")) {
+            if (line.contains("rewriteRuleId=sequence-zip")) zipNodes++;
+        }
+        if (zipNodes != (fusion ? distinct : 0)) {
+            throw new AssertionError("Unexpected number of fused zip nodes: " + zipNodes + "\n" + plan);
+        }
         for (int seed = 0; seed < requests.length; seed++) requests[seed] = input(seed);
     }
 

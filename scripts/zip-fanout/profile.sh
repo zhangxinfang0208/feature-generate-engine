@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Arguments: base classes, patch classes, benchmark classpath, output folder
+# Arguments: base classes, patch classes, benchmark classpath, output folder, fusion flag
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 pkg=com.example.featuredag.performance
@@ -8,7 +8,7 @@ for version in base patch; do
     dir="$4/profile/$version"
     mkdir -p "$dir"
     echo "Profiling $version $(date -u +%T)"
-    taskset -c "${BENCH_CPUS:-2,3,4,5}" java -XX:ActiveProcessorCount=4 -Xms2g -Xmx2g -XX:+UseZGC \
+    taskset -c "${BENCH_CPUS:-2,3,4,5}" java -Dzip.fusion="$5" -XX:ActiveProcessorCount=4 -Xms2g -Xmx2g -XX:+UseZGC \
         -XX:FlightRecorderOptions=stackdepth=128 \
         "-XX:StartFlightRecording=settings=$here/zip.jfc,filename=$dir/zip.jfr,dumponexit=true" \
         -cp "$classes:$3" "$pkg.ZipFanoutProfile"

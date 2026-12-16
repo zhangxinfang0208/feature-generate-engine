@@ -10,7 +10,7 @@ patch=$(cd "${2:?provide a candidate source tree}" && pwd)
 if [[ "$base" == "$patch" ]]; then echo 'Use separate source trees' >&2; exit 1; fi
 out=${3:-"$root/target/zip-$(date +%Y%m%d-%H%M%S)"}
 if [[ -e "$out" ]]; then echo "Output already exists: $out" >&2; exit 1; fi
-mkdir -p "$out/raw"
+mkdir -p "$out"
 out=$(cd "$out" && pwd)
 echo "Output $out"
 plan=(--write "$out/matrix.csv")
@@ -41,11 +41,22 @@ python3 -c 'import numpy'
     -Dmdep.outputFile=target/zip-fanout.cp)
 for tree in "$base" "$patch"; do (cd "$tree" && mvn -q -DskipTests compile);done
 cp="$root/target/test-classes:$(cat "$root/target/zip-fanout.cp")"
-bash "$tools/probe.sh" "$base" "$patch" "$out" "$cp" "$out/matrix.csv"
-python3 "$tools/check_workload.py" "$out/matrix.csv" --probe "$out" | tee -a "$out/coverage.txt"
-bash "$tools/run.sh" "$base/target/classes" "$patch/target/classes" "$cp" "$out/matrix.csv" "$out" | tee "$out/run.out"
-python3 "$tools/analyze.py" "$out" | tee "$out/summary.txt"
-if [[ ${PROFILE:-0} == 1 && ${SMOKE:-0} != 1 ]]; then
-    bash "$tools/profile.sh" "$base/target/classes" "$patch/target/classes" "$cp" "$out"
-    python3 "$tools/profile_summary.py" "$out/profile"
-fi
+# Check BOTH paths before timing. Keep raw samples, probes and JFR isolated by mode.
+for fusion in false true; do
+    dir="$out/fusion-$fusion"
+    mkdir -p "$dir/raw"
+    cp "$out/matrix.csv" "$dir/matrix.csv"
+    echo "$fusion" > "$dir/fusion.txt"
+    bash "$tools/probe.sh" "$base" "$patch" "$dir" "$cp" "$dir/matrix.csv" "$fusion"
+    python3 "$tools/check_workload.py" "$dir/matrix.csv" --probe "$dir" | tee -a "$out/coverage.txt"
+done
+for fusion in false true; do
+    dir="$out/fusion-$fusion"
+    echo "Timing fusion=$fusion"
+    bash "$tools/run.sh" "$base/target/classes" "$patch/target/classes" "$cp" "$dir/matrix.csv" "$dir" "$fusion" | tee "$dir/run.out"
+    python3 "$tools/analyze.py" "$dir" | tee "$dir/summary.txt"
+    if [[ ${PROFILE:-0} == 1 && ${SMOKE:-0} != 1 ]]; then
+        bash "$tools/profile.sh" "$base/target/classes" "$patch/target/classes" "$cp" "$dir" "$fusion"
+        python3 "$tools/profile_summary.py" "$dir/profile"
+    fi
+done

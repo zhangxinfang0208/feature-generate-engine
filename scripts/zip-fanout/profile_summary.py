@@ -3,11 +3,13 @@ import csv
 import runpy
 import sys
 from pathlib import Path
+from check_workload import fusion_mode
 
 render = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'render-jfr-flames.py'))['render']
 dest = Path(sys.argv[1])
 names = ['ZipConcatOperator.evaluateBatch', 'ZipConcatOperator.zipSequences',
-         'ZipConcatOperator.zipPair', 'ZipConcatOperator.joinDouble', 'DoubleToDecimal.',
+         'ZipConcatOperator.zipPair', 'ZipConcatOperator.joinDouble', 'ZipConcatOperator.appendDouble',
+         'DoubleToDecimal.', 'Double.valueOf', 'Double.toString', 'SequenceTransformExecutor.',
          'StringConcatHelper.', 'StringBuilder.', 'StringSequence.', 'CalculateDeltaSequenceOperator.',
          'SliceByIndicesOperator.', 'ToBigintOperator.', 'FindIndicesOperator.', 'ExternalValueMaterializer.']
 parts = []
@@ -27,7 +29,7 @@ for version in ('base', 'patch'):
         for name in names:
             summary.append(dict(version=version, series=kind, method=name, weight=count[name],
                                 total=total, inclusive_pct=round(100 * count[name] / total, 3)))
-        label = '主干' if version == 'base' else '补丁'
+        label = '基线' if version == 'base' else '补丁'
         series = 'Java 执行采样' if kind == 'cpu' else '分配采样估算'
         svg, height = render(f, label + ' · ' + series, unit)
         # Preserve each SVG's own dimensions for zooming.
@@ -38,6 +40,7 @@ with (dest / 'hotspots.csv').open('w', newline='') as file:
     writer.writeheader()
     writer.writerows(summary)
 
+mode = '开启融合' if fusion_mode(dest.parent) else '关闭融合'
 page = """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>20 条拼接表达式 · JFR 调用栈</title>
@@ -50,12 +53,12 @@ svg{width:100%;height:auto;min-width:1024px}g{cursor:pointer}
 section{margin:16px 0;background:white;padding:12px;overflow:auto;scroll-margin-top:95px}
 label{align-self:center}
 </style>
-<h2>20 条独立拼接表达式 · 每个候选命中 16 条</h2>
+<h2>""" + mode + """ · 20 条独立拼接表达式 · 每个候选命中 16 条</h2>
 <p>每次请求有 200 个候选，共 64,000 次外层拼接。两版各自预热后独立采样。执行图的宽度按 Java 栈样本数计算，分配图按采样权重估算。父子栈的百分比有重叠。点击矩形放大，悬停查看占比。</p>
 <nav><input id="q" type="search" placeholder="按方法或类名查找" aria-label="搜索栈帧">
 <button id="reset">还原</button>
-<label><a href="#base-cpu">主干执行</a></label><label><a href="#patch-cpu">补丁执行</a></label>
-<label><a href="#base-allocation">主干分配</a></label><label><a href="#patch-allocation">补丁分配</a></label></nav>
+<label><a href="#base-cpu">基线执行</a></label><label><a href="#patch-cpu">补丁执行</a></label>
+<label><a href="#base-allocation">基线分配</a></label><label><a href="#patch-allocation">补丁分配</a></label></nav>
 """ + ''.join(parts) + """
 <script>
 const plots=[...document.querySelectorAll('svg')];

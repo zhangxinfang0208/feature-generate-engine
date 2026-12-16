@@ -8,13 +8,13 @@ import com.example.featuredag.operator.BatchOperatorResult;
 import com.example.featuredag.operator.BatchOperatorResultBuilder;
 import com.example.featuredag.operator.OperatorInputMetadata;
 import com.example.featuredag.operator.OperatorSequence;
+import com.example.featuredag.operator.SequenceList;
 import com.example.featuredag.operator.StringSequence;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.RecoverableBatchOperatorKernel;
 
 import java.util.AbstractList;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -115,8 +115,9 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
         int size = -1;
         for (int index = 0; index < sequenceCount; index++) {
             Object sequence = arguments.get(index);
-            if (sequence instanceof OperatorSequence) {
-                // 视图优先于 List，与 sequenceElementAt 的读取顺序一致。
+            // 引擎切片 Selection 的 elementAt 直接委托给 get，不再为每个切片创建适配器。
+            // 外部双协议视图仍优先读取 elementAt，不能假定它与 List.get 等价。
+            if (sequence instanceof OperatorSequence && !(sequence instanceof SequenceList<?>)) {
                 final OperatorSequence view = (OperatorSequence) sequence;
                 columns[index] = new AbstractList<Object>() {
                     @Override public int size() { return view.size(); }
@@ -137,15 +138,20 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
             }
         }
         if (size == 0) return Collections.emptyList();
-        List<String> result = new ArrayList<String>(size);
         // 数值文本和分隔符合计估容；大列数或长分隔符不应触发过大的首次数组分配。
         long estimatedLength = 20L * sequenceCount + (long) (sequenceCount - 1) * delimiter.length();
         StringBuilder joined = new StringBuilder((int) Math.min(256L, estimatedLength));
-        for (int row = 0; row < size; row++) {
+        // StringSequence 在构造期间同步生成独立字符串，不保留切片、参数或临时缓冲。
+        return new StringSequence(size, row -> {
             joined.setLength(0);
             for (int column = 0; column < columns.length; column++) {
                 if (column > 0) joined.append(delimiter);
-                Object value = columns[column].get(row);
+                List<?> source = columns[column];
+                if (source instanceof DoubleSequence) {
+                    appendDouble(joined, ((DoubleSequence) source).doubleAt(row));
+                    continue;
+                }
+                Object value = source.get(row);
                 // 短宽 Double 序列实测走 JDK 的 toString 格式化后再追加更省时。
                 if (value instanceof Double) joined.append(value.toString());
                 else if (value instanceof Long) joined.append(((Long) value).longValue());
@@ -155,9 +161,8 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
                     throw eventElement(column, row);
                 } else joined.append(value);
             }
-            result.add(joined.toString());
-        }
-        return Collections.unmodifiableList(result);
+            return joined.toString();
+        });
     }
 
     // 两列是嵌套 zip 的常用形态，固定参数拼接可跳过列数组、内层循环及缓冲区拷贝。
@@ -194,12 +199,25 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
     }
 
     private static String joinDouble(String prefix, String delimiter, double value) {
-        // Double.toString 对绝对值小于 1e7 的整数保留 .0。Double.compare 区分 -0.0 与 0.0。
         int whole = (int) value;
-        if (whole > -10_000_000 && whole < 10_000_000 && Double.compare(value, whole) == 0) {
+        if (isPlainInteger(value, whole)) {
             return prefix + delimiter + whole + ".0";
         }
         return prefix + delimiter + value;
+    }
+
+    private static void appendDouble(StringBuilder joined, double value) {
+        int whole = (int) value;
+        if (isPlainInteger(value, whole)) {
+            joined.append(whole).append(".0");
+        } else {
+            joined.append(Double.toString(value));
+        }
+    }
+
+    // Double.toString 对绝对值小于 1e7 的整数保留 .0。Double.compare 区分 -0.0 与 0.0。
+    private static boolean isPlainInteger(double value, int whole) {
+        return whole > -10_000_000 && whole < 10_000_000 && Double.compare(value, whole) == 0;
     }
 
     private IllegalArgumentException eventElement(int column, int row) {

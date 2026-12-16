@@ -5,7 +5,7 @@ import re
 import sys
 from pathlib import Path
 import numpy as np
-from check_workload import read_matrix, check_counts
+from check_workload import read_matrix, check_counts, fusion_mode
 
 def require(valid, message):
     if not valid:
@@ -161,6 +161,7 @@ def host_summary(forks):
 def main():
     cfg=read_matrix(root/'matrix.csv')
     counts=check_counts(root, cfg)
+    fusion=fusion_mode(root)
     forks={p.stem:enrich(p) for p in sorted(raw.glob('p[0-9]*.csv'))}
     require(forks, 'Missing timing data')
     for label,d in forks.items():
@@ -199,12 +200,14 @@ def main():
                     per_run.append(dict(scenario=name,fork=label,version=version,**sample))
             stats.append(metrics(d))
         n=stats[0]['n']
-        line=dict(scenario=name,hits=case['hits'],outputs=case['outputs'],distinct=case['distinct'],
+        line=dict(scenario=name,fusion=fusion,hits=case['hits'],outputs=case['outputs'],distinct=case['distinct'],
                   missing50=case['missing50'],ceil=case['ceil'],n_per_version=n,
                   output_positions=int(counts['base'][name]['output_positions']),
                   double_joins=int(counts['base'][name]['double_joins']),
                   base_fast_joins=int(counts['base'][name]['integer_fast_path']),
                   fast_joins=int(counts['patch'][name]['integer_fast_path']),
+                  triple_calls=counts['patch'][name].get('triple_calls',0),
+                  primitive_reads=counts['patch'][name].get('primitive_reads',0),
                   pair_calls=counts['base'][name]['pair_calls'],cache_hits=counts['base'][name]['cache_hits'],
                   approx_tail_n=int(math.ceil(.01*n)))
         for key in ('p50_ms','p95_ms','p99_ms','p100_ms','avg_cpu_ms','avg_mib','avg_bytes','over_50ms'):

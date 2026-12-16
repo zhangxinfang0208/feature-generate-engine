@@ -36,6 +36,15 @@ public class ZipFanoutWorkloadTest {
         for (int seed = 0; seed < 4; seed++) assertEquals(10000L, task.verify(seed));
     }
 
+    @Test
+    public void bothPlansMatchTheOracleForEmptyMissingAndFractionalInputs() throws Exception {
+        for (boolean fusion : new boolean[]{false, true}) {
+            assertEquals(0L, new ZipFanoutWorkload(0, 2, 2, false, true, fusion).verify(0));
+            assertEquals(3200L, new ZipFanoutWorkload(16, 2, 2, true, true, fusion).verify(2));
+            assertEquals(16200L, new ZipFanoutWorkload(-1, 4, 3, false, false, fusion).verify(3));
+        }
+    }
+
     @Test(expected = IllegalArgumentException.class)
     public void rejectsImpossibleMatchCount() throws Exception {
         new ZipFanoutWorkload(366, 1, 1, false, true);

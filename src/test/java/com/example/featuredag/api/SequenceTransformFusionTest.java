@@ -110,6 +110,21 @@ public class SequenceTransformFusionTest {
         assertEquals(Arrays.asList("bad-z"), result.candidateFeatureColumns().get("z").get(4));
     }
 
+    @Test public void nestedZipFlattensTwoDistinctSlicesAndRoundedHoursPerCandidate() {
+        String config = String.format(CONFIG, feature("z", "zip_concat(" + PREFIX + "," + DELTA + ")", false));
+        FeatureDagEngine fused = engine(config, true, true);
+        String plan = fused.describePhysicalPlan();
+        assertEquals(1, lines(plan).filter(line -> line.contains("rewriteRuleId=sequence-zip")).count());
+        assertFalse(plan.contains("operatorName=zip_concat"));
+        assertFalse(plan.contains("operatorName=slice_by_indices"));
+        OnlineColumnarGenerateRequest input = request(SHARED, true);
+        Map<String, List<?>> columns = fused.generateColumnarResult(input).candidateFeatureColumns();
+        assertEquals(engine(config, false, true).generateColumnarResult(input).candidateFeatureColumns(), columns);
+        List<String> repeated = Arrays.asList("7#p#1.0", "7#p#1.0");
+        assertEquals(Arrays.asList(repeated, Collections.singletonList("2#q#0.0"),
+                Collections.emptyList(), repeated, Collections.singletonList("bad-z")), columns.get("z"));
+    }
+
     @Test public void groupedOnlinePreservesEmptyGroupsRepeatedKeysAndRowFailures() {
         Map<String, List<?>> shortTimes = shared(Arrays.asList(3600L, 3601L), 7200000L);
         List<Map<String, List<?>>> candidates = Arrays.asList(

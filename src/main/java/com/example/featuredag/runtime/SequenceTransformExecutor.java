@@ -90,6 +90,7 @@ public final class SequenceTransformExecutor implements PhysicalExecutor {
         private final ValueHandle[] inputs;
         private final Object[] values;
         private final List<Object> args;
+        private final List<Object> sliceArgs;
         private String operator;
 
         RowEvaluator(SequenceTransform transform, ValueHandle[] inputs) {
@@ -99,6 +100,9 @@ public final class SequenceTransformExecutor implements PhysicalExecutor {
             this.args = transform instanceof Projection
                     ? Arrays.asList(new Object[((Projection) transform).columns().size()])
                     : Collections.emptyList();
+            // 每个切片比一个普通列多占一个下标槽。SliceByIndicesOperator 同步读取参数。
+            this.sliceArgs = transform instanceof Projection && inputs.length > args.size()
+                    ? Arrays.asList(new Object[2]) : Collections.emptyList();
         }
 
         Object evaluate(int group, int row) {
@@ -118,7 +122,9 @@ public final class SequenceTransformExecutor implements PhysicalExecutor {
                 if (column.sliced()) {
                     // 复用切片的下标校验和只读视图，不创建中间候选列。
                     operator = column.sliceOperator();
-                    value = slice.evaluate(Arrays.asList(value, values[input + 1]));
+                    sliceArgs.set(0, value);
+                    sliceArgs.set(1, values[input + 1]);
+                    value = slice.evaluate(sliceArgs);
                 }
                 args.set(i, value);
             }

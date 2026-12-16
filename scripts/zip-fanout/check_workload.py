@@ -44,26 +44,46 @@ def read_matrix(path, require_full=False):
     return cases
 
 
-def check_seed(case, row, integer_path):
+def check_seed(case, row, integer_path, fusion=False):
     h, f, k, missing, ceil = parameters(case)
     active = 100 if missing else 200
     # Mixed inputs split the active rows evenly over 0, 1, 16 and 64 matches.
     matched = active * h if h != -1 else active // 4 * (0 + 1 + 16 + 64)
     joins = matched * k
-    expected = dict(output_positions=matched * f, pair_positions=joins, double_joins=joins,
-                    integer_fast_path=joins if integer_path and ceil else 0)
-    # Nonempty slices use the generic inner zip and the two-list outer zip.
-    # Empty inputs can share identity and can also change the inner zip route.
-    if h > 0:
-        expected.update(pair_calls=active * k, general_calls=active * k)
-    expected['cache_misses'] = int(row['pair_calls']) + int(row['general_calls'])
-    expected['cache_hits'] = 2 * active * k - expected['cache_misses']
+    expected = dict(output_positions=matched * f, pair_positions=0 if fusion else joins,
+                    double_joins=joins, integer_fast_path=joins if integer_path and ceil else 0)
+    if fusion:
+        # Flattened ZIP executes once per active candidate, including zero matches.
+        # No inner result, zipPair or batch identity cache is involved.
+        expected.update(pair_calls=0, general_calls=active * k, single_calls=active * k,
+                        triple_calls=active * k, primitive_reads=joins if integer_path else 0,
+                        cache_hits=0, cache_misses=0)
+    else:
+        # Empty inputs can share identity and can also change the inner zip route.
+        if h > 0:
+            expected.update(pair_calls=active * k, general_calls=active * k)
+        if 'single_calls' in row:
+            expected.update(single_calls=0, triple_calls=0, primitive_reads=0)
+        expected['cache_misses'] = int(row['pair_calls']) + int(row['general_calls'])
+        expected['cache_hits'] = 2 * active * k - expected['cache_misses']
     for field, value in expected.items():
         if int(row[field]) != value or value < 0:
             raise ValueError(f"{row['scenario']} seed={row['seed']} {field}={row[field]}, expected {value}")
 
 
+def fusion_mode(root):
+    marker = root / 'fusion.txt'
+    # Historical data predates the switch and only ran with fusion disabled.
+    if not marker.exists():
+        return False
+    mode = marker.read_text().strip()
+    if mode not in ('true', 'false'):
+        raise ValueError('Invalid fusion mode')
+    return mode == 'true'
+
+
 def check_counts(root, cases):
+    fusion = fusion_mode(root)
     counts = {}
     for version in ('base', 'patch'):
         with (root / ('counts-' + version + '.csv')).open(newline='') as file:
@@ -80,7 +100,10 @@ def check_counts(root, cases):
                 fast = int(row.get('has_integer_path', version == 'patch'))
                 if version == 'patch' and not fast:
                     raise ValueError('Candidate is missing the integer join path')
-                check_seed(case, row, fast)
+                multi = int(row.get('has_multi_path', 0))
+                if fusion and version == 'patch' and not multi:
+                    raise ValueError('Candidate is missing the multi-column delta path')
+                check_seed(case, row, multi if fusion else fast, fusion)
             counts[version][name] = {key: sum(int(r[key]) for r in group) / len(group)
                                      for key in group[0] if key not in ('scenario', 'seed')}
     return counts
@@ -111,7 +134,7 @@ def main():
                 writer.writerow(case)
     if args.probe:
         check_counts(args.probe, cases)
-        print('Verified both engines, four input permutations per case')
+        print(f'Verified both engines, four inputs per case, fusion={fusion_mode(args.probe)}')
 
 
 if __name__ == '__main__':

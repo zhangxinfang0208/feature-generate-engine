@@ -8,6 +8,7 @@ import com.example.featuredag.operator.BatchOperatorResult;
 import com.example.featuredag.operator.BatchOperatorResultBuilder;
 import com.example.featuredag.operator.OperatorInputMetadata;
 import com.example.featuredag.operator.OperatorSequence;
+import com.example.featuredag.operator.StringSequence;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.RecoverableBatchOperatorKernel;
@@ -16,7 +17,7 @@ import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -62,9 +63,11 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
     public BatchOperatorResult evaluateBatch(BatchOperatorCall call) {
         BatchOperatorResultBuilder result = new BatchOperatorResultBuilder(call.rowCount());
         // 同组、同序列身份、同分隔符的组合只拼接一次，随后按 Batch 原行序复用结果。
-        Map<ZipBatchKey, Object> values = new LinkedHashMap<ZipBatchKey, Object>();
+        Map<ZipBatchKey, List<String>> values = new HashMap<ZipBatchKey, List<String>>();
+        // 临时行只在本次同步求值中借用。缓存键和输出都不能保留这个可变数组。
+        Object[] rowArguments = new Object[call.arguments().size()];
+        List<Object> arguments = Arrays.asList(rowArguments);
         for (int rowIndex = 0; rowIndex < call.rowCount(); rowIndex++) {
-            Object[] rowArguments = new Object[call.arguments().size()];
             for (int index = 0; index < rowArguments.length; index++) {
                 rowArguments[index] = call.arguments().get(index).valueAt(rowIndex);
             }
@@ -82,12 +85,10 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
                     throw new IllegalArgumentException(
                             "zip_concat requires at least two sequences");
                 }
-                // key 只比较序列前缀；行数组由 key 独占，配置只保留解析后的 delimiter。
-                if (sequenceCount < rowArguments.length) rowArguments[sequenceCount] = null;
                 ZipBatchKey key = new ZipBatchKey(groupIndex, rowArguments, sequenceCount, delimiter);
-                Object value = values.get(key);
+                List<String> value = values.get(key);
                 if (value == null) {
-                    value = zipSequences(Arrays.asList(rowArguments), sequenceCount, delimiter);
+                    value = zipSequences(arguments, sequenceCount, delimiter);
                     values.put(key, value);
                 }
                 result.addValue(value);
@@ -168,21 +169,37 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
                     + " has length " + rightSize + ", expected " + size);
         }
         if (size == 0) return Collections.emptyList();
-        List<String> result = new ArrayList<String>(size);
-        for (int row = 0; row < size; row++) {
+        // StringSequence 立即逐项生成字符串，不持有输入、回调或借用的底表。
+        if (right instanceof DoubleSequence) {
+            DoubleSequence numbers = (DoubleSequence) right;
+            return new StringSequence(size, row -> {
+                Object a = left.get(row);
+                if (a instanceof Map<?, ?>) throw eventElement(0, row);
+                return joinDouble(String.valueOf(a), delimiter, numbers.doubleAt(row));
+            });
+        }
+        return new StringSequence(size, row -> {
             Object a = left.get(row);
             if (a instanceof Map<?, ?>) throw eventElement(0, row);
             Object b = right.get(row);
             if (b instanceof Map<?, ?>) throw eventElement(1, row);
             if (a instanceof Long && b instanceof Long) {
-                result.add(((Long) a).longValue() + delimiter + ((Long) b).longValue());
-            } else if (a instanceof String && b instanceof Double) {
-                result.add((String) a + delimiter + ((Double) b).doubleValue());
-            } else {
-                result.add(String.valueOf(a) + delimiter + String.valueOf(b));
+                return ((Long) a).longValue() + delimiter + ((Long) b).longValue();
             }
+            if (a instanceof String && b instanceof Double) {
+                return joinDouble((String) a, delimiter, ((Double) b).doubleValue());
+            }
+            return String.valueOf(a) + delimiter + String.valueOf(b);
+        });
+    }
+
+    private static String joinDouble(String prefix, String delimiter, double value) {
+        // Double.toString 对绝对值小于 1e7 的整数保留 .0。Double.compare 区分 -0.0 与 0.0。
+        int whole = (int) value;
+        if (whole > -10_000_000 && whole < 10_000_000 && Double.compare(value, whole) == 0) {
+            return prefix + delimiter + whole + ".0";
         }
-        return Collections.unmodifiableList(result);
+        return prefix + delimiter + value;
     }
 
     private IllegalArgumentException eventElement(int column, int row) {
@@ -192,17 +209,18 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
 
     private static final class ZipBatchKey {
         private final int groupIndex;
-        private final Object[] sequences;
-        private final int sequenceCount;
+        private final Object first;
+        private final Object second;
+        private final Object[] remaining;
         private final String delimiter;
         private final int hashCode;
 
         private ZipBatchKey(int groupIndex, Object[] sequences, int sequenceCount, String delimiter) {
             this.groupIndex = groupIndex;
-            // 序列用身份比较，既避免深比较成本，也使不同 SequenceView 的选择语义保持隔离；
-            // 数组按引用持有，调用方保证是本行刚构建、后续不再持有可变引用的独占数组。
-            this.sequences = sequences;
-            this.sequenceCount = sequenceCount;
+            // 两列直接保留引用。宽表只复制剩余的序列引用，排除末尾配置。
+            this.first = sequences[0];
+            this.second = sequences[1];
+            this.remaining = sequenceCount == 2 ? null : Arrays.copyOfRange(sequences, 2, sequenceCount);
             this.delimiter = delimiter;
             int hash = 31 * groupIndex + delimiter.hashCode();
             for (int i = 0; i < sequenceCount; i++) {
@@ -216,13 +234,14 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
             if (this == value) return true;
             if (!(value instanceof ZipBatchKey)) return false;
             ZipBatchKey other = (ZipBatchKey) value;
-            if (groupIndex != other.groupIndex
-                    || !delimiter.equals(other.delimiter)
-                    || sequenceCount != other.sequenceCount) {
+            if (groupIndex != other.groupIndex || first != other.first || second != other.second
+                    || !delimiter.equals(other.delimiter)) {
                 return false;
             }
-            for (int index = 0; index < sequenceCount; index++) {
-                if (sequences[index] != other.sequences[index]) return false;
+            if (remaining == null || other.remaining == null) return remaining == other.remaining;
+            if (remaining.length != other.remaining.length) return false;
+            for (int index = 0; index < remaining.length; index++) {
+                if (remaining[index] != other.remaining[index]) return false;
             }
             return true;
         }

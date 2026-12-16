@@ -586,7 +586,8 @@ public final class DagRuntime {
         state.setBatchRowCount(originalSize);
         if (originalSize == 0) return Collections.emptyList();
         // C10：正常批次使用连续行布局；只有继承失败时才构造投影与散射容器。
-        List<Integer> healthyRows = null;
+        int[] healthyRows = null;
+        int healthyCount = 0;
         List<Object> merged = null;
         boolean inheritedFailures = false;
         for (ValueHandle inputHandle : inputHandles) {
@@ -612,20 +613,21 @@ public final class DagRuntime {
                     }
                 }
                 if (!skipMissing && inherited == null) {
-                    if (healthyRows != null) healthyRows.add(originalRow);
+                    if (healthyRows != null) healthyRows[healthyCount++] = originalRow;
                 } else {
                     if (healthyRows == null) {
-                        healthyRows = new ArrayList<>(originalSize);
-                        for (int previous = 0; previous < originalRow; previous++) healthyRows.add(previous);
+                        healthyRows = new int[originalSize];
+                        for (int previous = 0; previous < originalRow; previous++) healthyRows[previous] = previous;
+                        healthyCount = originalRow;
                         merged = new ArrayList<>(Collections.nCopies(originalSize, null));
                     }
                     if (inherited != null) merged.set(originalRow, inherited);
                 }
             }
         }
-        if (healthyRows != null && healthyRows.isEmpty()) return merged;
+        if (healthyRows != null && healthyCount == 0) return merged;
 
-        RuntimeBatchLayout layout = new RuntimeBatchLayout(domain, context, healthyRows);
+        RuntimeBatchLayout layout = new RuntimeBatchLayout(domain, context, healthyRows, healthyCount);
         SequenceViewInputMode sequenceMode = bound == null ? sequenceViewInputMode(node) : bound.sequenceMode();
         // C10：按计划声明的能力直接传列；物化缓存仅在首次访问序列视图时创建，且按组隔离。
         BatchSequenceMaterialization materialization = sequenceMode == SequenceViewInputMode.DIRECT
@@ -806,13 +808,14 @@ public final class DagRuntime {
     private static final class RuntimeBatchLayout implements BatchLayout {
         private final EvaluationDomain evaluationDomain;
         private final ExecutionContext context;
-        private final List<Integer> originalRowIndexes;
+        private final int[] originalRowIndexes;
         private final int rowCount;
 
         private RuntimeBatchLayout(
                 EvaluationDomain evaluationDomain,
                 ExecutionContext context,
-                List<Integer> originalRowIndexes) {
+                int[] originalRowIndexes,
+                int projectedCount) {
             if (evaluationDomain == EvaluationDomain.NONE) {
                 throw new IllegalArgumentException("Scalar evaluation does not have a Batch layout");
             }
@@ -824,10 +827,11 @@ public final class DagRuntime {
                 this.rowCount = evaluationSize;
                 return;
             }
-            List<Integer> copiedRows = List.copyOf(originalRowIndexes);
+            // 调用方移交数组所有权；只有前 projectedCount 个位置有效。
             int previous = -1;
-            for (Integer originalRow : copiedRows) {
-                if (originalRow == null || originalRow < 0 || originalRow >= evaluationSize) {
+            for (int i = 0; i < projectedCount; i++) {
+                int originalRow = originalRowIndexes[i];
+                if (originalRow < 0 || originalRow >= evaluationSize) {
                     throw new IllegalArgumentException("Invalid projected Batch row: " + originalRow);
                 }
                 if (originalRow <= previous) {
@@ -835,8 +839,8 @@ public final class DagRuntime {
                 }
                 previous = originalRow;
             }
-            this.originalRowIndexes = copiedRows;
-            this.rowCount = copiedRows.size();
+            this.originalRowIndexes = originalRowIndexes;
+            this.rowCount = projectedCount;
         }
 
         @Override
@@ -872,7 +876,7 @@ public final class DagRuntime {
                         "Batch row " + rowIndex + " out of bounds for size "
                                 + rowCount);
             }
-            return originalRowIndexes == null ? rowIndex : originalRowIndexes.get(rowIndex);
+            return originalRowIndexes == null ? rowIndex : originalRowIndexes[rowIndex];
         }
     }
 

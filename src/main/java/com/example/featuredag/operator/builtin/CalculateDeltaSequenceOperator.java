@@ -136,11 +136,12 @@ public final class CalculateDeltaSequenceOperator extends AbstractBuiltinOperato
             }
             result[index] = converted;
         }
-        return Collections.unmodifiableList(new DeltaValues(result));
+        return new DeltaValues(result);
     }
 
     /** 计算阶段保持 primitive 存储；仅在 List 消费方实际读取时装箱。 */
-    private static final class DeltaValues extends AbstractList<Double> implements RandomAccess, Serializable {
+    private static final class DeltaValues extends AbstractList<Double>
+            implements DoubleSequence, RandomAccess, Serializable {
         private static final long serialVersionUID = 1L;
         private final double[] values;
 
@@ -152,7 +153,10 @@ public final class CalculateDeltaSequenceOperator extends AbstractBuiltinOperato
         public int size() { return values.length; }
 
         @Override
-        public Double get(int index) { return Double.valueOf(values[index]); }
+        public Double get(int index) { return Double.valueOf(doubleAt(index)); }
+
+        @Override
+        public double doubleAt(int index) { return values[index]; }
     }
 
     private enum DeltaDirection {

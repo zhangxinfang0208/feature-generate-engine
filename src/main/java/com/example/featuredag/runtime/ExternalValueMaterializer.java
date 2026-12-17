@@ -51,7 +51,7 @@ public final class ExternalValueMaterializer {
 
     /**
      * 公共输出边界只物化顶层序列前缀（C1/C6）；保留元素内部的 Map/List 仍完整递归物化。
-     * 长度限制不进入 DAG，也不截断上游中间值或批内单个元素的嵌套序列。
+     * 独占的最终生产者可提前限制字符串物化，供其他节点读取的中间值和嵌套序列始终完整。
      */
     public Object materializeRaw(Object value, int maxSequenceLength) {
         if (maxSequenceLength < 0) {

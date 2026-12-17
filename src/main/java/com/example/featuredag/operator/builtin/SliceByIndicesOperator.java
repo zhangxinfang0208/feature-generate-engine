@@ -1,5 +1,6 @@
 package com.example.featuredag.operator.builtin;
 
+import com.example.featuredag.operator.ComputationGranularity;
 import com.example.featuredag.operator.BorrowedArgumentsKernel;
 import com.example.featuredag.operator.OperatorInputMetadata;
 import com.example.featuredag.operator.OperatorInference;
@@ -22,6 +23,10 @@ public final class SliceByIndicesOperator extends AbstractBuiltinOperator implem
     public SliceByIndicesOperator() {
         super("slice_by_indices", 2, 2, true, true,
                 Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.SLICE));
+    }
+
+    @Override public ComputationGranularity granularity() {
+        return ComputationGranularity.GATHER;
     }
 
     @Override

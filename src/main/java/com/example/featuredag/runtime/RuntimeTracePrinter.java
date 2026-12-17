@@ -87,6 +87,17 @@ public final class RuntimeTracePrinter {
                         .append(" cacheHit=")
                         .append(state.cacheHit())
                         .append('\n');
+                Map<CacheKind, CacheStats> stats = state.cacheStats();
+                if (stats.containsKey(CacheKind.ELEMENT_WISE)) {
+                    builder.append("  elementPositions=").append(state.dedupInputCount())
+                            .append(" elementComputed=").append(state.uniqueInputCount())
+                            .append('\n');
+                }
+                if (stats.containsKey(CacheKind.TIME_BUCKET)) {
+                    builder.append("  timeBucketPositions=").append(state.dedupInputCount())
+                            .append(" timeBucketComputed=").append(state.uniqueInputCount())
+                            .append('\n');
+                }
                 if (state.operatorFailureCount() > 0) {
                     builder.append("  operatorFailureCount=").append(state.operatorFailureCount());
                     EvaluationFailure first = firstLocalFailure(state);
@@ -114,15 +125,14 @@ public final class RuntimeTracePrinter {
     private static EvaluationFailure firstLocalFailure(RuntimeNodeState state) {
         if (state.resultHandle() == null) return null;
         Object raw = state.resultHandle().raw();
-        if (raw instanceof EvaluationFailure failure) {
-            return failure;
+        if (raw instanceof EvaluationFailure) {
+            return (EvaluationFailure) raw;
         }
-        if (raw instanceof List<?> rows) {
-            for (Object row : rows) {
-                if (row instanceof EvaluationFailure failure
-                        && state.physicalNodeId().equals(failure.physicalNodeId())) {
-                    return failure;
-                }
+        if (raw instanceof List<?>) {
+            for (Object row : (List<?>) raw) {
+                if (!(row instanceof EvaluationFailure)) continue;
+                EvaluationFailure failure = (EvaluationFailure) row;
+                if (state.physicalNodeId().equals(failure.physicalNodeId())) return failure;
             }
         }
         return null;

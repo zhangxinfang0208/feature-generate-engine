@@ -3,7 +3,7 @@ package com.example.featuredag.operator.builtin;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.operator.OperatorInputMetadata;
 import com.example.featuredag.definition.ValueShape;
-import com.example.featuredag.operator.BorrowedArgumentsKernel;
+import com.example.featuredag.operator.ArgumentRole;
 import com.example.featuredag.operator.OperatorInference;
 
 import java.math.BigDecimal;
@@ -18,9 +18,13 @@ import java.util.List;
  * 每行仍需 bucket 比较，复用收益不足以覆盖批开销（实测 batch 劣化），
  * 由 SingleLoopBatchOperatorKernel 逐行适配，结果与 Single 完全一致。
  */
-public final class DiscreteOperator extends AbstractBuiltinOperator implements BorrowedArgumentsKernel {
+public final class DiscreteOperator extends AbstractElementWiseOperator<List<BigDecimal>> {
     public DiscreteOperator() {
-        super("discrete", 2, 2, true, true);
+        super("discrete", 2);
+    }
+
+    @Override public ArgumentRole argumentRole(int argument) {
+        return argument == 0 ? ArgumentRole.ELEMENT : ArgumentRole.SHARED;
     }
 
     @Override
@@ -57,17 +61,12 @@ public final class DiscreteOperator extends AbstractBuiltinOperator implements B
         return OperatorSupport.fixedInference(inputs, DataType.INT, outputShape);
     }
 
-    @Override
-    public Object evaluate(List<Object> arguments) {
-        Object value = arguments.get(0);
-        List<BigDecimal> boundaries = toBoundaries(arguments.get(1));
-        if (OperatorSupport.isSequence(value)) {
-            return OperatorSupport.mapSequence(
-                    value,
-                    name(),
-                    element -> Integer.valueOf(bucket(toValue(element), boundaries)));
-        }
-        return Integer.valueOf(bucket(toValue(value), boundaries));
+    @Override protected List<BigDecimal> prepare(List<Object> arguments) {
+        return toBoundaries(arguments.get(1));
+    }
+
+    @Override protected Object compute(List<Object> arguments, List<BigDecimal> boundaries, int index) {
+        return Integer.valueOf(bucket(toValue(arguments.get(0)), boundaries));
     }
 
     private static BigDecimal toValue(Object value) {

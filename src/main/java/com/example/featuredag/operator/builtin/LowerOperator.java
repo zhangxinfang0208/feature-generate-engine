@@ -2,7 +2,6 @@ package com.example.featuredag.operator.builtin;
 
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.ValueShape;
-import com.example.featuredag.operator.BorrowedArgumentsKernel;
 import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.OperatorInputMetadata;
 
@@ -10,9 +9,9 @@ import java.util.List;
 import java.util.Locale;
 
 /** 字符串标量或序列逐元素转小写；使用固定语言规则，Batch 由逐行适配器执行。 */
-public final class LowerOperator extends AbstractBuiltinOperator implements BorrowedArgumentsKernel {
+public final class LowerOperator extends AbstractElementWiseOperator<Void> {
     public LowerOperator() {
-        super("lower", 1, 1, true, true);
+        super("lower", 1);
     }
 
     @Override
@@ -31,16 +30,8 @@ public final class LowerOperator extends AbstractBuiltinOperator implements Borr
                 shape == ValueShape.SEQUENCE ? ValueShape.SEQUENCE : ValueShape.SCALAR);
     }
 
-    @Override
-    public Object evaluate(List<Object> arguments) {
+    @Override protected Object compute(List<Object> arguments, Void prepared, int index) {
         Object value = arguments.get(0);
-        if (OperatorSupport.isSequence(value)) {
-            return OperatorSupport.mapSequence(value, name(), LowerOperator::lower);
-        }
-        return lower(value);
-    }
-
-    private static String lower(Object value) {
         if (!(value instanceof String)) {
             throw new IllegalArgumentException(
                     "lower requires STRING value, got: " + OperatorSupport.typeName(value));

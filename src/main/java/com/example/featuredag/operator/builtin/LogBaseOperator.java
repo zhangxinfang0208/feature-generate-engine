@@ -1,9 +1,11 @@
 package com.example.featuredag.operator.builtin;
 
 import com.example.featuredag.definition.DataType;
+import com.example.featuredag.operator.ArgumentRole;
 import com.example.featuredag.operator.OperatorInputMetadata;
+import com.example.featuredag.operator.OperatorSemantic;
+import com.example.featuredag.operator.SequenceMatchSemantic;
 import com.example.featuredag.definition.ValueShape;
-import com.example.featuredag.operator.BorrowedArgumentsKernel;
 import com.example.featuredag.operator.OperatorInference;
 
 import java.util.List;
@@ -16,9 +18,14 @@ import java.util.List;
  * 每行仍需对 value 做 Math.log，复用收益不足以覆盖批开销（实测 batch 劣化约 0.1x），
  * 由 SingleLoopBatchOperatorKernel 逐行适配，结果与 Single 完全一致。
  */
-public final class LogBaseOperator extends AbstractBuiltinOperator implements BorrowedArgumentsKernel {
+public final class LogBaseOperator extends AbstractElementWiseOperator<LogBaseOperator.Parameters> {
     public LogBaseOperator() {
-        super("log_base", 3, 3, true, true);
+        super("log_base", 3,
+                java.util.Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.LOG_BASE));
+    }
+
+    @Override public ArgumentRole argumentRole(int argument) {
+        return argument < 2 ? ArgumentRole.ELEMENT : ArgumentRole.SHARED;
     }
 
     @Override
@@ -40,40 +47,58 @@ public final class LogBaseOperator extends AbstractBuiltinOperator implements Bo
                 inputs, DataType.DOUBLE, elementWise.valueShape());
     }
 
-    @Override
-    public Object evaluate(List<Object> arguments) {
-        double upbound = OperatorSupport.finiteDouble(
-                arguments.get(2), "log_base upbound");
-        validateUpbound(upbound);
-        return OperatorSupport.evaluateElementWise(
-                arguments.subList(0, 2),
-                name(),
-                values -> evaluateValues(values.get(0), values.get(1), upbound));
+    @Override protected Parameters prepare(List<Object> arguments) {
+        double upper = OperatorSupport.finiteDouble(arguments.get(2), "log_base upbound");
+        validateUpbound(upper);
+        return new Parameters(upper, !OperatorSupport.isSequence(arguments.get(1)));
     }
 
-    private static double evaluateValues(Object rawValue, Object rawBase, double upbound) {
-        double value = OperatorSupport.finiteDouble(rawValue, "log_base value");
-        double base = OperatorSupport.finiteDouble(rawBase, "log_base base");
-        validateBase(base);
+    @Override protected Object compute(List<Object> arguments, Parameters parameters, int index) {
+        double value = OperatorSupport.finiteDouble(arguments.get(0), "log_base value");
+        return logarithm(value, parameters.logBase(arguments.get(1)), parameters.upper);
+    }
+
+    static final class Parameters {
+        final double upper;
+        private final boolean fixed;
+        private double cached = Double.NaN;
+
+        Parameters(double upper, boolean fixed) {
+            this.upper = upper;
+            this.fixed = fixed;
+        }
+
+        // 仅在第一个元素到达后检查底数，保持空序列和 value/base 的原校验顺序。
+        double logBase(Object raw) {
+            if (fixed && !Double.isNaN(cached)) return cached;
+            double base = OperatorSupport.finiteDouble(raw, "log_base base");
+            validateBase(base);
+            double log = Math.log(base);
+            if (fixed) cached = log;
+            return log;
+        }
+    }
+
+    static double logarithm(double value, double logBase, double upbound) {
         validateValue(value);
         // 先按 upbound 截断再使用换底公式；Single Kernel 是标量适配 Batch 路径的语义基准。
-        return Math.log(Math.min(value, upbound)) / Math.log(base);
+        return Math.log(Math.min(value, upbound)) / logBase;
     }
 
-    private static void validateBase(double base) {
+    static void validateBase(double base) {
         if (base <= 0.0 || base == 1.0) {
             throw new IllegalArgumentException(
                     "log_base base must be greater than zero and not equal to one");
         }
     }
 
-    private static void validateValue(double value) {
+    static void validateValue(double value) {
         if (value <= 0.0) {
             throw new IllegalArgumentException("log_base value must be greater than zero");
         }
     }
 
-    private static void validateUpbound(double upbound) {
+    static void validateUpbound(double upbound) {
         if (upbound <= 0.0) {
             throw new IllegalArgumentException("log_base upbound must be greater than zero");
         }

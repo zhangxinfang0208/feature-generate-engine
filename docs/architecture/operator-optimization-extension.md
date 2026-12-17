@@ -301,6 +301,59 @@ keyDomain + concrete SequenceValue + normalizedKey
 真实缓存访问必须通过 `ExecutionContext.runtimeCache()` 完成，以统一记录 lookup/hit/miss/put；运行时观测
 契约见 `runtime-observability.md`。
 
+### 7.5 在线逐元素复用
+
+开启 `fusionEnabled(true)`，显式装配时包含 `SequenceTransformFusion`。例如下面两个输出使用相同的计算链，筛选下标不同。
+
+```
+to_bigint(div(mul(add(slice_by_indices(xs,a),1),factor),2))
+to_bigint(div(mul(add(slice_by_indices(xs,b),1),factor),2))
+```
+
+若 `xs` 为 USER 序列，`factor` 为 SCENE 标量，`a` 和 `b` 为 ITEM 的 INT 序列，则每组内相同历史位置可共享。下标为 `[2,0,2]` 和 `[1,2]` 时，两条链按原顺序输出 5 个值，仅首次填充 3 个位置。最终节点仍在 `CANDIDATE_BATCH`。既有的共享槽和 canonical 去重继续生效。
+
+**标准算子如何接入**
+
+1. 标准算子在 `InitialBusinessOperators.definitions()` 注册一次，`OperatorRegistry.standard()` 会装配它。在线、离线共用同一个清单。仅当某个引擎实例需要额外的业务扩展时使用 `addOperatorExtension`，同名重复注册会报错。
+2. 只有确定、无副作用、等长保序、元素独立且结果能安全共享的算子才能继承 `AbstractElementWiseOperator<P>`。模板默认提供数值广播、按输入类型提升、长度校验和异常位置包装。输出类型或形状有额外约束时覆盖 `infer`。以包内的 `MaxOperator` 为例，普通调用和融合调用共用一份标量函数。已有算子的默认类型规则覆盖了这个例子。
+
+```java
+public final class MaxOperator extends AbstractElementWiseOperator<Void> {
+    public MaxOperator() {
+        super("max", 2, Integer.MAX_VALUE);
+    }
+
+    @Override protected Object compute(List<Object> arguments, Void prepared, int index) {
+        return OperatorSupport.selectExtreme(arguments, false, name());
+    }
+}
+```
+
+3. 需要共享参数时声明 `argumentRole(int)`，并实现 `prepare`。模板在普通调用中按次准备参数，在在线融合路径中对每个物理节点、每个实际进入求值的请求组绑定一次。空切片同样校验共享参数，缺失短路的行跳过执行。`prepare` 可以读取广播标量和共享实参，不能依赖逐元素序列的长度或内容，融合入口用空列表占位。它的返回值只属于该次调用或该组，不能保存到共享算子实例中。`compute` 接收当前元素及准备结果，下标仅用于定位错误。模板借用参数列表，不允许保存、返回、修改列表或让其引用逃逸。
+4. 已有 `OperatorDefinition` 扩展可继续使用 `granularity()`、`evaluateElement` 和旧的 `supportsElementWiseInput` 端口限制。默认 `bindElement` 保留原扩展的参数所有权和空切片语义。新模板统一生成绑定后的 `ElementKernel`，无需为每个算子实现单独的融合规则、批缓存或执行器。`ElementWiseReuseTest.Scale` 展示了完整扩展及调用计数。
+
+**参数用途与数据形状**
+
+| 参数角色 | 普通调用 | 在线逐元素复用 |
+|---|---|---|
+| `ELEMENT` | 序列按位置取值，标量广播 | 仅一条由 ITEM 下标筛选的数据序列可变化，其余值须是共享标量 |
+| `SHARED` | 整个参数传给算子，可为序列、对象或标量 | 须在组内稳定，完整输入槽参与缓存键 |
+| `ALIGNED_SEQUENCE` | 例如 `zip_concat` 的多列序列需要相互对齐 | 保留专用路径，不进入单历史位置复用 |
+
+- `discrete(slice_by_indices(xs,a), boundaries)` 的边界列是共享序列。`prepare` 一次校验排序并解析精确分桶边界，边界个数无需等于切片长度。`list_concat` 的后缀序列也作为整体输入，取第一个元素及分隔符。两者的共享序列若依赖 ITEM 则不做这一级改写。
+- `calc_delta_seq` 绑定配置和基准时间，普通序列执行保留 `double[]` 存储。`log_base` 提前校验上限，固定底数在首个元素求值时才校验和计算对数，序列底数仍逐元素处理。这样空切片不会额外触发底数错误。
+- 单组内同一阶段共用准备结果。后段参数准备失败时，先处理已绑定的前段，按原算子顺序和切片内下标报告最早错误。不同请求、不同组和并发调用不共享参数缓冲区。
+
+**规划与执行**
+
+- `SequenceElementWiseRule` 从输出沿唯一一个依赖 ITEM 的逐元素输入回溯。切片的原始序列不依赖 ITEM，下标是依赖 ITEM 的 INT 序列。事件序列、具名输出边界和多消费者中间节点不会被吞掉。无法合并完整链时，仍可能合并安全的前缀。
+- 已接入 13 个标准算子，包括 `add`、`sub`、`mul`、`div`、`min`、`max`、`to_int`、`to_bigint`、`lower`、`log_base`、`calc_delta_seq`、`discrete` 和 `list_concat`。默认 `GENERAL` 保留普通执行或已有专用规则。`slice_by_indices` 提供 `GATHER` 和 `SLICE` 语义。依赖相邻位置、整段序列、下标集合或聚合状态的算子不能直接声明为逐元素独立。
+- 通用规则优先级为 175，[时间分桶](../performance/time-bucket.md) 保留 200 的专用内核，原切片与时间差融合保留 170 的回退路径。可执行的性能对照见[逐元素参数绑定基准](../performance/element-binding.md)。
+- `ElementWisePlan` 保存执行顺序、参数端口和类型。`ElementWiseRows` 在本次调用中绑定组内参数，独占可变缓冲区。`ElementWiseCache` 通过 `RuntimeCache` 查表，键包含组号、类别、具体序列和共享参数的槽、按顺序排列的算子名、参数个数、序列端口及输出类型。只排除下标槽。同一公式的不同筛选可共享表，参数交换、配置变化和不同视图各自隔离。
+- 只保存整条链在该位置的最终结果。缓存不跨请求，序列长度不超过 4096 时用数组，更长时用稀疏映射。区分尚未计算、合法 null 和失败标记。校验全部切片下标，按阶段和当前切片内顺序选择第一个错误。若下标变化影响错误文本，仅重算该坏元素定位错误。各候选仍独立应用 dft。零命中不建位置表。
+- 用 `describePhysicalPlan()` 查找 `rewriteRuleId=sequence-element-wise`。启用追踪后，`elementPositions` 是实际访问的位置数，`elementComputed` 是首次填充数，包含失败标记，不含重定位错误的重算。分桶保留原指标。`cacheHit` 仅表示本节点找到了已有位置表，并不代表每一个位置都已计算。
+- `fusionEnabled(false)` 关闭整个融合扩展。离线不启用此规则。构建使用 JDK 21，新增接口方法均有默认实现，已有算子无须修改。
+
 ## 8. 新增优化的标准流程
 
 1. 为算子实现正确的推断和普通 Runtime evaluator；普通路径必须先可执行。
@@ -327,7 +380,7 @@ keyDomain + concrete SequenceValue + normalizedKey
 - 缺失 executor 或 Provider 时 fail-fast；
 - 确定性算子去重，非确定性算子不缓存；
 - 逻辑输出与未优化普通执行路径一致。
-- 恢复路径下通用与融合执行的失败隔离范围一致，且失败结果不进入缓存。
+- 恢复路径下通用与融合执行的失败隔离范围一致。不得复用候选的失败结果或默认值。逐元素复用仅记录确定性的失败阶段与原因，按当前候选重新定位。
 
 ## 10. 禁止事项
 

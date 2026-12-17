@@ -1,9 +1,5 @@
 package com.example.featuredag.operator.builtin;
 
-import com.example.featuredag.operator.BorrowedArgumentsKernel;
-import com.example.featuredag.operator.OperatorInputMetadata;
-import com.example.featuredag.operator.OperatorInference;
-
 import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.Collections;
@@ -20,18 +16,12 @@ import java.util.List;
  * 中间量，key 分配与查找开销反噬（成本模型见 AGENTS.md），
  * 由 SingleLoopBatchOperatorKernel 逐行适配，结果与 Single 完全一致。
  */
-public final class MulOperator extends AbstractBuiltinOperator implements BorrowedArgumentsKernel {
+public final class MulOperator extends AbstractElementWiseOperator<Void> {
     private static final List<String> PARAMETER_NAMES = Collections.unmodifiableList(
             Arrays.asList("value", "multiplier"));
 
     public MulOperator() {
-        super("mul", 2, 2, true, true);
-    }
-
-    @Override
-    public OperatorInference infer(List<OperatorInputMetadata> inputs) {
-        return OperatorSupport.elementWiseNumericInference(
-                name(), inputs, OperatorSupport.numericResultType(inputs));
+        super("mul", 2);
     }
 
     @Override
@@ -39,12 +29,7 @@ public final class MulOperator extends AbstractBuiltinOperator implements Borrow
         return PARAMETER_NAMES;
     }
 
-    @Override
-    public Object evaluate(List<Object> arguments) {
-        return OperatorSupport.evaluateElementWise(arguments, name(), this::evaluateScalars);
-    }
-
-    private Object evaluateScalars(List<Object> arguments) {
+    @Override protected Object compute(List<Object> arguments, Void prepared, int index) {
         Object left = arguments.get(0);
         Object right = arguments.get(1);
         // C6：仅对可无损表示为 long 的载体走快路径，保持 Long 输出与溢出失败语义。

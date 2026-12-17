@@ -1,5 +1,6 @@
 package com.example.featuredag.operator.builtin;
 
+import com.example.featuredag.operator.ComputationGranularity;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.operator.BorrowedArgumentsKernel;
@@ -15,6 +16,10 @@ import java.util.List;
 public final class MeanOperator extends AbstractBuiltinOperator implements BorrowedArgumentsKernel {
     public MeanOperator() {
         super("mean", 1, 1, true, true);
+    }
+
+    @Override public ComputationGranularity granularity() {
+        return ComputationGranularity.REDUCE;
     }
 
     @Override

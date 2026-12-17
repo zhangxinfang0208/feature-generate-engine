@@ -792,8 +792,17 @@ public final class FeatureDagEngine {
             // C1：按「定义 → 逻辑 → 规划 → 物理 → 运行时」逐层构建，各层产物依次作为下一层的输入
             LogicalDag dag = new LogicalDagBuilder(new ExpressionParser(), operators)
                     .build(mapped.definitions(), mapped.targetFeatures());
+            // 原值追踪需要完整的中间结果，保持输出编码器独立截断。
+            Map<String, Integer> limits = new LinkedHashMap<String, Integer>();
+            if (options.environment() == ExecutionEnvironment.ONLINE
+                    && options.runtimeTraceObserver() == RuntimeTraceObserver.NOOP) {
+                for (FeatureOutputDescriptor output : mapped.outputs()) {
+                    Integer max = output.sequenceMaxLength();
+                    if (max != null && max > 0) limits.put(output.featureName(), max);
+                }
+            }
             PhysicalPlan plan = new PhysicalPlanner(operators, rewriteRules).plan(
-                    new LogicalDagOptimizer(operators).analyze(dag), options.environment(), planId);
+                    new LogicalDagOptimizer(operators).analyze(dag), options.environment(), planId, limits);
             // C10：在线由 bindOnline 一次性校验并绑定，离线仍在发布前校验全部专用执行器。
             if (options.environment() == ExecutionEnvironment.OFFLINE) executors.validate(plan);
             // C1/C10：原始值追踪、扩展算子或自定义执行器可能保留共享与 ITEM 序列引用，需保留快照。

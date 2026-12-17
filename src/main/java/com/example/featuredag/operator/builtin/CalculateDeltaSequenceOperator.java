@@ -1,5 +1,6 @@
 package com.example.featuredag.operator.builtin;
 
+import com.example.featuredag.operator.ArgumentRole;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.operator.OperatorSemantic;
 import com.example.featuredag.operator.SequenceMatchSemantic;
@@ -27,15 +28,20 @@ import java.util.RandomAccess;
  * {@code direction} 调整减法方向，通过 {@code divisor} 对差值做单位换算，并通过
  * {@code need_ceil} 控制是否对换算结果向上取整。
  */
-public final class CalculateDeltaSequenceOperator extends AbstractBuiltinOperator
+public final class CalculateDeltaSequenceOperator
+        extends AbstractElementWiseOperator<CalculateDeltaSequenceOperator.Parameters>
         implements RecoverableBatchOperatorKernel {
     private static final String DIRECTION_KEY = "direction";
     private static final String DIVISOR_KEY = "divisor";
     private static final String NEED_CEIL_KEY = "need_ceil";
 
     public CalculateDeltaSequenceOperator() {
-        super("calc_delta_seq", 2, 3, true, false,
+        super("calc_delta_seq", 2, 3, false,
                 Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.DELTA));
+    }
+
+    @Override public ArgumentRole argumentRole(int argument) {
+        return argument == 0 ? ArgumentRole.ELEMENT : ArgumentRole.SHARED;
     }
 
     @Override
@@ -49,12 +55,34 @@ public final class CalculateDeltaSequenceOperator extends AbstractBuiltinOperato
         return OperatorSupport.fixedInference(inputs, DataType.DOUBLE, ValueShape.SEQUENCE);
     }
 
-    @Override
-    public Object evaluate(List<Object> arguments) {
+    @Override protected Parameters prepare(List<Object> arguments) {
         DeltaOptions options = arguments.size() == 3
-                ? DeltaOptions.from(arguments.get(2))
-                : DeltaOptions.defaults();
-        return calculate(arguments.get(0), arguments.get(1), options);
+                ? DeltaOptions.from(arguments.get(2)) : DeltaOptions.defaults();
+        double base = OperatorSupport.finiteDouble(arguments.get(1), "calc_delta_seq base");
+        return new Parameters(options, base);
+    }
+
+    static final class Parameters {
+        final DeltaOptions options;
+        final double base;
+
+        Parameters(DeltaOptions options, double base) {
+            this.options = options;
+            this.base = base;
+        }
+    }
+
+    @Override protected Object compute(List<Object> arguments, Parameters parameters, int index) {
+        return parameters.options.convert(arguments.get(0), parameters.base, index);
+    }
+
+    @Override protected RuntimeException elementError(int index, RuntimeException error) {
+        // DeltaOptions.convert 已按原有协议包含错误下标。
+        return error;
+    }
+
+    @Override protected Object evaluatePrepared(List<Object> arguments, Parameters parameters) {
+        return calculateWithBase(arguments.get(0), parameters.base, parameters.options);
     }
 
     @Override
@@ -90,14 +118,6 @@ public final class CalculateDeltaSequenceOperator extends AbstractBuiltinOperato
         return result.build();
     }
 
-    private List<Double> calculate(
-            Object rawSequence,
-            Object rawBase,
-            DeltaOptions options) {
-        double base = OperatorSupport.finiteDouble(rawBase, "calc_delta_seq base");
-        return calculateWithBase(rawSequence, base, options);
-    }
-
     private List<Double> calculateWithBase(
             Object rawSequence,
             double base,
@@ -109,32 +129,7 @@ public final class CalculateDeltaSequenceOperator extends AbstractBuiltinOperato
         // 每个元素都要求是有限数，防止 NaN/Infinity 悄悄传播到后续特征。
         for (int index = 0; index < size; index++) {
             Object element = sequence.get(index);
-            if (element instanceof Map<?, ?>) {
-                // 事件序列不做隐式数值投影：事件元素需先显式投影为数值列后才能参与差值计算。
-                throw new IllegalArgumentException(
-                        "calc_delta_seq requires numeric elements; event sequences are not"
-                                + " supported (no implicit value projection)");
-            }
-            double value = element instanceof Double
-                    ? ((Double) element).doubleValue() : OperatorSupport.asNumber(element).doubleValue();
-            if (!Double.isFinite(value)) {
-                throw new IllegalArgumentException("calc_delta_seq element at index " + index + " must be finite");
-            }
-            double delta = options.direction() == DeltaDirection.BASE_MINUS_ELEMENT
-                    ? base - value
-                    : value - base;
-            double converted = delta / options.divisor();
-            if (options.needCeil()) {
-                converted = Math.ceil(converted);
-                if (converted == 0.0) {
-                    converted = 0.0;
-                }
-            }
-            if (!Double.isFinite(converted)) {
-                throw new IllegalArgumentException(
-                        "calc_delta_seq result at index " + index + " must be finite");
-            }
-            result[index] = converted;
+            result[index] = options.convert(element, base, index);
         }
         return new DeltaValues(result);
     }
@@ -178,7 +173,7 @@ public final class CalculateDeltaSequenceOperator extends AbstractBuiltinOperato
         }
     }
 
-    private static final class DeltaOptions {
+    static final class DeltaOptions {
         private static final DeltaOptions DEFAULTS = new DeltaOptions(
                 DeltaDirection.BASE_MINUS_ELEMENT, 1.0, false);
 
@@ -195,11 +190,11 @@ public final class CalculateDeltaSequenceOperator extends AbstractBuiltinOperato
             this.needCeil = needCeil;
         }
 
-        private static DeltaOptions defaults() {
+        static DeltaOptions defaults() {
             return DEFAULTS;
         }
 
-        private static DeltaOptions from(Object rawConfig) {
+        static DeltaOptions from(Object rawConfig) {
             if (!(rawConfig instanceof Map<?, ?>)) {
                 throw new IllegalArgumentException(
                         "calc_delta_seq config must be an object");
@@ -248,6 +243,35 @@ public final class CalculateDeltaSequenceOperator extends AbstractBuiltinOperato
                 throw new IllegalArgumentException(errorMessage);
             }
             return numeric.compareTo(BigDecimal.ONE) == 0;
+        }
+
+        double convert(Object element, double base, int index) {
+            if (element instanceof Map<?, ?>) {
+                // 事件序列不做隐式数值投影：事件元素需先显式投影为数值列后才能参与差值计算。
+                throw new IllegalArgumentException(
+                        "calc_delta_seq requires numeric elements; event sequences are not"
+                                + " supported (no implicit value projection)");
+            }
+            double value = element instanceof Double
+                    ? ((Double) element).doubleValue() : OperatorSupport.asNumber(element).doubleValue();
+            if (!Double.isFinite(value)) {
+                throw new IllegalArgumentException("calc_delta_seq element at index " + index + " must be finite");
+            }
+            double delta = direction == DeltaDirection.BASE_MINUS_ELEMENT
+                    ? base - value
+                    : value - base;
+            double converted = delta / divisor;
+            if (needCeil) {
+                converted = Math.ceil(converted);
+                if (converted == 0.0) {
+                    converted = 0.0;
+                }
+            }
+            if (!Double.isFinite(converted)) {
+                throw new IllegalArgumentException(
+                        "calc_delta_seq result at index " + index + " must be finite");
+            }
+            return converted;
         }
 
         private DeltaDirection direction() {

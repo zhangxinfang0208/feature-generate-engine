@@ -57,7 +57,7 @@ public abstract class SequenceList<E> extends AbstractList<E> implements RandomA
 
         Positions(int[] indices) { this.indices = indices; }
         @Override public int size() { return indices.length; }
-        int positionAt(int index) { return indices[index]; }
+        public int positionAt(int index) { return indices[index]; }
         @Override public Integer get(int index) { return indices[index]; }
     }
 

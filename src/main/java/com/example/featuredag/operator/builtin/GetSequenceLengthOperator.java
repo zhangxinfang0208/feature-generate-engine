@@ -1,5 +1,6 @@
 package com.example.featuredag.operator.builtin;
 
+import com.example.featuredag.operator.ComputationGranularity;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.operator.BorrowedArgumentsKernel;
 import com.example.featuredag.operator.OperatorInputMetadata;
@@ -24,6 +25,10 @@ public final class GetSequenceLengthOperator extends AbstractBuiltinOperator imp
     public GetSequenceLengthOperator() {
         super("get_seq_length", 1, 1, true, true,
                 Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.LENGTH));
+    }
+
+    @Override public ComputationGranularity granularity() {
+        return ComputationGranularity.REDUCE;
     }
 
     @Override

@@ -3,11 +3,17 @@ package com.example.featuredag.runtime;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.operator.IntersectionMode;
 import com.example.featuredag.operator.PositionIntersection;
+import com.example.featuredag.operator.ElementFailure;
+import com.example.featuredag.operator.StringSequence;
+import com.example.featuredag.operator.ProjectionMode;
 import com.example.featuredag.operator.builtin.CalculateDeltaSequenceOperator;
+import com.example.featuredag.operator.builtin.GroupCountConcatOperator;
+import com.example.featuredag.operator.builtin.GroupedZip;
 import com.example.featuredag.operator.builtin.SliceByIndicesOperator;
 import com.example.featuredag.operator.builtin.ZipConcatOperator;
 import com.example.featuredag.physical.ExecutionStage;
 import com.example.featuredag.physical.PhysicalNode;
+import com.example.featuredag.physical.rewrite.ElementWisePlan;
 import com.example.featuredag.physical.rewrite.SequenceTransform;
 import com.example.featuredag.physical.rewrite.SequenceTransform.Intersection;
 import com.example.featuredag.physical.rewrite.SequenceTransform.Projection;
@@ -23,8 +29,17 @@ public final class SequenceTransformExecutor implements PhysicalExecutor {
     private final ZipConcatOperator zip = new ZipConcatOperator();
     private final CalculateDeltaSequenceOperator delta = new CalculateDeltaSequenceOperator();
 
+    private final GroupCountConcatOperator groupCount = new GroupCountConcatOperator();
+
     @Override public void validate(PhysicalNode node) {
         Object config = node.executorConfig().get("transform");
+        int slots = node.inputSlots().size();
+        if (node.logicalValueShape() == ValueShape.SEQUENCE) {
+            if (config instanceof ElementWisePlan && slots == ((ElementWisePlan) config).inputCount()
+                    && node.executionStage() == ExecutionStage.CANDIDATE_BATCH) return;
+            if (config instanceof SequenceTransform.GroupZip && slots == 2
+                    && node.executionStage() == ExecutionStage.REQUEST_SHARED) return;
+        }
         if (config instanceof Intersection && node.inputSlots().size() == 2) {
             Intersection intersection = (Intersection) config;
             ValueShape expected = intersection.mode() == IntersectionMode.COUNT
@@ -57,7 +72,7 @@ public final class SequenceTransformExecutor implements PhysicalExecutor {
                 return new FailedValueHandle(node.logicalValueShape(), failed.failure());
             }
         }
-        RowEvaluator evaluator = new RowEvaluator(transform, inputs);
+        RowEvaluator evaluator = new RowEvaluator(transform, inputs, node, context, state);
         int size = candidate ? context.candidateCount() : context.onlineGroupCount();
         List<Object> output = new ArrayList<Object>(size);
         for (int group = 0; group < context.onlineGroupCount(); group++) {
@@ -91,9 +106,17 @@ public final class SequenceTransformExecutor implements PhysicalExecutor {
         private final Object[] values;
         private final List<Object> args;
         private final List<Object> sliceArgs;
+        private final int limit;
+        private final ElementWiseRows elements;
+        private final List<String> zipColumns;
         private String operator;
 
-        RowEvaluator(SequenceTransform transform, ValueHandle[] inputs) {
+        RowEvaluator(SequenceTransform transform, ValueHandle[] inputs, PhysicalNode node,
+                ExecutionContext context, RuntimeNodeState state) {
+            this.limit = (Integer) node.executorConfig().getOrDefault("terminalLimit", Integer.MAX_VALUE);
+            this.elements = transform instanceof ElementWisePlan
+                    ? new ElementWiseRows(node, context, state, (ElementWisePlan) transform) : null;
+            this.zipColumns = sharedZipColumns(transform, inputs, node);
             this.transform = transform;
             this.inputs = inputs;
             this.values = new Object[inputs.length];
@@ -114,6 +137,15 @@ public final class SequenceTransformExecutor implements PhysicalExecutor {
             if (transform instanceof Intersection) {
                 return PositionIntersection.merge(values[0], values[1], ((Intersection) transform).mode());
             }
+            if (elements != null) return elementWise(group, (ElementWisePlan) transform);
+            if (transform instanceof SequenceTransform.GroupZip) {
+                operator = ((SequenceTransform.GroupZip) transform).zip();
+                List<String> result = GroupedZip.tryEvaluate(values[0], values[1], limit);
+                if (result != null) return result;
+                Object joined = zip.evaluate(Arrays.asList(values));
+                operator = transform.operator();
+                return groupCount.evaluate(Collections.singletonList(joined));
+            }
             Projection projection = (Projection) transform;
             for (int i = 0; i < projection.columns().size(); i++) {
                 SequenceTransform.Column column = projection.columns().get(i);
@@ -131,10 +163,66 @@ public final class SequenceTransformExecutor implements PhysicalExecutor {
             operator = projection.operator();
             switch (projection.mode()) {
                 case DELTA: return delta.evaluate(args);
-                case ZIP: return zip.evaluate(args);
+                case ZIP:
+                    if (zipColumns != null && args.get(2) instanceof ElementWiseCache.Selection) {
+                        ElementWiseCache.Selection selection = (ElementWiseCache.Selection) args.get(2);
+                        List<String> result = zipSelected(selection, zipColumns, values[1],
+                                (List<?>) args.get(0), (List<?>) args.get(1), limit);
+                        if (result != null) return result;
+                    }
+                    return zip.evaluate(args);
                 default: throw new AssertionError(projection.mode());
             }
         }
+
+        private Object elementWise(int group, ElementWisePlan spec) {
+            operator = spec.operatorAt(0);
+            List<?> selected = (List<?>) slice.evaluate(Arrays.asList(values[1], values[0]));
+            operator = spec.operatorAt(1);
+            Object output = elements.select(group, values, selected);
+            if (output instanceof ElementFailure) {
+                ElementFailure error = (ElementFailure) output;
+                operator = spec.operatorAt(error.stage());
+                throw error.cause();
+            }
+            return output;
+        }
+    }
+
+    /** 仅用于两列共享字符串和分桶使用同一组下标的默认 ZIP。尾部仍需验证，不能掩盖非法元素。 */
+    private static List<String> zipSelected(ElementWiseCache.Selection selection, List<String> columns,
+            Object positions, List<?> first, List<?> second, int limit) {
+        int size = selection.size();
+        if (selection.kind() != CacheKind.TIME_BUCKET || !selection.uses(positions)
+                || first.size() != size || second.size() != size) return null;
+        for (int i = 0; i < size; i++) {
+            Object a = first.get(i);
+            Object b = second.get(i);
+            if ((a != null && !(a instanceof String)) || (b != null && !(b instanceof String))) return null;
+        }
+        String[] memo = selection.stringsFor(columns);
+        return new StringSequence(Math.min(size, limit), i -> {
+            int pos = selection.position(i);
+            if (memo != null && memo[pos] != null) return memo[pos];
+            String result = first.get(i) + "#" + second.get(i) + "#" + ((Long) selection.get(i)).longValue();
+            if (memo != null) memo[pos] = result;
+            return result;
+        });
+    }
+
+    private static List<String> sharedZipColumns(SequenceTransform transform, ValueHandle[] inputs, PhysicalNode node) {
+        if (!(transform instanceof Projection) || inputs.length != 5) return null;
+        Projection projection = (Projection) transform;
+        List<SequenceTransform.Column> columns = projection.columns();
+        List<String> slots = node.inputSlots();
+        if (projection.mode() != ProjectionMode.ZIP || columns.size() != 3
+                || !columns.get(0).sliced() || !columns.get(1).sliced() || columns.get(2).sliced()
+                || !slots.get(1).equals(slots.get(3)) || isCandidate(inputs[0]) || isCandidate(inputs[2])) return null;
+        return Arrays.asList(slots.get(0), slots.get(2));
+    }
+
+    private static boolean isCandidate(ValueHandle value) {
+        return value instanceof CandidateBatchValue || value instanceof CandidateVectorValue;
     }
 
     private static Object inputValue(ValueHandle input, int group, int row) {

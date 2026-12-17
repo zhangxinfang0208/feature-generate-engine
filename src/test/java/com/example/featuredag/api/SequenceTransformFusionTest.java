@@ -99,7 +99,8 @@ public class SequenceTransformFusionTest {
                 && l.contains("mode=POSITIONS")).count());
         assertFalse(plan.contains("position-intersection-count"));
         assertTrue(plan.contains("operatorName=get_seq_length"));
-        assertTrue(lines(plan).anyMatch(l -> l.contains("rewriteRuleId=slice-delta") && l.contains("mode=DELTA")));
+        assertEquals(1, lines(plan).filter(l -> l.contains("rewriteRuleId=sequence-element-wise")
+                && l.contains("calc_delta_seq(seq=0,arity=3,DOUBLE)")).count());
         assertTrue(lines(plan).anyMatch(l -> l.contains("rewriteRuleId=sequence-zip") && l.contains("mode=ZIP")));
         assertTrue(lines(plan).anyMatch(l -> l.contains("rewriteRuleId=sequence-zip")
                 && l.contains("stage=REQUEST_SHARED")));

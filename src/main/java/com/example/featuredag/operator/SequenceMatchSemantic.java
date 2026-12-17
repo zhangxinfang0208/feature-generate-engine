@@ -20,5 +20,13 @@ public enum SequenceMatchSemantic implements OperatorSemantic {
     /** 等长序列逐位置拼接，无配置时使用 #。 */
     ZIP,
     /** 按配置逐个计算数值差、单位换算和向上取整。 */
-    DELTA
+    DELTA,
+    /** 数值加法，标量广播，浮点沿用精确十进制语义。 */
+    ADD,
+    /** 对上限截断后的正值取指定底数的对数。 */
+    LOG_BASE,
+    /** 向零截断成 BIGINT，越界失败。 */
+    TO_BIGINT,
+    /** 默认按首次出现顺序输出 value#count。 */
+    GROUP_COUNT_CONCAT
 }

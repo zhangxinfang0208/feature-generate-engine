@@ -20,6 +20,15 @@ public interface SequenceTransform {
 
     String operator();
 
+    final class GroupZip implements SequenceTransform {
+        private final String group;
+        private final String zip;
+        GroupZip(String group, String zip) { this.group = group; this.zip = zip; }
+        public String zip() { return zip; }
+        @Override public String operator() { return group; }
+        @Override public String toString() { return "GroupZip[" + group + ", " + zip + "]"; }
+    }
+
     final class Intersection implements SequenceTransform {
         private final String operator;
         private final IntersectionMode mode;

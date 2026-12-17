@@ -224,55 +224,9 @@ final class OperatorSupport {
         return value instanceof OperatorSequence || value instanceof List<?>;
     }
 
-    static Object evaluateElementWise(
-            List<Object> arguments,
-            String operator,
-            Function<List<Object>, Object> scalarEvaluator) {
-        int sequenceSize = -1;
-        for (int argumentIndex = 0; argumentIndex < arguments.size(); argumentIndex++) {
-            Object argument = arguments.get(argumentIndex);
-            if (!isSequence(argument)) continue;
-            int currentSize = sequenceSize(
-                    argument, operator, "argument " + argumentIndex);
-            if (sequenceSize < 0) {
-                sequenceSize = currentSize;
-            } else if (currentSize != sequenceSize) {
-                throw new IllegalArgumentException(
-                        operator + " requires sequences of equal length; argument "
-                                + argumentIndex + " has length " + currentSize
-                                + ", expected " + sequenceSize);
-            }
-        }
-        if (sequenceSize < 0) return scalarEvaluator.apply(arguments);
-
-        List<Object> result = new ArrayList<Object>(sequenceSize);
-        if (sequenceSize == 0) return freezeOwnedList(result);
-        // 内置标量求值器同步读取参数，只返回数值。本次求值独占该数组。
-        Object[] values = new Object[arguments.size()];
-        List<Object> scalarArguments = Arrays.asList(values);
-        for (int sequenceIndex = 0; sequenceIndex < sequenceSize; sequenceIndex++) {
-            try {
-                for (int argumentIndex = 0;
-                        argumentIndex < arguments.size();
-                        argumentIndex++) {
-                    Object argument = arguments.get(argumentIndex);
-                    values[argumentIndex] = isSequence(argument)
-                            ? sequenceElementAt(
-                                    argument,
-                                    sequenceIndex,
-                                    operator,
-                                    "argument " + argumentIndex)
-                            : argument;
-                }
-                result.add(scalarEvaluator.apply(scalarArguments));
-            } catch (RuntimeException error) {
-                throw new IllegalArgumentException(
-                        operator + " failed at sequence index " + sequenceIndex
-                                + ": " + error.getMessage(),
-                        error);
-            }
-        }
-        return freezeOwnedList(result);
+    static IllegalArgumentException elementFailure(String operator, int index, RuntimeException error) {
+        return new IllegalArgumentException(
+                operator + " failed at sequence index " + index + ": " + error.getMessage(), error);
     }
 
     static <T> List<T> mapSequence(
@@ -286,10 +240,7 @@ final class OperatorSupport {
             try {
                 result.add(converter.apply(element));
             } catch (RuntimeException error) {
-                throw new IllegalArgumentException(
-                        operator + " failed at sequence index " + index
-                                + ": " + error.getMessage(),
-                        error);
+                throw elementFailure(operator, index, error);
             }
         }
         return freezeOwnedList(result);

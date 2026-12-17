@@ -75,10 +75,12 @@ public final class RuntimeNodeState {
         cacheStats.computeIfAbsent(kind, ignored -> new MutableCacheStats()).recordLookup(hit);
         if (hit) {
             this.cacheHit = true;
-            this.cacheSource = switch (kind) {
-                case SEQUENCE_INDEX -> "REQUEST_INDEX";
-                case SEQUENCE_COUNT -> "SEQUENCE_COUNT";
-            };
+            switch (kind) {
+                case SEQUENCE_INDEX: this.cacheSource = "REQUEST_INDEX"; break;
+                case SEQUENCE_COUNT: this.cacheSource = "SEQUENCE_COUNT"; break;
+                case TIME_BUCKET: this.cacheSource = "TIME_BUCKET"; break;
+                default: throw new AssertionError(kind);
+            }
         }
     }
     void recordCachePut(CacheKind kind) {

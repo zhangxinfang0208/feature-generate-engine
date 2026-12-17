@@ -87,6 +87,11 @@ public final class RuntimeTracePrinter {
                         .append(" cacheHit=")
                         .append(state.cacheHit())
                         .append('\n');
+                if (state.cacheStats().containsKey(CacheKind.TIME_BUCKET)) {
+                    builder.append("  timeBucketPositions=").append(state.dedupInputCount())
+                            .append(" timeBucketComputed=").append(state.uniqueInputCount())
+                            .append('\n');
+                }
                 if (state.operatorFailureCount() > 0) {
                     builder.append("  operatorFailureCount=").append(state.operatorFailureCount());
                     EvaluationFailure first = firstLocalFailure(state);

@@ -109,32 +109,7 @@ public final class CalculateDeltaSequenceOperator extends AbstractBuiltinOperato
         // 每个元素都要求是有限数，防止 NaN/Infinity 悄悄传播到后续特征。
         for (int index = 0; index < size; index++) {
             Object element = sequence.get(index);
-            if (element instanceof Map<?, ?>) {
-                // 事件序列不做隐式数值投影：事件元素需先显式投影为数值列后才能参与差值计算。
-                throw new IllegalArgumentException(
-                        "calc_delta_seq requires numeric elements; event sequences are not"
-                                + " supported (no implicit value projection)");
-            }
-            double value = element instanceof Double
-                    ? ((Double) element).doubleValue() : OperatorSupport.asNumber(element).doubleValue();
-            if (!Double.isFinite(value)) {
-                throw new IllegalArgumentException("calc_delta_seq element at index " + index + " must be finite");
-            }
-            double delta = options.direction() == DeltaDirection.BASE_MINUS_ELEMENT
-                    ? base - value
-                    : value - base;
-            double converted = delta / options.divisor();
-            if (options.needCeil()) {
-                converted = Math.ceil(converted);
-                if (converted == 0.0) {
-                    converted = 0.0;
-                }
-            }
-            if (!Double.isFinite(converted)) {
-                throw new IllegalArgumentException(
-                        "calc_delta_seq result at index " + index + " must be finite");
-            }
-            result[index] = converted;
+            result[index] = options.convert(element, base, index);
         }
         return new DeltaValues(result);
     }
@@ -178,7 +153,7 @@ public final class CalculateDeltaSequenceOperator extends AbstractBuiltinOperato
         }
     }
 
-    private static final class DeltaOptions {
+    static final class DeltaOptions {
         private static final DeltaOptions DEFAULTS = new DeltaOptions(
                 DeltaDirection.BASE_MINUS_ELEMENT, 1.0, false);
 
@@ -195,11 +170,11 @@ public final class CalculateDeltaSequenceOperator extends AbstractBuiltinOperato
             this.needCeil = needCeil;
         }
 
-        private static DeltaOptions defaults() {
+        static DeltaOptions defaults() {
             return DEFAULTS;
         }
 
-        private static DeltaOptions from(Object rawConfig) {
+        static DeltaOptions from(Object rawConfig) {
             if (!(rawConfig instanceof Map<?, ?>)) {
                 throw new IllegalArgumentException(
                         "calc_delta_seq config must be an object");
@@ -248,6 +223,35 @@ public final class CalculateDeltaSequenceOperator extends AbstractBuiltinOperato
                 throw new IllegalArgumentException(errorMessage);
             }
             return numeric.compareTo(BigDecimal.ONE) == 0;
+        }
+
+        double convert(Object element, double base, int index) {
+            if (element instanceof Map<?, ?>) {
+                // 事件序列不做隐式数值投影：事件元素需先显式投影为数值列后才能参与差值计算。
+                throw new IllegalArgumentException(
+                        "calc_delta_seq requires numeric elements; event sequences are not"
+                                + " supported (no implicit value projection)");
+            }
+            double value = element instanceof Double
+                    ? ((Double) element).doubleValue() : OperatorSupport.asNumber(element).doubleValue();
+            if (!Double.isFinite(value)) {
+                throw new IllegalArgumentException("calc_delta_seq element at index " + index + " must be finite");
+            }
+            double delta = direction == DeltaDirection.BASE_MINUS_ELEMENT
+                    ? base - value
+                    : value - base;
+            double converted = delta / divisor;
+            if (needCeil) {
+                converted = Math.ceil(converted);
+                if (converted == 0.0) {
+                    converted = 0.0;
+                }
+            }
+            if (!Double.isFinite(converted)) {
+                throw new IllegalArgumentException(
+                        "calc_delta_seq result at index " + index + " must be finite");
+            }
+            return converted;
         }
 
         private DeltaDirection direction() {

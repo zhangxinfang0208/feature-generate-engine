@@ -14,11 +14,13 @@ import com.example.featuredag.operator.OperatorDefinition;
 import com.example.featuredag.operator.OperatorRegistry;
 import com.example.featuredag.physical.rewrite.PhysicalRewrite;
 import com.example.featuredag.physical.rewrite.PhysicalRewriteRegistry;
+import com.example.featuredag.physical.rewrite.SequenceTransform;
 import com.example.featuredag.planning.NodePlanningMetadata;
 import com.example.featuredag.planning.OptimizedLogicalPlan;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -52,7 +54,23 @@ public final class PhysicalPlanner {
     }
 
     public PhysicalPlan plan(OptimizedLogicalPlan optimized, ExecutionEnvironment environment, String planId) {
+        return plan(optimized, environment, planId, Collections.<String, Integer>emptyMap());
+    }
+
+    public PhysicalPlan plan(OptimizedLogicalPlan optimized, ExecutionEnvironment environment, String planId,
+            Map<String, Integer> outputLimits) {
         LogicalDag dag = optimized.dag();
+        Map<String, Integer> terminalLimits = new HashMap<String, Integer>();
+        for (Map.Entry<String, Integer> entry : outputLimits.entrySet()) {
+            if (!dag.featureOutputNodeIds().containsKey(entry.getKey())) continue;
+            FeatureOutputNode output = dag.featureOutput(entry.getKey());
+            // 输出节点和生产者都没有其他消费者时，才允许向下传递最大输出长度。
+            if (output.valueShape() == ValueShape.SEQUENCE && dag.rootNodeIds().contains(output.nodeId())
+                    && optimized.metadata().node(output.nodeId()).referenceCount() == 0
+                    && optimized.metadata().node(output.producerNodeId()).referenceCount() == 1) {
+                terminalLimits.put(output.producerNodeId(), entry.getValue());
+            }
+        }
         // 规则选择只读取逻辑 DAG 与规划元数据，先得到不重叠改写集合，再统一进行 L1→L2 转换（C8）。
         Map<String, PhysicalRewrite> rewrites = rewriteRegistry.select(
                 optimized, environment, operatorRegistry);
@@ -87,6 +105,10 @@ public final class PhysicalPlanner {
                         .map(inputNodeId -> requireSlot(logicalSlots, inputNodeId))
                         .toList();
                 Map<String, Object> config = new LinkedHashMap<>(rewrite.executorConfig());
+                Integer limit = terminalLimits.get(logicalNodeId);
+                if (limit != null && config.get("transform") instanceof SequenceTransform) {
+                    config.put("terminalLimit", limit);
+                }
                 config.put("rewriteRuleId", rewrite.ruleId());
                 physicalNode = new PhysicalNode(
                         "physical:" + sequence + ":specialized",

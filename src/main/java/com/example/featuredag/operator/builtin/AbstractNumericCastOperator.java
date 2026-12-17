@@ -8,6 +8,8 @@ import com.example.featuredag.operator.BatchOperatorResultBuilder;
 import com.example.featuredag.operator.BorrowedArgumentsKernel;
 import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.OperatorInputMetadata;
+import com.example.featuredag.operator.OperatorSemantic;
+import com.example.featuredag.operator.SequenceMatchSemantic;
 import com.example.featuredag.operator.RecoverableBatchOperatorKernel;
 
 import java.util.List;
@@ -18,7 +20,9 @@ abstract class AbstractNumericCastOperator extends AbstractBuiltinOperator
     private final DataType outputType;
 
     AbstractNumericCastOperator(String name, DataType outputType) {
-        super(name, 1, 1, true, true);
+        super(name, 1, 1, true, true,
+                outputType == DataType.BIGINT ? java.util.Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.TO_BIGINT)
+                        : java.util.Collections.<OperatorSemantic>emptyList());
         this.outputType = outputType;
     }
 

@@ -2,6 +2,8 @@ package com.example.featuredag.operator.builtin;
 
 import com.example.featuredag.operator.BorrowedArgumentsKernel;
 import com.example.featuredag.operator.OperatorInputMetadata;
+import com.example.featuredag.operator.OperatorSemantic;
+import com.example.featuredag.operator.SequenceMatchSemantic;
 import com.example.featuredag.operator.OperatorInference;
 
 import java.math.BigDecimal;
@@ -25,7 +27,8 @@ public final class AddOperator extends AbstractBuiltinOperator implements Borrow
             Arrays.asList("value", "addend"));
 
     public AddOperator() {
-        super("add", 2, 2, true, true);
+        super("add", 2, 2, true, true,
+                java.util.Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.ADD));
     }
 
     @Override
@@ -45,8 +48,17 @@ public final class AddOperator extends AbstractBuiltinOperator implements Borrow
     }
 
     private Object evaluateScalars(List<Object> arguments) {
-        Object left = arguments.get(0);
-        Object right = arguments.get(1);
+        return sum(arguments.get(0), arguments.get(1));
+    }
+
+    static Object sum(Object left, Object right) {
+        if (left instanceof Double && OperatorSupport.isLongCarrier(right)) {
+            Double exact = exactSum((Double) left, (Number) right);
+            if (exact != null) return exact;
+        } else if (right instanceof Double && OperatorSupport.isLongCarrier(left)) {
+            Double exact = exactSum((Double) right, (Number) left);
+            if (exact != null) return exact;
+        }
         // C6：仅对可无损表示为 long 的载体走快路径，保持 Long 输出与溢出失败语义。
         if (OperatorSupport.isLongCarrier(left) && OperatorSupport.isLongCarrier(right)) {
             try {
@@ -56,8 +68,17 @@ public final class AddOperator extends AbstractBuiltinOperator implements Borrow
                 // 失败时回到精确路径，保留原有异常类型及完整结果文本；BigInteger 也始终走该路径。
             }
         }
-        BigDecimal sum = OperatorSupport.arithmeticOperand(left, name())
-                .add(OperatorSupport.arithmeticOperand(right, name()));
-        return OperatorSupport.arithmeticCarrier(sum, left, right, name());
+        BigDecimal sum = OperatorSupport.arithmeticOperand(left, "add")
+                .add(OperatorSupport.arithmeticOperand(right, "add"));
+        return OperatorSupport.arithmeticCarrier(sum, left, right, "add");
+    }
+
+    // 两个绝对值不超过 2^52 的整数相加仍精确。先转 long 可将 -0.0 规范为 +0.0。
+    private static Double exactSum(double x, Number y) {
+        long n = y.longValue();
+        if (Math.abs(x) <= 0x1.0p52 && x == (long) x && n >= -(1L << 52) && n <= (1L << 52)) {
+            return Double.valueOf((double) ((long) x + n));
+        }
+        return null;
     }
 }

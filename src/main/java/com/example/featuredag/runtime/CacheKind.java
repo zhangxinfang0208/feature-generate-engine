@@ -3,5 +3,7 @@ package com.example.featuredag.runtime;
 /** 运行时真实发生查找的缓存类别；请求共享 slot 复用不计作缓存命中。 */
 public enum CacheKind {
     SEQUENCE_INDEX,
-    SEQUENCE_COUNT
+    SEQUENCE_COUNT,
+    /** 每组每个分桶节点查询一次位置表。元素级复用见 dedupInputCount / uniqueInputCount。 */
+    TIME_BUCKET
 }

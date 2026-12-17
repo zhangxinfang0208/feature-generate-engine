@@ -108,7 +108,8 @@ public final class HwdspClick365dBusinessCasesTest {
                 List.of("游戏", "游戏", "工具", "资讯", "金融", "阅读"));
         GenerateResult noMatchResult = engine().generate(
                 new OfflineGenerateRequest("hwdsp-one-feature-no-match", noMatch));
-        // 筛选未命中静默输出空序列：dft 不参与（边界语义见 2089bc8）。
+        // 筛选未命中得到空序列；该特征未配置 dft，因此保留为空。配置了 dft 的序列特征
+        // 在默认选项下输出单元素默认值，见 HwdspClick365dFullRegistryTest。
         assertTrue(noMatchResult.featureValues().get(OUTPUT_FEATURE).isEmpty());
 
         Map<String, List<?>> misaligned = sampleRow();

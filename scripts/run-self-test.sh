@@ -21,14 +21,6 @@ if [[ ! "$JAVA_MAJOR" =~ ^[0-9]+$ ]] || (( JAVA_MAJOR < 21 )); then
   exit 1
 fi
 
-case "$(uname -s 2>/dev/null || true)" in
-  MINGW*|MSYS*|CYGWIN*) PATH_SEPARATOR=';' ;;
-  *) PATH_SEPARATOR=':' ;;
-esac
-
-mvn -q -DskipTests test-compile dependency:build-classpath \
-  -Dmdep.outputFile=target/test-classpath.txt
-CP="target/test-classes${PATH_SEPARATOR}target/classes${PATH_SEPARATOR}$(cat target/test-classpath.txt)"
-java -ea -cp "$CP" com.example.featuredag.DagEngineSelfTest
-# 新增 UT（JUnit 4 独立文件）由 surefire 执行；失败时 mvn 非零退出，脚本随之失败。
+# 全部回归用例都是独立的 JUnit 4 文件，由 surefire 执行（含存量自测的入口 LegacySelfTestsTest）。
+# 失败时 mvn 非零退出，脚本随之失败。
 mvn -q test

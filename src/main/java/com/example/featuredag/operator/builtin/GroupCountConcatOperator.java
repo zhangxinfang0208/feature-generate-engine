@@ -1,5 +1,6 @@
 package com.example.featuredag.operator.builtin;
 
+import com.example.featuredag.operator.ComputationGranularity;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.operator.BorrowedArgumentsKernel;
@@ -25,6 +26,10 @@ public final class GroupCountConcatOperator extends AbstractBuiltinOperator impl
     public GroupCountConcatOperator() {
         super("group_count_concat", 1, 2, true, true,
                 java.util.Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.GROUP_COUNT_CONCAT));
+    }
+
+    @Override public ComputationGranularity granularity() {
+        return ComputationGranularity.REDUCE;
     }
 
     @Override

@@ -1,5 +1,7 @@
 package com.example.featuredag.operator.builtin;
 
+import com.example.featuredag.operator.BorrowedArgumentsKernel;
+import com.example.featuredag.operator.ComputationGranularity;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.operator.OperatorSemantic;
 import com.example.featuredag.operator.SequenceMatchSemantic;
@@ -28,7 +30,7 @@ import java.util.RandomAccess;
  * {@code need_ceil} 控制是否对换算结果向上取整。
  */
 public final class CalculateDeltaSequenceOperator extends AbstractBuiltinOperator
-        implements RecoverableBatchOperatorKernel {
+        implements BorrowedArgumentsKernel, RecoverableBatchOperatorKernel {
     private static final String DIRECTION_KEY = "direction";
     private static final String DIVISOR_KEY = "divisor";
     private static final String NEED_CEIL_KEY = "need_ceil";
@@ -36,6 +38,19 @@ public final class CalculateDeltaSequenceOperator extends AbstractBuiltinOperato
     public CalculateDeltaSequenceOperator() {
         super("calc_delta_seq", 2, 3, true, false,
                 Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.DELTA));
+    }
+
+    @Override public ComputationGranularity granularity() {
+        return ComputationGranularity.ELEMENT_WISE;
+    }
+
+    @Override public boolean supportsElementWiseInput(int argument) { return argument == 0; }
+
+    @Override public Object evaluateElement(List<Object> arguments, int index) {
+        DeltaOptions options = arguments.size() == 3
+                ? DeltaOptions.from(arguments.get(2)) : DeltaOptions.defaults();
+        double base = OperatorSupport.finiteDouble(arguments.get(1), "calc_delta_seq base");
+        return options.convert(arguments.get(0), base, index);
     }
 
     @Override

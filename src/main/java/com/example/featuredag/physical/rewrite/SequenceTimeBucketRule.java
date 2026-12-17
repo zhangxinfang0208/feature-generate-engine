@@ -6,16 +6,12 @@ import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.logical.LiteralNode;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.LogicalNode;
-import com.example.featuredag.logical.OperatorNode;
 import com.example.featuredag.operator.OperatorRegistry;
 import com.example.featuredag.operator.SequenceMatchSemantic;
 import com.example.featuredag.operator.builtin.TimeBucketKernel;
 import com.example.featuredag.physical.ExecutionEnvironment;
 import com.example.featuredag.planning.OptimizedLogicalPlan;
 
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
 import java.util.Optional;
 
 /** 只消费独占的切片、时间差、加法、对数、转换。查找和交集仍可供其他特征完整读取。 */
@@ -58,15 +54,11 @@ public final class SequenceTimeBucketRule implements PhysicalRewriteRule {
         LogicalNode upper = input(dag, log, 2);
         if (!number(increment) || !number(base) || !number(upper)) return Optional.empty();
 
-        // 首槽是候选下标；其余输入全是请求内不变的槽，作为不同筛选链共享结果的依据。
-        List<String> external = new ArrayList<String>(Arrays.asList(positions.nodeId(), times.nodeId(),
-                clock.nodeId(), increment.nodeId(), base.nodeId(), upper.nodeId()));
         Object config = null;
         if (arity == 3) {
             LogicalNode options = input(dag, delta, 2);
             if (!(options instanceof LiteralNode) || options.valueShape() != ValueShape.OBJECT) return Optional.empty();
             config = ((LiteralNode) options).value();
-            external.add(options.nodeId());
         }
         TimeBucketKernel kernel;
         try {
@@ -75,10 +67,7 @@ public final class SequenceTimeBucketRule implements PhysicalRewriteRule {
             // 无效常量仍由原路径在求值时按 dft 恢复。
             return Optional.empty();
         }
-        List<String> consumed = Arrays.asList(slice.nodeId(), delta.nodeId(), add.nodeId(), log.nodeId(), id);
-        SequenceTransform.TimeBucket spec = new SequenceTransform.TimeBucket(kernel, (OperatorNode) slice,
-                (OperatorNode) delta, (OperatorNode) add, (OperatorNode) log, (OperatorNode) cast);
-        return Optional.of(spec.rewrite(this, (OperatorNode) cast, consumed, external));
+        return SequenceElementWiseRule.collect(plan, id, operators, this, kernel);
     }
 
     private static boolean matches(OptimizedLogicalPlan plan, OperatorRegistry registry, LogicalNode node,

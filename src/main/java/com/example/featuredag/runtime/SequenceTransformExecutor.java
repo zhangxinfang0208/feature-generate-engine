@@ -3,20 +3,17 @@ package com.example.featuredag.runtime;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.operator.IntersectionMode;
 import com.example.featuredag.operator.PositionIntersection;
-import com.example.featuredag.operator.OperatorSequence;
+import com.example.featuredag.operator.ElementFailure;
+import com.example.featuredag.operator.StringSequence;
 import com.example.featuredag.operator.ProjectionMode;
-import com.example.featuredag.operator.SequenceList;
-import com.example.featuredag.operator.builtin.TimeBucketKernel;
 import com.example.featuredag.operator.builtin.CalculateDeltaSequenceOperator;
-import com.example.featuredag.operator.builtin.AddOperator;
 import com.example.featuredag.operator.builtin.GroupCountConcatOperator;
 import com.example.featuredag.operator.builtin.GroupedZip;
-import com.example.featuredag.operator.builtin.LogBaseOperator;
-import com.example.featuredag.operator.builtin.ToBigintOperator;
 import com.example.featuredag.operator.builtin.SliceByIndicesOperator;
 import com.example.featuredag.operator.builtin.ZipConcatOperator;
 import com.example.featuredag.physical.ExecutionStage;
 import com.example.featuredag.physical.PhysicalNode;
+import com.example.featuredag.physical.rewrite.ElementWisePlan;
 import com.example.featuredag.physical.rewrite.SequenceTransform;
 import com.example.featuredag.physical.rewrite.SequenceTransform.Intersection;
 import com.example.featuredag.physical.rewrite.SequenceTransform.Projection;
@@ -32,16 +29,13 @@ public final class SequenceTransformExecutor implements PhysicalExecutor {
     private final ZipConcatOperator zip = new ZipConcatOperator();
     private final CalculateDeltaSequenceOperator delta = new CalculateDeltaSequenceOperator();
 
-    private final AddOperator add = new AddOperator();
-    private final LogBaseOperator log = new LogBaseOperator();
-    private final ToBigintOperator cast = new ToBigintOperator();
     private final GroupCountConcatOperator groupCount = new GroupCountConcatOperator();
 
     @Override public void validate(PhysicalNode node) {
         Object config = node.executorConfig().get("transform");
         int slots = node.inputSlots().size();
         if (node.logicalValueShape() == ValueShape.SEQUENCE) {
-            if (config instanceof SequenceTransform.TimeBucket && (slots == 6 || slots == 7)
+            if (config instanceof ElementWisePlan && slots == ((ElementWisePlan) config).inputCount()
                     && node.executionStage() == ExecutionStage.CANDIDATE_BATCH) return;
             if (config instanceof SequenceTransform.GroupZip && slots == 2
                     && node.executionStage() == ExecutionStage.REQUEST_SHARED) return;
@@ -113,15 +107,15 @@ public final class SequenceTransformExecutor implements PhysicalExecutor {
         private final List<Object> args;
         private final List<Object> sliceArgs;
         private final int limit;
-        private final TimeBucketRows buckets;
+        private final ElementWiseRows elements;
         private final List<String> zipColumns;
         private String operator;
 
         RowEvaluator(SequenceTransform transform, ValueHandle[] inputs, PhysicalNode node,
                 ExecutionContext context, RuntimeNodeState state) {
             this.limit = (Integer) node.executorConfig().getOrDefault("terminalLimit", Integer.MAX_VALUE);
-            this.buckets = transform instanceof SequenceTransform.TimeBucket
-                    ? new TimeBucketRows(node, context, state, ((SequenceTransform.TimeBucket) transform).kernel()) : null;
+            this.elements = transform instanceof ElementWisePlan
+                    ? new ElementWiseRows(node, context, state, (ElementWisePlan) transform) : null;
             this.zipColumns = sharedZipColumns(transform, inputs, node);
             this.transform = transform;
             this.inputs = inputs;
@@ -143,7 +137,7 @@ public final class SequenceTransformExecutor implements PhysicalExecutor {
             if (transform instanceof Intersection) {
                 return PositionIntersection.merge(values[0], values[1], ((Intersection) transform).mode());
             }
-            if (buckets != null) return timeBucket(group, (SequenceTransform.TimeBucket) transform);
+            if (elements != null) return elementWise(group, (ElementWisePlan) transform);
             if (transform instanceof SequenceTransform.GroupZip) {
                 operator = ((SequenceTransform.GroupZip) transform).zip();
                 List<String> result = GroupedZip.tryEvaluate(values[0], values[1], limit);
@@ -170,9 +164,9 @@ public final class SequenceTransformExecutor implements PhysicalExecutor {
             switch (projection.mode()) {
                 case DELTA: return delta.evaluate(args);
                 case ZIP:
-                    if (zipColumns != null && args.get(2) instanceof TimeBucketRows.Selection) {
-                        TimeBucketRows.Selection selection = (TimeBucketRows.Selection) args.get(2);
-                        List<String> result = selection.zip(zipColumns, values[1],
+                    if (zipColumns != null && args.get(2) instanceof ElementWiseCache.Selection) {
+                        ElementWiseCache.Selection selection = (ElementWiseCache.Selection) args.get(2);
+                        List<String> result = zipSelected(selection, zipColumns, values[1],
                                 (List<?>) args.get(0), (List<?>) args.get(1), limit);
                         if (result != null) return result;
                     }
@@ -181,30 +175,39 @@ public final class SequenceTransformExecutor implements PhysicalExecutor {
             }
         }
 
-        private Object timeBucket(int group, SequenceTransform.TimeBucket spec) {
-            operator = spec.stage(0);
+        private Object elementWise(int group, ElementWisePlan spec) {
+            operator = spec.operatorAt(0);
             List<?> selected = (List<?>) slice.evaluate(Arrays.asList(values[1], values[0]));
-            operator = spec.stage(1);
-            if (values[0] instanceof List<?> && values[1] instanceof List<?>
-                    && (!(values[0] instanceof OperatorSequence) || values[0] instanceof SequenceList<?>)) {
-                Object output = buckets.select(group, (List<?>) values[1], (List<?>) values[0], selected, values[2]);
-                if (output instanceof TimeBucketKernel.Failure) {
-                    TimeBucketKernel.Failure error = (TimeBucketKernel.Failure) output;
-                    operator = spec.stage(error.stage());
-                    throw error.cause();
-                }
-                return output;
+            operator = spec.operatorAt(1);
+            Object output = elements.select(group, values, selected);
+            if (output instanceof ElementFailure) {
+                ElementFailure error = (ElementFailure) output;
+                operator = spec.operatorAt(error.stage());
+                throw error.cause();
             }
-            // 外部双协议视图的 elementAt 可能与 get 不同，沿用原算子。
-            Object deltas = delta.evaluate(values.length == 7 ? Arrays.asList(selected, values[2], values[6])
-                    : Arrays.asList(selected, values[2]));
-            operator = spec.stage(2);
-            Object adjusted = add.evaluate(Arrays.asList(deltas, values[3]));
-            operator = spec.stage(3);
-            Object logged = log.evaluate(Arrays.asList(adjusted, values[4], values[5]));
-            operator = spec.stage(4);
-            return cast.evaluate(Collections.singletonList(logged));
+            return output;
         }
+    }
+
+    /** 仅用于两列共享字符串和分桶使用同一组下标的默认 ZIP。尾部仍需验证，不能掩盖非法元素。 */
+    private static List<String> zipSelected(ElementWiseCache.Selection selection, List<String> columns,
+            Object positions, List<?> first, List<?> second, int limit) {
+        int size = selection.size();
+        if (selection.kind() != CacheKind.TIME_BUCKET || !selection.uses(positions)
+                || first.size() != size || second.size() != size) return null;
+        for (int i = 0; i < size; i++) {
+            Object a = first.get(i);
+            Object b = second.get(i);
+            if ((a != null && !(a instanceof String)) || (b != null && !(b instanceof String))) return null;
+        }
+        String[] memo = selection.stringsFor(columns);
+        return new StringSequence(Math.min(size, limit), i -> {
+            int pos = selection.position(i);
+            if (memo != null && memo[pos] != null) return memo[pos];
+            String result = first.get(i) + "#" + second.get(i) + "#" + ((Long) selection.get(i)).longValue();
+            if (memo != null) memo[pos] = result;
+            return result;
+        });
     }
 
     private static List<String> sharedZipColumns(SequenceTransform transform, ValueHandle[] inputs, PhysicalNode node) {

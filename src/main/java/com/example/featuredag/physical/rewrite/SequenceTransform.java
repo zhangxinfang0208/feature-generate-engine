@@ -3,7 +3,6 @@ package com.example.featuredag.physical.rewrite;
 import com.example.featuredag.definition.EntityScope;
 import com.example.featuredag.logical.OperatorNode;
 import com.example.featuredag.operator.IntersectionMode;
-import com.example.featuredag.operator.builtin.TimeBucketKernel;
 import com.example.featuredag.operator.ProjectionMode;
 import com.example.featuredag.physical.CachePolicy;
 import com.example.featuredag.physical.ExecutionMode;
@@ -20,22 +19,6 @@ public interface SequenceTransform {
     String EXECUTOR_ID = "sequence-transform";
 
     String operator();
-
-    final class TimeBucket implements SequenceTransform {
-        private final TimeBucketKernel kernel;
-        private final List<String> operators;
-
-        TimeBucket(TimeBucketKernel kernel, OperatorNode... stages) {
-            this.kernel = kernel;
-            List<String> names = new ArrayList<String>();
-            for (OperatorNode stage : stages) names.add(stage.operatorName());
-            this.operators = Collections.unmodifiableList(names);
-        }
-        public TimeBucketKernel kernel() { return kernel; }
-        public String stage(int index) { return operators.get(index); }
-        @Override public String operator() { return operators.get(operators.size() - 1); }
-        @Override public String toString() { return "TimeBucket" + operators; }
-    }
 
     final class GroupZip implements SequenceTransform {
         private final String group;

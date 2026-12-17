@@ -1,11 +1,12 @@
 package com.example.featuredag.operator.builtin;
 
 import com.example.featuredag.definition.DataType;
+import com.example.featuredag.operator.BorrowedArgumentsKernel;
+import com.example.featuredag.operator.ComputationGranularity;
 import com.example.featuredag.operator.OperatorInputMetadata;
 import com.example.featuredag.operator.OperatorSemantic;
 import com.example.featuredag.operator.SequenceMatchSemantic;
 import com.example.featuredag.definition.ValueShape;
-import com.example.featuredag.operator.BorrowedArgumentsKernel;
 import com.example.featuredag.operator.OperatorInference;
 
 import java.util.List;
@@ -22,6 +23,10 @@ public final class LogBaseOperator extends AbstractBuiltinOperator implements Bo
     public LogBaseOperator() {
         super("log_base", 3, 3, true, true,
                 java.util.Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.LOG_BASE));
+    }
+
+    @Override public ComputationGranularity granularity() {
+        return ComputationGranularity.ELEMENT_WISE;
     }
 
     @Override
@@ -45,13 +50,26 @@ public final class LogBaseOperator extends AbstractBuiltinOperator implements Bo
 
     @Override
     public Object evaluate(List<Object> arguments) {
-        double upbound = OperatorSupport.finiteDouble(
-                arguments.get(2), "log_base upbound");
-        validateUpbound(upbound);
+        double upbound = upbound(arguments);
         return OperatorSupport.evaluateElementWise(
                 arguments.subList(0, 2),
                 name(),
                 values -> evaluateValues(values.get(0), values.get(1), upbound));
+    }
+
+    private static double upbound(List<Object> arguments) {
+        double upbound = OperatorSupport.finiteDouble(arguments.get(2), "log_base upbound");
+        validateUpbound(upbound);
+        return upbound;
+    }
+
+    @Override public Object evaluateElement(List<Object> arguments, int index) {
+        double upbound = upbound(arguments);
+        try {
+            return evaluateValues(arguments.get(0), arguments.get(1), upbound);
+        } catch (RuntimeException error) {
+            throw OperatorSupport.elementFailure(name(), index, error);
+        }
     }
 
     private static double evaluateValues(Object rawValue, Object rawBase, double upbound) {

@@ -1,5 +1,7 @@
 package com.example.featuredag.operator.builtin;
 
+import com.example.featuredag.operator.ElementFailure;
+
 /** 编译期固定常量。复用各算子的数值规则，动态基准时间与历史值仅在执行期间传入。 */
 public final class TimeBucketKernel {
     private final CalculateDeltaSequenceOperator.DeltaOptions options;
@@ -34,22 +36,7 @@ public final class TimeBucketKernel {
             stage = 4;
             return Long.valueOf(OperatorSupport.truncatedLong(log, "to_bigint"));
         } catch (IllegalArgumentException error) {
-            return new Failure(stage, index, error);
+            return new ElementFailure(stage, stage == 1 ? index : -1, error);
         }
-    }
-
-    public static final class Failure {
-        private final int stage;
-        private final int index;
-        private final IllegalArgumentException cause;
-
-        private Failure(int stage, int index, IllegalArgumentException cause) {
-            this.stage = stage;
-            this.index = index;
-            this.cause = cause;
-        }
-        public int stage() { return stage; }
-        public IllegalArgumentException cause() { return cause; }
-        public boolean needsLocalIndex(int local) { return stage == 1 && index != local; }
     }
 }

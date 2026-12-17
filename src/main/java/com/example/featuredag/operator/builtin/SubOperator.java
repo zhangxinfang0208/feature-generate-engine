@@ -1,7 +1,6 @@
 package com.example.featuredag.operator.builtin;
 
 import com.example.featuredag.operator.OperatorInputMetadata;
-import com.example.featuredag.operator.BorrowedArgumentsKernel;
 import com.example.featuredag.operator.OperatorInference;
 
 import java.math.BigDecimal;
@@ -20,12 +19,12 @@ import java.util.List;
  * 中间量，key 分配与查找开销反噬（成本模型见 AGENTS.md），
  * 由 SingleLoopBatchOperatorKernel 逐行适配，结果与 Single 完全一致。
  */
-public final class SubOperator extends AbstractBuiltinOperator implements BorrowedArgumentsKernel {
+public final class SubOperator extends AbstractElementWiseOperator {
     private static final List<String> PARAMETER_NAMES = Collections.unmodifiableList(
             Arrays.asList("value", "margin"));
 
     public SubOperator() {
-        super("sub", 2, 2, true, true);
+        super("sub", 2);
     }
 
     @Override
@@ -44,7 +43,7 @@ public final class SubOperator extends AbstractBuiltinOperator implements Borrow
         return OperatorSupport.evaluateElementWise(arguments, name(), this::evaluateScalars);
     }
 
-    private Object evaluateScalars(List<Object> arguments) {
+    @Override Object evaluateScalars(List<Object> arguments) {
         Object left = arguments.get(0);
         Object right = arguments.get(1);
         BigDecimal difference = OperatorSupport.arithmeticOperand(left, name())

@@ -2,6 +2,8 @@
 
 通过 `InitOptions.builder().environment(ExecutionEnvironment.ONLINE).fusionEnabled(true)` 装配标准融合规则。已显式指定融合扩展时，扩展清单需要包含 `SequenceTransformFusion`。旧的 `onlineSequenceFusion(true)` 仅开启匹配类融合。配置表达式、字段类型、缺失策略和时间单位保持原样。
 
+时间分桶使用与[通用逐元素复用](../architecture/operator-optimization-extension.md#75-在线逐元素复用)相同的 `ElementWisePlan`、`ElementWiseRows` 和 `ElementWiseCache`。专用 `TimeBucketKernel` 负责常量预计算和数值快路径。原 `TimeBucketRows` 已移除。原规则名、分桶指标和 ZIP 优化保持不变。
+
 ## 如何共享
 
 规则 `sequence-time-bucket` 按注册的算子语义识别下列模式。历史时间列与时钟在请求组内不随 ITEM 变化，筛选条件可以随 ITEM 变化。增量、底数和上限为数值常量，差值选项可省略或使用对象字面量。下标来自等值查找或两个查找结果的有序交集。共享的逻辑中间节点保留原有消费者。
@@ -12,7 +14,7 @@ to_bigint(log_base(add(calc_delta_seq(slice_by_indices(times, positions),
 ```
 
 1. 下标在融合外计算，供切片、计数、交集和其他特征复用。切片先完成下标校验。
-2. 在当前 ExecutionContext 的 RuntimeCache 内，用请求组号、时间序列槽、时钟槽、加数槽、底数槽、上限槽、可选差值配置槽组成键。筛选条件不同也可以共用同一张表。不同组、不同执行、不同槽互相隔离。
+2. 在当前 ExecutionContext 的 RuntimeCache 内，用请求组号、缓存类别、计算链签名、时间序列槽、时钟槽、加数槽、底数槽、上限槽、可选差值配置槽组成键。筛选条件不同也可以共用同一张表。不同组、不同执行、不同槽互相隔离。
 3. 命中位置才建表。长度至多 4096 的序列用数组直接寻址，更长的序列用稀疏映射，避免少量命中就分配整列缓存。4096 是内部存储选择阈值，和特征的输出上限无关。
 4. 每个位置记录 Long 或失败阶段及原因。新候选按自身命中顺序读取，错误按算子阶段优先、阶段内按切片顺序选择。某个非法时间在不同切片里的下标变动时，仅重查该元素的报错位置。每行保留自己的失败位置与回退，未选中该位置的候选不受影响。
 5. 对两列共享字符串和时间桶使用同一下标的默认 ZIP，按两个字符串输入槽和历史位置复用字符串。超过 4096 的序列跳过字符串缓存。只对独占的最终输出限制字符串生成长度，完整检查下标、时间与尾部类型。原始值追踪或下游仍需读取时保留完整序列。

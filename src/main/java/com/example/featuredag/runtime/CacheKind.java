@@ -5,5 +5,7 @@ public enum CacheKind {
     SEQUENCE_INDEX,
     SEQUENCE_COUNT,
     /** 每组每个分桶节点查询一次位置表。元素级复用见 dedupInputCount / uniqueInputCount。 */
-    TIME_BUCKET
+    TIME_BUCKET,
+    /** 通用逐元素链与时间分桶共享存储实现，独立记录观测统计。 */
+    ELEMENT_WISE
 }

@@ -19,7 +19,8 @@ public class SequenceTransformModeTest {
         List<PhysicalRewriteRule> rules = new SequenceTransformFusion().rules();
         Map<String, PhysicalRewriteRule> byId = rules.stream()
                 .collect(Collectors.toMap(PhysicalRewriteRule::ruleId, rule -> rule));
-        assertEquals(6, byId.size());
+        assertEquals(7, byId.size());
+        assertRule(byId, "sequence-element-wise", SequenceElementWiseRule.class, 175);
         assertRule(byId, "sequence-time-bucket", SequenceTimeBucketRule.class, 200);
         assertRule(byId, "group-count-zip", GroupCountZipRule.class, 185);
         assertRule(byId, "position-intersection-count", PositionIntersectionCountRule.class, 190);

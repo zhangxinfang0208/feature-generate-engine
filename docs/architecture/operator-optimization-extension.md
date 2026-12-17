@@ -301,6 +301,40 @@ keyDomain + concrete SequenceValue + normalizedKey
 真实缓存访问必须通过 `ExecutionContext.runtimeCache()` 完成，以统一记录 lookup/hit/miss/put；运行时观测
 契约见 `runtime-observability.md`。
 
+### 7.5 在线逐元素复用
+
+开启 `fusionEnabled(true)`，显式装配时包含 `SequenceTransformFusion`。例如下面两个输出使用相同的计算链，筛选下标不同。
+
+```
+to_bigint(div(mul(add(slice_by_indices(xs,a),1),factor),2))
+to_bigint(div(mul(add(slice_by_indices(xs,b),1),factor),2))
+```
+
+若 `xs` 为 USER 序列，`factor` 为 SCENE 标量，`a` 和 `b` 为 ITEM 的 INT 序列，则每组内相同历史位置可共享。下标为 `[2,0,2]` 和 `[1,2]` 时，两条链按原顺序输出 5 个值，仅首次填充 3 个位置。最终节点仍在 `CANDIDATE_BATCH`。既有的共享槽和 canonical 去重继续生效。
+
+**如何接入新算子**
+
+1. 实现并注册 `OperatorDefinition`，保证单行与批量等价。只有确定且无副作用的算子可以启用。输入和输出须等长、顺序一致，每个结果只依赖该位置的值和共享参数。结果必须能安全地被多个候选共享。
+2. 若原有 `evaluate` 已支持等价的标量广播，增加以下声明即可。完整自定义算子示例见 `ElementWiseReuseTest.Square`。
+
+```java
+@Override public ComputationGranularity granularity() {
+    return ComputationGranularity.ELEMENT_WISE;
+}
+```
+
+3. 只能接受序列或需要特定异常格式的算子还要实现 `evaluateElement(arguments, index)`。唯一的序列输入已替换成单个元素，其他参数保持原序。下标只用于诊断。若只有特定端口允许序列，覆盖 `supportsElementWiseInput`，例如 `calc_delta_seq` 只允许第 0 个参数。空切片仍调用原来的序列逻辑，每组每节点只做一次空结果校验。
+4. 默认 `GENERAL` 保持原路径。切片同时声明 `GATHER` 和 `SLICE` 语义。聚合、依赖相邻元素或整段序列的操作不能声明逐元素能力。只声明 `REDUCE` 不会触发改写。
+
+**规划与执行**
+
+- `SequenceElementWiseRule` 从输出沿唯一一个依赖 ITEM 的序列输入回溯。其余参数只能是组内共享标量或对象字面量。切片的原始序列不依赖 ITEM，下标是依赖 ITEM 的 INT 序列。事件序列、具名输出边界和多消费者中间节点不会被吞掉。无法合并完整链时，仍可能合并安全的前缀。
+- 支持 `add`、`sub`、`mul`、`div`、`log_base`、`to_int`、`to_bigint` 和 `calc_delta_seq`。判定依据是算子能力。通用规则优先级为 175，[时间分桶](../performance/time-bucket.md) 保留 200 的专用内核，原切片与时间差融合保留 170 的回退路径。
+- `ElementWisePlan` 保存执行顺序、参数端口和类型。`ElementWiseRows` 在本次调用中绑定组内参数，独占可变缓冲区。`ElementWiseCache` 通过 `RuntimeCache` 查表，键包含组号、类别、具体序列和共享参数的槽、按顺序排列的算子名、参数个数、序列端口及输出类型。只排除下标槽。同一公式的不同筛选可共享表，参数交换、配置变化和不同视图各自隔离。
+- 只保存整条链在该位置的最终结果。缓存不跨请求，序列长度不超过 4096 时用数组，更长时用稀疏映射。区分尚未计算、合法 null 和失败标记。校验全部切片下标，按阶段和当前切片内顺序选择第一个错误。若下标变化影响错误文本，仅重算该坏元素定位错误。各候选仍独立应用 dft。零命中不建位置表。
+- 用 `describePhysicalPlan()` 查找 `rewriteRuleId=sequence-element-wise`。启用追踪后，`elementPositions` 是实际访问的位置数，`elementComputed` 是首次填充数，包含失败标记，不含重定位错误的重算。分桶保留原指标。`cacheHit` 仅表示本节点找到了已有位置表，并不代表每一个位置都已计算。
+- `fusionEnabled(false)` 关闭整个融合扩展。离线不启用此规则。构建使用 JDK 21，新增接口方法均有默认实现，已有算子无须修改。
+
 ## 8. 新增优化的标准流程
 
 1. 为算子实现正确的推断和普通 Runtime evaluator；普通路径必须先可执行。
@@ -327,7 +361,7 @@ keyDomain + concrete SequenceValue + normalizedKey
 - 缺失 executor 或 Provider 时 fail-fast；
 - 确定性算子去重，非确定性算子不缓存；
 - 逻辑输出与未优化普通执行路径一致。
-- 恢复路径下通用与融合执行的失败隔离范围一致，且失败结果不进入缓存。
+- 恢复路径下通用与融合执行的失败隔离范围一致。不得复用候选的失败结果或默认值。逐元素复用仅记录确定性的失败阶段与原因，按当前候选重新定位。
 
 ## 10. 禁止事项
 

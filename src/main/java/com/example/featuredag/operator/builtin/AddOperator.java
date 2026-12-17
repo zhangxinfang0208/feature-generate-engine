@@ -1,6 +1,5 @@
 package com.example.featuredag.operator.builtin;
 
-import com.example.featuredag.operator.BorrowedArgumentsKernel;
 import com.example.featuredag.operator.OperatorInputMetadata;
 import com.example.featuredag.operator.OperatorSemantic;
 import com.example.featuredag.operator.SequenceMatchSemantic;
@@ -22,12 +21,12 @@ import java.util.List;
  * 中间量，key 分配与查找开销反噬（成本模型见 AGENTS.md），
  * 由 SingleLoopBatchOperatorKernel 逐行适配，结果与 Single 完全一致。
  */
-public final class AddOperator extends AbstractBuiltinOperator implements BorrowedArgumentsKernel {
+public final class AddOperator extends AbstractElementWiseOperator {
     private static final List<String> PARAMETER_NAMES = Collections.unmodifiableList(
             Arrays.asList("value", "addend"));
 
     public AddOperator() {
-        super("add", 2, 2, true, true,
+        super("add", 2,
                 java.util.Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.ADD));
     }
 
@@ -47,7 +46,7 @@ public final class AddOperator extends AbstractBuiltinOperator implements Borrow
         return OperatorSupport.evaluateElementWise(arguments, name(), this::evaluateScalars);
     }
 
-    private Object evaluateScalars(List<Object> arguments) {
+    @Override Object evaluateScalars(List<Object> arguments) {
         return sum(arguments.get(0), arguments.get(1));
     }
 

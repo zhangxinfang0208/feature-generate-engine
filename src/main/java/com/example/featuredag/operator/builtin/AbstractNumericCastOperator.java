@@ -5,7 +5,6 @@ import com.example.featuredag.operator.BatchColumn;
 import com.example.featuredag.operator.BatchOperatorCall;
 import com.example.featuredag.operator.BatchOperatorResult;
 import com.example.featuredag.operator.BatchOperatorResultBuilder;
-import com.example.featuredag.operator.BorrowedArgumentsKernel;
 import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.OperatorInputMetadata;
 import com.example.featuredag.operator.OperatorSemantic;
@@ -15,12 +14,12 @@ import com.example.featuredag.operator.RecoverableBatchOperatorKernel;
 import java.util.List;
 
 /** 单参数数值转换直接读输入列，单行与批量复用元素转换及失败语义。 */
-abstract class AbstractNumericCastOperator extends AbstractBuiltinOperator
-        implements BorrowedArgumentsKernel, RecoverableBatchOperatorKernel {
+abstract class AbstractNumericCastOperator extends AbstractElementWiseOperator
+        implements RecoverableBatchOperatorKernel {
     private final DataType outputType;
 
     AbstractNumericCastOperator(String name, DataType outputType) {
-        super(name, 1, 1, true, true,
+        super(name, 1,
                 outputType == DataType.BIGINT ? java.util.Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.TO_BIGINT)
                         : java.util.Collections.<OperatorSemantic>emptyList());
         this.outputType = outputType;
@@ -32,6 +31,10 @@ abstract class AbstractNumericCastOperator extends AbstractBuiltinOperator
     }
 
     abstract Number castElement(Object value);
+
+    @Override final Object evaluateScalars(List<Object> arguments) {
+        return castElement(arguments.get(0));
+    }
 
     private Object castValue(Object value) {
         return OperatorSupport.isSequence(value)

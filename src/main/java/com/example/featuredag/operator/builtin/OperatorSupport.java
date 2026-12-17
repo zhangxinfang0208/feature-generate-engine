@@ -224,6 +224,11 @@ final class OperatorSupport {
         return value instanceof OperatorSequence || value instanceof List<?>;
     }
 
+    static IllegalArgumentException elementFailure(String operator, int index, RuntimeException error) {
+        return new IllegalArgumentException(
+                operator + " failed at sequence index " + index + ": " + error.getMessage(), error);
+    }
+
     static Object evaluateElementWise(
             List<Object> arguments,
             String operator,
@@ -266,10 +271,7 @@ final class OperatorSupport {
                 }
                 result.add(scalarEvaluator.apply(scalarArguments));
             } catch (RuntimeException error) {
-                throw new IllegalArgumentException(
-                        operator + " failed at sequence index " + sequenceIndex
-                                + ": " + error.getMessage(),
-                        error);
+                throw elementFailure(operator, sequenceIndex, error);
             }
         }
         return freezeOwnedList(result);
@@ -286,10 +288,7 @@ final class OperatorSupport {
             try {
                 result.add(converter.apply(element));
             } catch (RuntimeException error) {
-                throw new IllegalArgumentException(
-                        operator + " failed at sequence index " + index
-                                + ": " + error.getMessage(),
-                        error);
+                throw elementFailure(operator, index, error);
             }
         }
         return freezeOwnedList(result);

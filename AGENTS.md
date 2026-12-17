@@ -27,9 +27,9 @@
 
 按改动风险选择验证。纯文档改动核对引用、命令和差异即可。
 
-- 新增单测写在 `src/test/java` 下独立的 JUnit 4 `*Test.java` 中，保留冻结的 `DagEngineSelfTest.java`。例如，改动融合开关可运行 `mvn -Dtest=FusionSwitchTest test`。
+- 新增单测写在 `src/test/java` 下独立的 JUnit 4 `*Test.java` 中。例如，改动融合开关可运行 `mvn -Dtest=FusionSwitchTest test`。
 - 改动算子语义、规划规则、融合执行器或特征输出边界后，运行 `mvn -Dtest=EndToEndRegressionTest test`。该套件位于 `src/test/java/com/example/featuredag/e2e/`，用不依赖引擎的参考实现对拍在线行式、列式、分组批和离线单行、批的全部输出，并固定每个特征上游命中的融合规则。新增规则或改变路由时同步更新 `EndToEndReference` 的目录。
-- Java 或构建改动提交前运行 `bash scripts/run-self-test.sh`。脚本先用 `java -ea` 执行存量自测，再执行 `mvn test`。若前段失败，单独运行相关 JUnit 测试，核对基线并说明未通过的部分。
+- Java 或构建改动提交前运行 `bash scripts/run-self-test.sh`。脚本检查 JDK 版本后执行 `mvn test`，覆盖全部 JUnit 4 用例；存量自测由 `LegacySelfTestsTest` 带动。
 - 设计或修改性能用例时遵循[性能用例规范](docs/performance/benchmark-contract.md)。先写清目标路径和预期工作量，在计时外核对结果、实际分支、调用次数与处理元素数。路径未命中、计数不符或关键对照缺失时，修正用例后再给出该场景的性能结论。
 - 序列场景分别控制过滤后命中数、具名输出数和去重后实际执行的表达式数。覆盖共享与独立计算、相同总量不同分布、零命中与缺失、热点类型与回退路径。参考[多特征拼接用例](docs/performance/zip-fanout.md)。
 - 用相同环境和输入做前后对照。每个场景报告样本数、P50/P95/P99、CPU 和分配量。注明尾部样本不足、分轮方向不一致和未验证的线上条件。单线程结果只说明所测入口。

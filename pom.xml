@@ -49,8 +49,8 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.5.2</version>
                 <configuration>
-                    <!-- 存量自测（DagEngineSelfTest 等）没有 JUnit 方法，由 run-self-test.sh
-                         以 java -ea 显式运行，不从 surefire 排除则会被判为无测试失败。 -->
+                    <!-- 存量自测（ModelFeatureSetInitialOperatorsSelfTest、FeatureValueCodecSelfTest）没有
+                         JUnit 方法，由 LegacySelfTestsTest 调用；不从 surefire 排除则会被判为无测试失败。 -->
                     <excludes>
                         <exclude>**/*SelfTest.java</exclude>
                     </excludes>

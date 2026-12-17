@@ -6,6 +6,7 @@ import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.logical.LiteralNode;
 import com.example.featuredag.logical.LogicalNode;
 import com.example.featuredag.logical.OperatorNode;
+import com.example.featuredag.operator.ArgumentRole;
 import com.example.featuredag.operator.ComputationGranularity;
 import com.example.featuredag.operator.OperatorDefinition;
 import com.example.featuredag.operator.OperatorRegistry;
@@ -30,6 +31,7 @@ public final class SequenceElementWiseRule implements PhysicalRewriteRule {
         return collect(plan, id, operators, this, null);
     }
 
+    @SuppressWarnings("deprecation") // 兼容仍覆盖 supportsElementWiseInput 的外部扩展。
     static Optional<PhysicalRewrite> collect(OptimizedLogicalPlan plan, String id,
             OperatorRegistry operators, PhysicalRewriteRule rule, TimeBucketKernel fastPath) {
         LogicalNode root = plan.dag().node(id);
@@ -69,7 +71,7 @@ public final class SequenceElementWiseRule implements PhysicalRewriteRule {
                 return Optional.of(spec.rewrite(rule, (OperatorNode) root, consumed, inputs));
             }
             if (definition.granularity() != ComputationGranularity.ELEMENT_WISE) break;
-            int sequence = sequenceArgument(plan, op);
+            int sequence = sequenceArgument(plan, op, definition);
             if (sequence < 0 || !definition.supportsElementWiseInput(sequence)) break;
             stages.add(new ElementWisePlan.Stage(definition, op.outputType(), sequence, op.inputs().size()));
             current = input(plan, op, sequence);
@@ -77,12 +79,20 @@ public final class SequenceElementWiseRule implements PhysicalRewriteRule {
         return Optional.empty();
     }
 
-    private static int sequenceArgument(OptimizedLogicalPlan plan, OperatorNode op) {
+    private static int sequenceArgument(OptimizedLogicalPlan plan, OperatorNode op, OperatorDefinition definition) {
         int sequence = -1;
         for (int i = 0; i < op.inputs().size(); i++) {
             LogicalNode arg = input(plan, op, i);
             if (arg.valueShape() == ValueShape.SEQUENCE) {
-                if (sequence >= 0 || !arg.entityScopes().contains(EntityScope.ITEM)) return -1;
+                if (arg.outputType() == DataType.EVENT_SEQUENCE) return -1;
+                ArgumentRole role = definition.argumentRole(i);
+                if (role == ArgumentRole.SHARED) {
+                    // 共享序列整体参与键，不能展开、丢弃或跨 ITEM 借用。
+                    if (arg.entityScopes().contains(EntityScope.ITEM)) return -1;
+                    continue;
+                }
+                if (role != ArgumentRole.ELEMENT || sequence >= 0
+                        || !arg.entityScopes().contains(EntityScope.ITEM)) return -1;
                 sequence = i;
             } else if (arg.entityScopes().contains(EntityScope.ITEM)
                     || (arg.valueShape() != ValueShape.SCALAR

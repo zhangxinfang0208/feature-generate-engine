@@ -2,18 +2,21 @@ package com.example.featuredag.operator.builtin;
 
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.ValueShape;
-import com.example.featuredag.operator.BorrowedArgumentsKernel;
+import com.example.featuredag.operator.ArgumentRole;
 import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.OperatorInputMetadata;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
 /** 将第二个序列的首元素广播到第一个序列，并逐元素拼接为字符串序列。 */
-public final class ListConcatOperator extends AbstractBuiltinOperator implements BorrowedArgumentsKernel {
+public final class ListConcatOperator extends AbstractElementWiseOperator<String> {
     public ListConcatOperator() {
-        super("list_concat", 2, 3, true, true);
+        super("list_concat", 2, 3);
+    }
+
+    @Override public ArgumentRole argumentRole(int argument) {
+        return argument == 0 ? ArgumentRole.ELEMENT : ArgumentRole.SHARED;
     }
 
     @Override
@@ -37,9 +40,7 @@ public final class ListConcatOperator extends AbstractBuiltinOperator implements
         return OperatorSupport.fixedInference(inputs, DataType.STRING, ValueShape.SEQUENCE);
     }
 
-    @Override
-    public Object evaluate(List<Object> arguments) {
-        Object sequence = arguments.get(0);
+    @Override protected String prepare(List<Object> arguments) {
         Object suffixSequence = arguments.get(1);
         String delimiter = "#";
         if (arguments.size() == 3) {
@@ -63,17 +64,26 @@ public final class ListConcatOperator extends AbstractBuiltinOperator implements
             throw new IllegalArgumentException(
                     "list_concat does not support event suffix element");
         }
-        int size = OperatorSupport.sequenceSize(sequence, name(), "sequence");
-        List<String> result = new ArrayList<String>(size);
-        for (int index = 0; index < size; index++) {
-            Object element = OperatorSupport.sequenceElementAt(
-                    sequence, index, name(), "sequence");
-            if (element instanceof Map<?, ?>) {
-                throw new IllegalArgumentException(
-                        "list_concat does not support event element at index " + index);
-            }
-            result.add(String.valueOf(element) + delimiter + String.valueOf(suffix));
+        return delimiter + String.valueOf(suffix);
+    }
+
+    @Override protected Object evaluatePrepared(List<Object> arguments, String suffix) {
+        // 普通调用仍要求第一个参数为序列，不接受标量广播到该端口。
+        if (!OperatorSupport.isSequence(arguments.get(0))) {
+            OperatorSupport.sequenceSize(arguments.get(0), name(), "sequence");
         }
-        return OperatorSupport.freezeOwnedList(result);
+        return super.evaluatePrepared(arguments, suffix);
+    }
+
+    @Override protected Object compute(List<Object> arguments, String suffix, int index) {
+        Object element = arguments.get(0);
+        if (element instanceof Map<?, ?>) {
+            throw new IllegalArgumentException("list_concat does not support event element at index " + index);
+        }
+        return String.valueOf(element) + suffix;
+    }
+
+    @Override protected RuntimeException elementError(int index, RuntimeException error) {
+        return error;
     }
 }

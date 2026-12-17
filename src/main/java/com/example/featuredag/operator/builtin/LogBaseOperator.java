@@ -1,8 +1,7 @@
 package com.example.featuredag.operator.builtin;
 
 import com.example.featuredag.definition.DataType;
-import com.example.featuredag.operator.BorrowedArgumentsKernel;
-import com.example.featuredag.operator.ComputationGranularity;
+import com.example.featuredag.operator.ArgumentRole;
 import com.example.featuredag.operator.OperatorInputMetadata;
 import com.example.featuredag.operator.OperatorSemantic;
 import com.example.featuredag.operator.SequenceMatchSemantic;
@@ -19,14 +18,14 @@ import java.util.List;
  * 每行仍需对 value 做 Math.log，复用收益不足以覆盖批开销（实测 batch 劣化约 0.1x），
  * 由 SingleLoopBatchOperatorKernel 逐行适配，结果与 Single 完全一致。
  */
-public final class LogBaseOperator extends AbstractBuiltinOperator implements BorrowedArgumentsKernel {
+public final class LogBaseOperator extends AbstractElementWiseOperator<LogBaseOperator.Parameters> {
     public LogBaseOperator() {
-        super("log_base", 3, 3, true, true,
+        super("log_base", 3,
                 java.util.Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.LOG_BASE));
     }
 
-    @Override public ComputationGranularity granularity() {
-        return ComputationGranularity.ELEMENT_WISE;
+    @Override public ArgumentRole argumentRole(int argument) {
+        return argument < 2 ? ArgumentRole.ELEMENT : ArgumentRole.SHARED;
     }
 
     @Override
@@ -48,35 +47,36 @@ public final class LogBaseOperator extends AbstractBuiltinOperator implements Bo
                 inputs, DataType.DOUBLE, elementWise.valueShape());
     }
 
-    @Override
-    public Object evaluate(List<Object> arguments) {
-        double upbound = upbound(arguments);
-        return OperatorSupport.evaluateElementWise(
-                arguments.subList(0, 2),
-                name(),
-                values -> evaluateValues(values.get(0), values.get(1), upbound));
+    @Override protected Parameters prepare(List<Object> arguments) {
+        double upper = OperatorSupport.finiteDouble(arguments.get(2), "log_base upbound");
+        validateUpbound(upper);
+        return new Parameters(upper, !OperatorSupport.isSequence(arguments.get(1)));
     }
 
-    private static double upbound(List<Object> arguments) {
-        double upbound = OperatorSupport.finiteDouble(arguments.get(2), "log_base upbound");
-        validateUpbound(upbound);
-        return upbound;
+    @Override protected Object compute(List<Object> arguments, Parameters parameters, int index) {
+        double value = OperatorSupport.finiteDouble(arguments.get(0), "log_base value");
+        return logarithm(value, parameters.logBase(arguments.get(1)), parameters.upper);
     }
 
-    @Override public Object evaluateElement(List<Object> arguments, int index) {
-        double upbound = upbound(arguments);
-        try {
-            return evaluateValues(arguments.get(0), arguments.get(1), upbound);
-        } catch (RuntimeException error) {
-            throw OperatorSupport.elementFailure(name(), index, error);
+    static final class Parameters {
+        final double upper;
+        private final boolean fixed;
+        private double cached = Double.NaN;
+
+        Parameters(double upper, boolean fixed) {
+            this.upper = upper;
+            this.fixed = fixed;
         }
-    }
 
-    private static double evaluateValues(Object rawValue, Object rawBase, double upbound) {
-        double value = OperatorSupport.finiteDouble(rawValue, "log_base value");
-        double base = OperatorSupport.finiteDouble(rawBase, "log_base base");
-        validateBase(base);
-        return logarithm(value, Math.log(base), upbound);
+        // 仅在第一个元素到达后检查底数，保持空序列和 value/base 的原校验顺序。
+        double logBase(Object raw) {
+            if (fixed && !Double.isNaN(cached)) return cached;
+            double base = OperatorSupport.finiteDouble(raw, "log_base base");
+            validateBase(base);
+            double log = Math.log(base);
+            if (fixed) cached = log;
+            return log;
+        }
     }
 
     static double logarithm(double value, double logBase, double upbound) {

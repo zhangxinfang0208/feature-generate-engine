@@ -1,7 +1,6 @@
 package com.example.featuredag.operator.builtin;
 
-import com.example.featuredag.operator.BorrowedArgumentsKernel;
-import com.example.featuredag.operator.ComputationGranularity;
+import com.example.featuredag.operator.ArgumentRole;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.operator.OperatorSemantic;
 import com.example.featuredag.operator.SequenceMatchSemantic;
@@ -29,28 +28,20 @@ import java.util.RandomAccess;
  * {@code direction} 调整减法方向，通过 {@code divisor} 对差值做单位换算，并通过
  * {@code need_ceil} 控制是否对换算结果向上取整。
  */
-public final class CalculateDeltaSequenceOperator extends AbstractBuiltinOperator
-        implements BorrowedArgumentsKernel, RecoverableBatchOperatorKernel {
+public final class CalculateDeltaSequenceOperator
+        extends AbstractElementWiseOperator<CalculateDeltaSequenceOperator.Parameters>
+        implements RecoverableBatchOperatorKernel {
     private static final String DIRECTION_KEY = "direction";
     private static final String DIVISOR_KEY = "divisor";
     private static final String NEED_CEIL_KEY = "need_ceil";
 
     public CalculateDeltaSequenceOperator() {
-        super("calc_delta_seq", 2, 3, true, false,
+        super("calc_delta_seq", 2, 3, false,
                 Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.DELTA));
     }
 
-    @Override public ComputationGranularity granularity() {
-        return ComputationGranularity.ELEMENT_WISE;
-    }
-
-    @Override public boolean supportsElementWiseInput(int argument) { return argument == 0; }
-
-    @Override public Object evaluateElement(List<Object> arguments, int index) {
-        DeltaOptions options = arguments.size() == 3
-                ? DeltaOptions.from(arguments.get(2)) : DeltaOptions.defaults();
-        double base = OperatorSupport.finiteDouble(arguments.get(1), "calc_delta_seq base");
-        return options.convert(arguments.get(0), base, index);
+    @Override public ArgumentRole argumentRole(int argument) {
+        return argument == 0 ? ArgumentRole.ELEMENT : ArgumentRole.SHARED;
     }
 
     @Override
@@ -64,12 +55,34 @@ public final class CalculateDeltaSequenceOperator extends AbstractBuiltinOperato
         return OperatorSupport.fixedInference(inputs, DataType.DOUBLE, ValueShape.SEQUENCE);
     }
 
-    @Override
-    public Object evaluate(List<Object> arguments) {
+    @Override protected Parameters prepare(List<Object> arguments) {
         DeltaOptions options = arguments.size() == 3
-                ? DeltaOptions.from(arguments.get(2))
-                : DeltaOptions.defaults();
-        return calculate(arguments.get(0), arguments.get(1), options);
+                ? DeltaOptions.from(arguments.get(2)) : DeltaOptions.defaults();
+        double base = OperatorSupport.finiteDouble(arguments.get(1), "calc_delta_seq base");
+        return new Parameters(options, base);
+    }
+
+    static final class Parameters {
+        final DeltaOptions options;
+        final double base;
+
+        Parameters(DeltaOptions options, double base) {
+            this.options = options;
+            this.base = base;
+        }
+    }
+
+    @Override protected Object compute(List<Object> arguments, Parameters parameters, int index) {
+        return parameters.options.convert(arguments.get(0), parameters.base, index);
+    }
+
+    @Override protected RuntimeException elementError(int index, RuntimeException error) {
+        // DeltaOptions.convert 已按原有协议包含错误下标。
+        return error;
+    }
+
+    @Override protected Object evaluatePrepared(List<Object> arguments, Parameters parameters) {
+        return calculateWithBase(arguments.get(0), parameters.base, parameters.options);
     }
 
     @Override
@@ -103,14 +116,6 @@ public final class CalculateDeltaSequenceOperator extends AbstractBuiltinOperato
             }
         }
         return result.build();
-    }
-
-    private List<Double> calculate(
-            Object rawSequence,
-            Object rawBase,
-            DeltaOptions options) {
-        double base = OperatorSupport.finiteDouble(rawBase, "calc_delta_seq base");
-        return calculateWithBase(rawSequence, base, options);
     }
 
     private List<Double> calculateWithBase(

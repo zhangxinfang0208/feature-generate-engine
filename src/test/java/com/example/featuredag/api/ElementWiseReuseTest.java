@@ -2,7 +2,11 @@ package com.example.featuredag.api;
 
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.operator.ArgumentRole;
 import com.example.featuredag.operator.ComputationGranularity;
+import com.example.featuredag.operator.OperatorRegistry;
+import com.example.featuredag.operator.builtin.AbstractElementWiseOperator;
+import com.example.featuredag.operator.builtin.InitialBusinessOperators;
 import com.example.featuredag.operator.OperatorDefinition;
 import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.OperatorInputMetadata;
@@ -35,6 +39,7 @@ public class ElementWiseReuseTest {
             + base("xs", "USER", "SEQUENCE", "BIGINT") + base("ys", "USER", "SEQUENCE", "BIGINT")
             + base("factor", "SCENE", "SCALAR", "BIGINT") + base("item", "ITEM", "SCALAR", "BIGINT")
             + base("a", "ITEM", "SEQUENCE", "INT") + base("b", "ITEM", "SEQUENCE", "INT")
+            + base("names", "USER", "SEQUENCE", "STRING")
             + base("local", "ITEM", "SEQUENCE", "BIGINT");
     private static final List<Map<String,List<?>>> ROWS = Arrays.asList(
             row(Arrays.asList(2,0,2), Arrays.asList(0,1)), row(Arrays.asList(1,2), Arrays.asList(2,1,2)));
@@ -323,5 +328,200 @@ public class ElementWiseReuseTest {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    private static String stringOut(String name, String expression) {
+        return out(name, expression).replace("\"BIGINT\"", "\"STRING\"").replace(":-99", ":\"missing\"");
+    }
+
+    @Test public void standardRegistrationAndRolesCoverTheCatalog() {
+        OperatorRegistry registry = OperatorRegistry.standard();
+        List<String> expected = Arrays.asList("add","sub","mul","div","to_bigint","to_int","log_base",
+                "calc_delta_seq","lower","min","max","discrete","list_concat");
+        List<OperatorDefinition> definitions = InitialBusinessOperators.definitions();
+        // 校验实际标准注册表的声明，不固定总注册数。
+        for (OperatorDefinition original : definitions) {
+            OperatorDefinition op = registry.require(original.name());
+            assertEquals(op.name(), expected.contains(op.name()),
+                    op.granularity() == ComputationGranularity.ELEMENT_WISE);
+        }
+        for (String name : Arrays.asList("discrete","list_concat","calc_delta_seq")) {
+            assertEquals(ArgumentRole.ELEMENT,registry.require(name).argumentRole(0));
+            assertEquals(ArgumentRole.SHARED,registry.require(name).argumentRole(1));
+        }
+        assertEquals(ArgumentRole.SHARED,registry.require("log_base").argumentRole(2));
+        assertEquals(ArgumentRole.ALIGNED_SEQUENCE,registry.require("zip_concat").argumentRole(1));
+    }
+
+    @Test public void extremaCanBroadcastAndReuseNonFirstSequencePorts() {
+        String pattern = "max(3,min(4,%s,factor),1)";
+        Probe p = new Probe();
+        List<Map<String,List<?>>> rows = compare(out("x",String.format(pattern,A)) + ","
+                + out("y",String.format(pattern,B)),request(),p);
+        // min/max 保留胜出的数值载体，这里是 INT 字面量。
+        assertEquals(Arrays.asList(4,3,4),rows.get(0).get("x"));
+        assertEquals(Arrays.asList(3,3),rows.get(0).get("y"));
+        assertEquals(10,p.visits);
+        assertEquals(3,p.computed);
+        assertEquals(1,p.tables);
+    }
+
+    @Test public void sharedBoundarySequenceIsNotZippedWithTheData() {
+        String pattern = "to_bigint(discrete(%s,[2,3,4,5]))";
+        Probe p = new Probe();
+        List<Map<String,List<?>>> rows = compare(out("x",String.format(pattern,A)) + ","
+                + out("y",String.format(pattern,B)),request(),p);
+        assertEquals(Arrays.asList(4L,1L,4L),rows.get(0).get("x"));
+        assertEquals(Arrays.asList(1L,2L),rows.get(0).get("y"));
+        assertEquals(10,p.visits);
+        assertEquals(3,p.computed);
+        assertEquals(1,p.tables);
+    }
+
+    @Test public void sharedSuffixAndLowerComposeForColumnarAndRowInputs() {
+        String pattern = "lower(list_concat(%s,names,{\\\"delimiter\\\":\\\"/\\\"}))";
+        String config = stringOut("x",String.format(pattern,A)) + "," + stringOut("y",String.format(pattern,B));
+        Map<String,List<?>> shared = data(10);
+        shared.put("names",Arrays.asList("AbC","ignored"));
+        Probe p = new Probe();
+        List<Map<String,List<?>>> values = compare(config,new OnlineGenerateRequest("r",shared,ROWS),p);
+        assertEquals(Arrays.asList("5/abc","2/abc","5/abc"),values.get(0).get("x"));
+        assertEquals(Arrays.asList("2/abc","3/abc"),values.get(0).get("y"));
+        assertEquals(3,p.computed);
+        assertEquals(1,p.tables);
+        Map<String,List<?>> columns = new LinkedHashMap<String,List<?>>();
+        for (String key : Arrays.asList("a","b")) {
+            columns.put(key,Arrays.asList(ROWS.get(0).get(key),ROWS.get(1).get(key),null));
+        }
+        OnlineColumnarGenerateRequest r = OnlineColumnarGenerateRequest.borrowed(
+                "col",shared,Arrays.asList("A","B","C"),columns);
+        Probe col = new Probe();
+        Map<String,List<?>> actual = engine(config,true,col.observer).generateColumnarResult(r).candidateFeatureColumns();
+        assertEquals(engine(config,false,RuntimeTraceObserver.NOOP).generateColumnarResult(r).candidateFeatureColumns(),actual);
+        assertEquals(Collections.singletonList("missing"),actual.get("x").get(2));
+        assertEquals(3,col.computed);
+    }
+
+    @Test public void differentSharedSlotsAndWholeSequenceParametersCannotCollide() {
+        Probe p = new Probe();
+        String outputs = out("x","to_bigint(discrete(" + A + ",xs))") + ","
+                + out("y","to_bigint(discrete(" + B + ",ys))");
+        List<Map<String,List<?>>> rows = compare(outputs,request(),p);
+        assertEquals(Arrays.asList(3L,1L,3L),rows.get(0).get("x"));
+        assertEquals(Arrays.asList(0L,0L),rows.get(0).get("y"));
+        assertEquals(2,p.tables);
+        assertEquals(6,p.computed);
+    }
+
+    @Test public void sharedSequenceMustBeStableAndExtraElementInputsStillRequireAlignment() {
+        for (String expr : Arrays.asList("to_bigint(discrete(" + A + ",local))",
+                "min(" + A + ",ys)", "max(" + A + ",local)", "to_bigint(discrete(" + A + ",b))")) {
+            String config = out("x",expr);
+            FeatureDagEngine fused = engine(config,true,RuntimeTraceObserver.NOOP);
+            assertFalse(expr,fused.describePhysicalPlan().contains(RULE));
+            assertEquals(engine(config,false,RuntimeTraceObserver.NOOP).generate(request()).candidateFeatureValues(),
+                    fused.generate(request()).candidateFeatureValues());
+        }
+        assertFalse(engine(stringOut("x","list_concat(" + A + ",local)"),true,RuntimeTraceObserver.NOOP)
+                .describePhysicalPlan().contains(RULE));
+    }
+
+    @Test public void invalidSharedSequenceAndEmptySlicesKeepTheirOwnDefaultsAcrossGroups() {
+        List<Integer> empty = Collections.emptyList();
+        List<Map<String,List<?>>> rows = Arrays.asList(row(empty,empty),row(Arrays.asList(0,1),empty),row(empty,empty));
+        String config = out("x","to_bigint(discrete(" + A + ",ys))") + ","
+                + stringOut("y","list_concat(" + B + ",names)");
+        Map<String,List<?>> bad = data(1);
+        bad.put("ys",Arrays.asList(5L,2L));
+        bad.put("names",Collections.emptyList());
+        Map<String,List<?>> good = data(1);
+        good.put("names",Collections.singletonList("ok"));
+        OnlineBatchGenerateRequest request = new OnlineBatchGenerateRequest("b",Arrays.asList(
+                new OnlineRequestGroup("bad",bad,rows),new OnlineRequestGroup("ok",good,rows)));
+        List<GenerateResult> plain = engine(config,false,RuntimeTraceObserver.NOOP).generateBatch(request).groupResults();
+        List<GenerateResult> fused = engine(config,true,RuntimeTraceObserver.NOOP).generateBatch(request).groupResults();
+        for (int i = 0; i < 2; i++) assertEquals(plain.get(i).candidateFeatureValues(),fused.get(i).candidateFeatureValues());
+        for (Map<String,List<?>> r : fused.get(0).candidateFeatureValues()) {
+            assertEquals(Collections.singletonList(-99L),r.get("x"));
+            assertEquals(Collections.singletonList("missing"),r.get("y"));
+        }
+        assertEquals(Collections.emptyList(),fused.get(1).candidateFeatureValues().get(0).get("x"));
+        assertEquals(Arrays.asList(0L,0L),fused.get(1).candidateFeatureValues().get(1).get("x"));
+        assertEquals(Collections.emptyList(),fused.get(1).candidateFeatureValues().get(2).get("y"));
+    }
+
+    @Test public void latePreparationErrorDoesNotMaskEarlierElementFailure() {
+        Map<String,List<?>> input = data(10);
+        input.put("xs",Arrays.asList(2L,Long.MAX_VALUE,3L));
+        Probe p = new Probe();
+        String config = out("x","to_bigint(discrete(add(" + A + ",1),[2,1]))");
+        compare(config,new OnlineGenerateRequest("err",input,Collections.singletonList(
+                row(Arrays.asList(0,1),Collections.<Integer>emptyList()))),p);
+        assertTrue(p.trace,p.trace.contains("add failed at sequence index 1"));
+    }
+
+    @Test public void logBaseKeepsEmptyAndVariableBaseSemantics() {
+        String config = out("x","to_bigint(log_base(100," + A + ",100))");
+        Probe p = new Probe();
+        assertEquals(Arrays.asList(2L,6L,2L),compare(config,request(),p).get(0).get("x"));
+        assertEquals(3,p.computed);
+        List<Integer> empty = Collections.emptyList();
+        OnlineGenerateRequest r = new OnlineGenerateRequest("r",data(10),
+                Arrays.asList(row(empty,empty),row(Collections.singletonList(0),empty)));
+        List<Map<String,List<?>>> values = compare(out("x","to_bigint(log_base(" + A + ",1,100))"),r,new Probe());
+        assertEquals(empty,values.get(0).get("x"));
+        assertEquals(Collections.singletonList(-99L),values.get(1).get("x"));
+    }
+
+    /** 计数器仅供单测断言绑定与运算次数。普通和融合路径没有各自的运算实现。 */
+    private static final class Scale extends AbstractElementWiseOperator<Long> {
+        int preparations;
+        int evaluations;
+        Scale() { super("scale",2); }
+
+        @Override public ArgumentRole argumentRole(int argument) {
+            return argument == 0 ? ArgumentRole.ELEMENT : ArgumentRole.SHARED;
+        }
+
+        @Override protected Long prepare(List<Object> args) {
+            preparations++;
+            return ((Number)args.get(1)).longValue();
+        }
+
+        @Override protected Object compute(List<Object> args, Long factor, int index) {
+            evaluations++;
+            return ((Number)args.get(0)).longValue() * factor;
+        }
+    }
+
+    @Test public void templateBindsOncePerGroupAndNodeIncludingEmptyRows() {
+        String config = out("x","scale(" + A + ",factor)");
+        List<Integer> empty = Collections.emptyList();
+        List<Map<String,List<?>>> rows = Arrays.asList(row(empty,empty),ROWS.get(0),ROWS.get(1),row(empty,empty));
+        OnlineBatchGenerateRequest input = new OnlineBatchGenerateRequest("b",Arrays.asList(
+                new OnlineRequestGroup("one",data(2),rows),new OnlineRequestGroup("two",data(5),rows)));
+        Scale normal = new Scale();
+        Scale fast = new Scale();
+        Probe p = new Probe();
+        List<GenerateResult> plain = engine(config,false,RuntimeTraceObserver.NOOP,normal).generateBatch(input).groupResults();
+        FeatureDagEngine fused = engine(config,true,p.observer,fast);
+        List<GenerateResult> actual = fused.generateBatch(input).groupResults();
+        for (int i = 0; i < 2; i++) assertEquals(plain.get(i).candidateFeatureValues(),actual.get(i).candidateFeatureValues());
+        assertEquals(2,fast.preparations);
+        assertEquals(6,fast.evaluations);
+        assertEquals(10,normal.evaluations);
+        assertEquals(6,p.computed);
+        fused.generate(request());
+        assertEquals(3,fast.preparations);
+        assertEquals(9,fast.evaluations);
+    }
+
+    @Test public void legacyExtensionPortRestrictionsStillApply() {
+        Square extension = new Square() {
+            @SuppressWarnings("deprecation")
+            @Override public boolean supportsElementWiseInput(int argument) { return false; }
+        };
+        assertFalse(engine(out("x","square(" + A + ")"),true,RuntimeTraceObserver.NOOP,extension)
+                .describePhysicalPlan().contains(RULE));
     }
 }

@@ -1,8 +1,5 @@
 package com.example.featuredag.operator.builtin;
 
-import com.example.featuredag.operator.BorrowedArgumentsKernel;
-import com.example.featuredag.operator.OperatorInputMetadata;
-import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.OperatorSemantic;
 import com.example.featuredag.operator.SequenceMatchSemantic;
 
@@ -20,23 +17,13 @@ import java.util.List;
  * 中间量，key 分配与查找开销反噬，由 SingleLoopBatchOperatorKernel 逐行适配，
  * 结果与 Single 完全一致。
  */
-public final class MinOperator extends AbstractBuiltinOperator implements BorrowedArgumentsKernel {
+public final class MinOperator extends AbstractElementWiseOperator<Void> {
     public MinOperator() {
-        super("min", 2, Integer.MAX_VALUE, true, true,
+        super("min", 2, Integer.MAX_VALUE, true,
                 Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.MINIMUM));
     }
 
-    @Override
-    public OperatorInference infer(List<OperatorInputMetadata> inputs) {
-        return OperatorSupport.elementWiseNumericInference(
-                name(), inputs, OperatorSupport.numericResultType(inputs));
-    }
-
-    @Override
-    public Object evaluate(List<Object> arguments) {
-        return OperatorSupport.evaluateElementWise(
-                arguments,
-                name(),
-                values -> OperatorSupport.selectExtreme(values, true, name()));
+    @Override protected Object compute(List<Object> arguments, Void prepared, int index) {
+        return OperatorSupport.selectExtreme(arguments, true, name());
     }
 }

@@ -1,6 +1,7 @@
 package com.example.featuredag.operator.builtin;
 
 import com.example.featuredag.definition.DataType;
+import com.example.featuredag.operator.ArgumentRole;
 import com.example.featuredag.operator.OperatorSemantic;
 import com.example.featuredag.operator.SequenceMatchSemantic;
 import com.example.featuredag.operator.BatchOperatorCall;
@@ -27,6 +28,10 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
     public ZipConcatOperator() {
         super("zip_concat", 2, Integer.MAX_VALUE, true, true,
                 Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.ZIP));
+    }
+
+    @Override public ArgumentRole argumentRole(int argument) {
+        return ArgumentRole.ALIGNED_SEQUENCE;
     }
 
     @Override

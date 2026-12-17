@@ -1,9 +1,5 @@
 package com.example.featuredag.operator.builtin;
 
-import com.example.featuredag.operator.BorrowedArgumentsKernel;
-import com.example.featuredag.operator.OperatorInputMetadata;
-import com.example.featuredag.operator.OperatorInference;
-
 import java.util.List;
 
 /**
@@ -17,22 +13,12 @@ import java.util.List;
  * 中间量，key 分配与查找开销反噬，由 SingleLoopBatchOperatorKernel 逐行适配，
  * 结果与 Single 完全一致。
  */
-public final class MaxOperator extends AbstractBuiltinOperator implements BorrowedArgumentsKernel {
+public final class MaxOperator extends AbstractElementWiseOperator<Void> {
     public MaxOperator() {
-        super("max", 2, Integer.MAX_VALUE, true, true);
+        super("max", 2, Integer.MAX_VALUE);
     }
 
-    @Override
-    public OperatorInference infer(List<OperatorInputMetadata> inputs) {
-        return OperatorSupport.elementWiseNumericInference(
-                name(), inputs, OperatorSupport.numericResultType(inputs));
-    }
-
-    @Override
-    public Object evaluate(List<Object> arguments) {
-        return OperatorSupport.evaluateElementWise(
-                arguments,
-                name(),
-                values -> OperatorSupport.selectExtreme(values, false, name()));
+    @Override protected Object compute(List<Object> arguments, Void prepared, int index) {
+        return OperatorSupport.selectExtreme(arguments, false, name());
     }
 }

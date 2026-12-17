@@ -14,7 +14,7 @@ import com.example.featuredag.operator.RecoverableBatchOperatorKernel;
 import java.util.List;
 
 /** 单参数数值转换直接读输入列，单行与批量复用元素转换及失败语义。 */
-abstract class AbstractNumericCastOperator extends AbstractElementWiseOperator
+abstract class AbstractNumericCastOperator extends AbstractElementWiseOperator<Void>
         implements RecoverableBatchOperatorKernel {
     private final DataType outputType;
 
@@ -32,7 +32,7 @@ abstract class AbstractNumericCastOperator extends AbstractElementWiseOperator
 
     abstract Number castElement(Object value);
 
-    @Override final Object evaluateScalars(List<Object> arguments) {
+    @Override protected final Object compute(List<Object> arguments, Void prepared, int index) {
         return castElement(arguments.get(0));
     }
 
@@ -43,7 +43,7 @@ abstract class AbstractNumericCastOperator extends AbstractElementWiseOperator
     }
 
     @Override
-    public final Object evaluate(List<Object> arguments) {
+    protected final Object evaluatePrepared(List<Object> arguments, Void prepared) {
         return castValue(arguments.get(0));
     }
 

@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -36,11 +37,15 @@ public final class ExternalGoldenCasesVerifier {
             throw new IllegalArgumentException(
                     "Usage: ExternalGoldenCasesVerifier <feature-set.json> <cases.json>");
         }
-        Path featureSetPath = Path.of(args[0]);
-        Path casesPath = Path.of(args[1]);
-        String featureSetJson = Files.readString(featureSetPath, StandardCharsets.UTF_8);
+        int count = verify(Paths.get(args[0]), Paths.get(args[1]));
+        System.out.println(
+                "External golden cases passed: " + count + " single requests and 1 batch request.");
+    }
+
+    static int verify(Path featureSetPath, Path casesPath) throws IOException {
+        String featureSetJson = new String(Files.readAllBytes(featureSetPath), StandardCharsets.UTF_8);
         Map<String, Object> suite = OBJECT_MAPPER.readValue(
-                Files.readString(casesPath, StandardCharsets.UTF_8),
+                casesPath.toFile(),
                 new TypeReference<Map<String, Object>>() {});
 
         requireOfflineEnvironment(suite);
@@ -56,6 +61,7 @@ public final class ExternalGoldenCasesVerifier {
                         .build());
 
         List<Map<String, Object>> cases = objectList(suite.get("cases"), "cases");
+        if (cases.isEmpty()) throw new IllegalArgumentException("No golden cases in " + casesPath);
         List<Map<String, List<?>>> batchRows = new ArrayList<Map<String, List<?>>>(cases.size());
         List<Map<String, List<?>>> expectedBatchRows =
                 new ArrayList<Map<String, List<?>>>(cases.size());
@@ -93,9 +99,7 @@ public final class ExternalGoldenCasesVerifier {
                     tolerance,
                     "batch.rows[" + index + "]");
         }
-        System.out.println(
-                "External golden cases passed: " + cases.size()
-                        + " single requests and 1 batch request.");
+        return cases.size();
     }
 
     private static void requireOfflineEnvironment(Map<String, Object> suite) {
@@ -121,6 +125,14 @@ public final class ExternalGoldenCasesVerifier {
         return tolerance;
     }
 
+    /** Java 用例可以直接给出 Integer / Long 等期望类型，逐特征严格比较。 */
+    static void assertValues(String path, Map<String, List<?>> expected, Map<String, List<?>> actual) {
+        requireEqual(expected.keySet(), actual.keySet(), path + ".feature_names");
+        for (String name : expected.keySet()) {
+            requireEqual(expected.get(name), actual.get(name), path + "/" + name);
+        }
+    }
+
     private static void compareFeatureMaps(
             Map<String, List<?>> expected,
             Map<String, List<?>> actual,
@@ -142,7 +154,8 @@ public final class ExternalGoldenCasesVerifier {
         if (expected instanceof Number && actual instanceof Number) {
             double expectedNumber = ((Number) expected).doubleValue();
             double actualNumber = ((Number) actual).doubleValue();
-            if (Math.abs(expectedNumber - actualNumber) > tolerance) {
+            if (!Double.isFinite(expectedNumber) || !Double.isFinite(actualNumber)
+                    || Math.abs(expectedNumber - actualNumber) > tolerance) {
                 throw mismatch(path, expected, actual);
             }
             return;
@@ -171,7 +184,7 @@ public final class ExternalGoldenCasesVerifier {
     }
 
     private static String stringValue(Object value, String path) {
-        if (!(value instanceof String) || ((String) value).isBlank()) {
+        if (!(value instanceof String) || ((String) value).codePoints().allMatch(Character::isWhitespace)) {
             throw new IllegalArgumentException(path + " must be a non-blank string");
         }
         return (String) value;

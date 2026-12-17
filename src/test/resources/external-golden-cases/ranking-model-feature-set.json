@@ -1,0 +1,31 @@
+{
+  "feature_set_name": "ranking_recent_actions",
+  "version": "1",
+  "features": [
+    {"name": "history", "definition_type": "BASE", "entity_scopes": ["USER"],
+     "type": "STRING", "value_shape": "SEQUENCE", "dft": "unknown"},
+    {"name": "actions", "definition_type": "BASE", "entity_scopes": ["USER"],
+     "type": "STRING", "value_shape": "SEQUENCE"},
+    {"name": "times", "definition_type": "BASE", "entity_scopes": ["USER"],
+     "type": "DOUBLE", "value_shape": "SEQUENCE"},
+    {"name": "now", "definition_type": "BASE", "entity_scopes": ["SCENE"], "type": "DOUBLE"},
+    {"name": "category", "definition_type": "BASE", "entity_scopes": ["ITEM"],
+     "type": "STRING", "dft": "books"},
+    {"name": "tags", "definition_type": "BASE", "entity_scopes": ["ITEM"],
+     "type": "STRING", "value_shape": "SEQUENCE", "dft": "unknown"},
+
+    {"name": "history_size", "definition_type": "DERIVED", "type": "INT", "dft": -10,
+     "expression": "get_seq_length(history)"},
+    {"name": "match_count", "definition_type": "DERIVED", "type": "INT", "dft": -1,
+     "expression": "get_seq_length(find_indices(history, category))"},
+    {"name": "contexts", "store_name": "recent_actions", "definition_type": "DERIVED",
+     "type": "STRING", "value_shape": "SEQUENCE", "seq_max_length": 2, "dft": "unavailable",
+     "expression": "zip_concat(slice_by_indices(actions, find_indices(history, category)), to_bigint(log_base(add(calc_delta_seq(slice_by_indices(times, find_indices(history, category)), now), 1), 2, 100)))"},
+    {"name": "context_count", "definition_type": "DERIVED", "type": "INT", "dft": -2,
+     "expression": "get_seq_length(contexts)"},
+    {"name": "tag_overlap", "definition_type": "DERIVED", "type": "INT", "dft": -3,
+     "expression": "get_seq_length(intersection(tags, history))"},
+    {"name": "first_action", "definition_type": "DERIVED", "type": "STRING",
+     "expression": "first_element(slice_by_indices(actions, find_indices(history, category)))"}
+  ]
+}

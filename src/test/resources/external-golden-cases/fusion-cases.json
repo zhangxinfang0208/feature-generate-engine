@@ -1,0 +1,56 @@
+[
+  {
+    "id": "overlap",
+    "shared": {
+      "history":["A","B","A"], "channel":["A","A","B"], "favorites":["A","A","C"],
+      "actions":["view","buy","view"], "times":[7.0,9.0,3.0], "costs":[2.0,4.0,8.0],
+      "clock":[10.0], "fee":[1.0]
+    },
+    "expectedShared": {"summary":["A#view#2","B#buy#1"]},
+    "items": [
+      {
+        "id":"left", "input":{"k":["A"], "other":["B"], "local":[1.0,2.0,3.0]},
+        "expected":{
+          "frequency":[1], "present":[1], "first":["none"], "joint":[0], "joint_count":[1],
+          "age":[9.0,7.0], "by_history":["view#2","view#3"], "by_channel":["view#2","buy#1"],
+          "price":[3.0,9.0], "channel_price":[3.0,5.0], "other_fee":[10.0], "reverse_price":[9.0,3.0]
+        }
+      },
+      {
+        "id":"right", "input":{"k":["B"], "other":["A"], "local":[4.0,5.0,6.0]},
+        "expected":{
+          "frequency":[2], "present":[0], "first":["view"], "joint":[], "joint_count":[1],
+          "age":[5.0], "by_history":["buy#1"], "by_channel":["view#3"],
+          "price":[5.0], "channel_price":[9.0], "other_fee":[4.0,6.0], "reverse_price":[5.0]
+        }
+      },
+      {
+        "id":"duplicate", "input":{"k":["A"], "other":["C"], "local":[7.0,8.0,9.0]},
+        "expected":{
+          "frequency":[0], "present":[1], "first":["view"], "joint":[0], "joint_count":[0],
+          "age":[3.0,1.0], "by_history":["view#2","view#3"], "by_channel":["view#2","buy#1"],
+          "price":[3.0,9.0], "channel_price":[3.0,5.0], "other_fee":[], "reverse_price":[9.0,3.0]
+        }
+      }
+    ]
+  },
+  {
+    "id": "new-parameters",
+    "shared": {
+      "history":["A","B","A"], "channel":["A","A","B"], "favorites":["A","A","C"],
+      "actions":["view","buy","view"], "times":[7.0,9.0,3.0], "costs":[2.0,4.0,8.0],
+      "clock":[14.0], "fee":[10.0]
+    },
+    "expectedShared": {"summary":["A#view#2","B#buy#1"]},
+    "items": [
+      {
+        "id":"left", "input":{"k":["A"], "other":["B"], "local":[1.0,2.0,3.0]},
+        "expected":{
+          "frequency":[1], "present":[1], "first":["none"], "joint":[0], "joint_count":[1],
+          "age":[13.0,11.0], "by_history":["view#3","view#3"], "by_channel":["view#3","buy#2"],
+          "price":[12.0,18.0], "channel_price":[12.0,14.0], "other_fee":[10.0], "reverse_price":[18.0,12.0]
+        }
+      }
+    ]
+  }
+]

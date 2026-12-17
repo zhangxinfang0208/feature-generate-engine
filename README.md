@@ -41,7 +41,7 @@
 | `list_concat` | `list_concat(sequence, suffixSequence, config?)` | 将后缀序列首元素广播并逐元素拼接 |
 | `hit` | `hit(eventSequence, keys)` | 按 key 集合过滤事件序列 |
 | `group_count_concat` | `group_count_concat(sequence, {"delimiter":"#"})` | 按首次出现顺序输出“值 + 分隔符 + 频次”序列 |
-| `calc_delta_seq` | `calc_delta_seq(sequence, baseline)` | 逐元素计算 `value - baseline` |
+| `calc_delta_seq` | `calc_delta_seq(sequence, baseline)` | 默认逐元素计算 `baseline - value`，可[配置方向和单位换算](docs/architecture/calc-delta-seq.md) |
 | `to_int` | `to_int(value)` | 数值或十进制数字字符串标量/序列转 32 位 int 载体；序列逐元素转换并保序，小数向零截断，超范围失败 |
 | `date_format` | `date_format(to_bigint(timestamp_s), "yyMMddHH"[, zone])` | INT/BIGINT 毫秒时间戳保留毫秒精度，按 Java DateTimeFormatter 模式输出 STRING（如 SSS 输出毫秒）。默认 Asia/Shanghai，可传 "UTC"、"America/New_York" 或 "+08:00" |
 | `to_bigint` | `to_bigint(value)` | 数值或十进制数字字符串标量/序列转 64 位 bigint 载体；序列逐元素转换并保序，小数向零截断，超范围失败 |
@@ -111,6 +111,14 @@ src/main/java/com/example/featuredag/
 ## 构建与验证
 
 环境要求：JDK 21 或更高版本，以及 Maven。
+
+改动后可从仓库根目录单独跑[端到端回归](docs/testing/end-to-end-regression.md)。这组测试会校验业务结果、标准算子的实际执行路径、标准融合规则和各类运行时缓存的命中情况，也会随 `mvn test` 自动运行。
+
+```bash
+mvn "-Dtest=*EndToEndTest" test
+```
+
+全量构建与自测
 
 ```bash
 mvn clean package

@@ -1,0 +1,55 @@
+[
+  {
+    "id": "catalog",
+    "shared": {
+      "history": ["A", "B", "A", "C"],
+      "events": [{"key":"A","value":1}, {"key":"C","value":2}, {"key":"A","value":3}]
+    },
+    "expectedShared": {},
+    "items": [
+      {
+        "id": "repeat",
+        "input": {"tags":["B","A","B"], "scores":[1.0,4.0,1.0], "stamp":["946684800123"]},
+        "expected": {
+          "positions":[1], "any_positions":[0,1,2], "matched":["A","B","A"],
+          "matches":[3], "variety":[2], "common":["B","A"],
+          "events_for_tags":[{"key":"A","value":1},{"key":"A","value":3}],
+          "first_tag":["b"], "day":["20000101-123"],
+          "key":["20000101-123#b"], "all_tags":["B|A|B|B|A|b"],
+          "labeled":["B#A","A#A","B#A"], "tokens":["B#1.0","A#4.0","B#1.0"],
+          "frequencies":["A#2","B#1"], "average":[2.0], "gains":[3.0,-3.0],
+          "below":[0,2], "above":[1], "gaps":[1.0,-2.0,1.0], "bins":[0,2,0],
+          "logs":[0.0,2.0,0.0], "adjusted":[1.0,5.5,1.0], "limited":[3,6,3]
+        }
+      },
+      {
+        "id": "no-match",
+        "input": {"tags":["X","Y","X"], "scores":[2.0,2.0,2.0], "stamp":["946684800000"]},
+        "expected": {
+          "positions":[], "any_positions":[], "matched":[], "matches":[0], "variety":[0],
+          "common":[], "events_for_tags":[], "first_tag":["x"],
+          "day":["20000101-000"], "key":["20000101-000#x"], "all_tags":["X|Y|X|x"],
+          "labeled":["X#A","Y#A","X#A"], "tokens":["X#2.0","Y#2.0","X#2.0"],
+          "frequencies":[], "average":[2.0], "gains":[0.0,0.0], "below":[], "above":[],
+          "gaps":[0.0,0.0,0.0], "bins":[1,1,1], "logs":[1.0,1.0,1.0],
+          "adjusted":[2.5,2.5,2.5], "limited":[3,3,3]
+        }
+      },
+      {
+        "id": "next-day",
+        "input": {"tags":["C","X","A"], "scores":[8.0,2.0,2.0], "stamp":["946771200456"]},
+        "expected": {
+          "positions":[3], "any_positions":[0,2,3], "matched":["A","A","C"],
+          "matches":[3], "variety":[2], "common":["C","A"],
+          "events_for_tags":[{"key":"A","value":1},{"key":"C","value":2},{"key":"A","value":3}],
+          "first_tag":["c"], "day":["20000102-456"],
+          "key":["20000102-456#c"], "all_tags":["C|X|A|C|A|c"],
+          "labeled":["C#A","X#A","A#A"], "tokens":["C#8.0","X#2.0","A#2.0"],
+          "frequencies":["A#2","C#1"], "average":[4.0], "gains":[-6.0,0.0],
+          "below":[1,2], "above":[0], "gaps":[-4.0,2.0,2.0], "bins":[3,1,1],
+          "logs":[3.0,1.0,1.0], "adjusted":[11.5,2.5,2.5], "limited":[9,3,3]
+        }
+      }
+    ]
+  }
+]

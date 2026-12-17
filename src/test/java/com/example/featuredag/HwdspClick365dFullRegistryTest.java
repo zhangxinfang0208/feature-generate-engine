@@ -165,14 +165,30 @@ public final class HwdspClick365dFullRegistryTest {
                 "transform-test-verbatim-single",
                 subRow(sampleRow(), PACKAGE_SEQUENCE, APPC2_SEQUENCE))).featureValues();
 
-        // 样例行 appc2 序列中没有目标类目取值：筛选未命中静默输出空序列，dft 不参与
-        // （边界语义见 2089bc8：dft 仅在源缺失时生效）。
+        // 样例行 appc2 序列中没有目标类目取值，筛选结果是空序列。该特征配置了 dft=missing：
+        // 默认选项下衍生序列为空时在特征边界替换为单元素默认值，开启 propagateMissingInputs(true)
+        // 才保留成功得到的空序列。
         assertEquals(
                 Collections.singleton("small_appc2_click_pkg_strength_seq"),
                 values.keySet());
         assertEquals(
-                Collections.emptyList(),
+                Collections.singletonList("missing"),
                 values.get("small_appc2_click_pkg_strength_seq"));
+
+        FeatureDagEngine preserveEmpty = FeatureDagEngine.init(
+                resource(VERBATIM_RESOURCE),
+                InitOptions.builder()
+                        .environment(ExecutionEnvironment.OFFLINE)
+                        .propagateMissingInputs(true)
+                        .planId("transform-test-verbatim-ut-preserve-empty")
+                        .build());
+        assertEquals(
+                Collections.emptyList(),
+                preserveEmpty.generate(new OfflineGenerateRequest(
+                        "transform-test-verbatim-single-preserve-empty",
+                        subRow(sampleRow(), PACKAGE_SEQUENCE, APPC2_SEQUENCE)))
+                        .featureValues()
+                        .get("small_appc2_click_pkg_strength_seq"));
     }
 
     @Test
@@ -337,8 +353,49 @@ public final class HwdspClick365dFullRegistryTest {
 
         assertEquals(2, batch.rows().size());
         assertEquals(single, batch.rows().get(0));
+        // 零命中的两个 shopping 序列特征带 dft=missing，golden 中为单元素默认值。
         assertFeatureValuesEqual(
                 goldenSection("no_match_feature_values"), batch.rows().get(1));
+    }
+
+    @Test
+    public void zeroHitSequenceUsesDerivedDefaultUnlessEmptySequencesArePreserved() {
+        // 零命中不是算子失败，但筛选结果是空序列：默认选项下带 dft 的衍生序列输出 [dft]，
+        // propagateMissingInputs(true) 保留成功得到的空序列。两种选项都要求 Batch 与 Single 一致。
+        Map<String, List<?>> sample = sampleRow();
+        Map<String, List<?>> noMatch = new LinkedHashMap<String, List<?>>(sample);
+        noMatch.put(
+                APPC2_SEQUENCE,
+                Collections.nCopies(sample.get(APPC2_SEQUENCE).size(), "no_such_category"));
+        List<String> defaults = Arrays.asList(SHOPPING_PKG_STRENGTH, SHOPPING_PKG_SLOT_AGE);
+
+        for (boolean preserveEmpty : new boolean[] {false, true}) {
+            FeatureDagEngine engine = FeatureDagEngine.init(
+                    resource(MODEL_RESOURCE),
+                    InitOptions.builder()
+                            .environment(ExecutionEnvironment.OFFLINE)
+                            .propagateMissingInputs(preserveEmpty)
+                            .planId("hwdsp-click-365d-zero-hit-" + preserveEmpty)
+                            .build());
+            Map<String, List<?>> single = engine.generate(new OfflineGenerateRequest(
+                    "hwdsp-click-365d-zero-hit-single", noMatch)).featureValues();
+            Map<String, List<?>> batchRow = engine.generateBatch(
+                    new OfflineBatchGenerateRequest(
+                            "hwdsp-click-365d-zero-hit-batch", Arrays.asList(noMatch, sample)))
+                    .rows().get(0);
+            assertEquals(single, batchRow);
+            for (String feature : defaults) {
+                assertEquals(
+                        feature,
+                        preserveEmpty
+                                ? Collections.<String>emptyList()
+                                : Collections.singletonList("missing"),
+                        single.get(feature));
+            }
+            // 标量特征不受空序列回退影响。零命中时这条链正常算完而不是回退：div 对零除数返回 0.0，
+            // 0 * 100 + 1 = 1，分桶序号为 1，log2(1) = 0.0；数值上恰好等于它的 dft=0。
+            assertEquals(Collections.singletonList(0.0), single.get(SHOPPING_PKG_DIVERSITY_LOG2));
+        }
     }
 
     @Test

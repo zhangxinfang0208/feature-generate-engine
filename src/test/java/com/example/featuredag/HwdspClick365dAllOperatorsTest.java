@@ -228,7 +228,8 @@ public final class HwdspClick365dAllOperatorsTest {
 
         Map<String, List<?>> empty = batch.rows().get(1);
         assertEquals(FINAL_OUTPUTS, empty.keySet());
-        // 筛选未命中静默输出空序列：dft 不参与（边界语义见 2089bc8）。
+        // 筛选未命中得到空序列；该特征未配置 dft，因此保留为空。配置了 dft 的序列特征
+        // 在默认选项下输出单元素默认值，见 HwdspClick365dFullRegistryTest。
         assertTrue(empty.get(ZIPPED_EVENTS).isEmpty());
         assertFeature(empty, DISTINCT_PACKAGE_LOG2, Collections.singletonList(1.0));
         assertFeature(empty, EVENT_COUNT_LOG2, Collections.singletonList(1.0));

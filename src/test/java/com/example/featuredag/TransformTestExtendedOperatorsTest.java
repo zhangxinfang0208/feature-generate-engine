@@ -47,7 +47,8 @@ import static org.junit.Assert.assertTrue;
  *
  * <p>平台输入适配语义：encode=pureDense 的 365D 整型序列按 dft=0 补齐到 365；
  * 核心引擎公共 API 接收的是适配后的 List，因此样例解析器显式模拟该边界转换。
- * dft 仍只在源缺失时生效，筛选未命中静默输出空序列。</p>
+ * 筛选未命中得到空序列；该序列特征配置了 dft=missing，默认选项下在特征边界替换为
+ * 单元素默认值，propagateMissingInputs(true) 时保留空序列。</p>
  */
 public final class TransformTestExtendedOperatorsTest {
     private static final String MODEL_RESOURCE =
@@ -232,8 +233,8 @@ public final class TransformTestExtendedOperatorsTest {
 
         Map<String, List<?>> noMatchValues = batch.rows().get(1);
         assertFeatureValuesEqual(goldenSection("no_match_feature_values"), noMatchValues);
-        // 筛选未命中静默输出空序列（dft 不参与，边界语义见 2089bc8）。
-        assertTrue(noMatchValues.get(PKG_SLOT_AGE).isEmpty());
+        // 筛选未命中得到空序列；PKG_SLOT_AGE 配置了 dft=missing，默认选项下输出单元素默认值。
+        assertEquals(Collections.singletonList("missing"), noMatchValues.get(PKG_SLOT_AGE));
         // add(base, 5) 的字面量基线：空集长度 0 + 5 = 5，仍产出 Long 载体。
         assertEquals(Long.valueOf(5L), noMatchValues.get(PKG_CNT_SMOOTH).get(0));
         // 与 slot 筛选无关的特征不受影响。
@@ -241,6 +242,25 @@ public final class TransformTestExtendedOperatorsTest {
                 noMatchValues.get(PKG_REPEAT_CNT).get(0));
         assertEquals(Long.valueOf(DISTINCT_PACKAGES * PURE_DENSE_LENGTH),
                 noMatchValues.get(PKG_DAY_COMBO_CNT).get(0));
+
+        // propagateMissingInputs(true) 保留成功得到的空序列，其余特征与默认选项一致。
+        FeatureDagEngine preserveEmpty = FeatureDagEngine.init(
+                resource(MODEL_RESOURCE),
+                InitOptions.builder()
+                        .environment(ExecutionEnvironment.OFFLINE)
+                        .propagateMissingInputs(true)
+                        .planId("transform-test-extended-ut-preserve-empty")
+                        .build());
+        Map<String, List<?>> preserved = preserveEmpty.generateBatch(
+                new OfflineBatchGenerateRequest(
+                        "transform-test-extended-batch-preserve-empty",
+                        Collections.singletonList(noMatch)))
+                .rows().get(0);
+        assertTrue(preserved.get(PKG_SLOT_AGE).isEmpty());
+        for (String feature : ORDERED_OUTPUTS) {
+            if (PKG_SLOT_AGE.equals(feature)) continue;
+            assertEquals(feature, noMatchValues.get(feature), preserved.get(feature));
+        }
     }
 
     private static FeatureDagEngine engine() {

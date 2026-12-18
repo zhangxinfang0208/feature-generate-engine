@@ -82,6 +82,9 @@ public final class CalculateDeltaSequenceOperator
     }
 
     @Override protected Object evaluatePrepared(List<Object> arguments, Parameters parameters) {
+        if (parameters == null) {
+            throw new IllegalStateException("calc_delta_seq parameters were not prepared");
+        }
         return calculateWithBase(arguments.get(0), parameters.base, parameters.options);
     }
 

@@ -1,0 +1,13 @@
+{
+  "feature_set_name": "scope",
+  "version": "1",
+  "features": [
+    {"name":"user_key","definition_type":"BASE","entity_scopes":["USER"],"type":"STRING"},
+    {"name":"slot_key","definition_type":"BASE","entity_scopes":["SCENE"],"type":"STRING"},
+    {"name":"tags","definition_type":"BASE","entity_scopes":["ITEM"],"type":"STRING","value_shape":"SEQUENCE"},
+    {"name":"user_value","definition_type":"DERIVED","type":"STRING","expression":"probe_user(user_key)"},
+    {"name":"scene_value","definition_type":"DERIVED","type":"STRING","expression":"probe_scene(slot_key)"},
+    {"name":"label","definition_type":"DERIVED","type":"STRING","dft":"missing",
+     "expression":"concat(user_value,scene_value,probe_item(lower(first_element(tags))))"}
+  ]
+}

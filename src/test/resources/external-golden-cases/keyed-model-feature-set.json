@@ -1,0 +1,18 @@
+{
+  "feature_set_name": "keyed",
+  "version": "1",
+  "features": [
+    {"name":"events","definition_type":"BASE","entity_scopes":["USER"],"type":"EVENT_SEQUENCE","value_shape":"SEQUENCE"},
+    {"name":"left_key","definition_type":"BASE","entity_scopes":["ITEM"],"type":"STRING"},
+    {"name":"right_key","definition_type":"BASE","entity_scopes":["ITEM"],"type":"STRING"},
+
+    {"name":"left_count","definition_type":"DERIVED","type":"INT",
+     "expression":"event_count(industry_filter(events,left_key))"},
+    {"name":"right_count","definition_type":"DERIVED","type":"INT",
+     "expression":"event_count(industry_filter(events,right_key))"},
+    {"name":"subset_count","definition_type":"DERIVED","type":"INT",
+     "expression":"event_count(industry_filter(industry_filter(events,'A'),left_key))"},
+    {"name":"region_count","definition_type":"DERIVED","type":"INT","dft":-1,
+     "expression":"event_count(region_filter(events,left_key))"}
+  ]
+}

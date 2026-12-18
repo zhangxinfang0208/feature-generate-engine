@@ -47,7 +47,7 @@ Map<String, List<?>> actualValues = actual.featureValues();
 // 与 expected_output.feature_values 逐字段、逐位置比较。
 ```
 
-一次执行全部四行时，可把各用例的 `input.row_values` 按文件顺序组成 `rows`：
+一次执行全部五行时，可把各用例的 `input.row_values` 按文件顺序组成 `rows`。
 
 ```java
 OfflineBatchGenerateResult actual = engine.generateBatch(

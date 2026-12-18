@@ -1,0 +1,80 @@
+[
+  {
+    "id": "warm",
+    "shared": {
+      "history": ["books", "games", "books", "books"],
+      "actions": ["view", "buy", "cart", "click"],
+      "times": [9.0, 7.0, 3.0, 10.0],
+      "now": [10.0]
+    },
+    "expectedShared": {"history_size": [4]},
+    "items": [
+      {"id": "same", "input": {"category": ["books"], "tags": ["games", "books", "books"]},
+       "expected": {"match_count": [3], "recent_actions": ["view#1", "cart#3"], "context_count": [3], "tag_overlap": [2]}},
+      {"id": "missing-category", "input": {"tags": ["books"]},
+       "expected": {"match_count": [-1], "recent_actions": ["unavailable"], "context_count": [-2], "tag_overlap": [1]}},
+      {"id": "no-match", "input": {"category": ["music"], "tags": []},
+       "expected": {"match_count": [0], "recent_actions": [], "context_count": [0], "tag_overlap": [0]}},
+      {"id": "same", "input": {"category": ["games"]},
+       "expected": {"match_count": [1], "recent_actions": ["buy#2"], "context_count": [1], "tag_overlap": [-3]}},
+      {"id": "repeat", "input": {"category": ["books"], "tags": ["music"]},
+       "expected": {"match_count": [3], "recent_actions": ["view#1", "cart#3"], "context_count": [3], "tag_overlap": [0]}}
+    ]
+  },
+  {
+    "id": "no-candidates",
+    "shared": {"history": ["books"], "actions": ["click"], "times": [9.0], "now": [10.0]},
+    "expectedShared": {"history_size": [1]},
+    "items": []
+  },
+  {
+    "id": "bad-time-after-output-limit",
+    "shared": {
+      "history": ["books", "games", "books", "books"],
+      "actions": ["view", "buy", "cart", "click"],
+      "times": [9.0, 7.0, 3.0, 11.0],
+      "now": [10.0]
+    },
+    "expectedShared": {"history_size": [4]},
+    "items": [
+      {"id": "same", "input": {"category": ["books"], "tags": ["games"]},
+       "expected": {"match_count": [3], "recent_actions": ["unavailable"], "context_count": [1], "tag_overlap": [1]}},
+      {"id": "healthy", "input": {"category": ["games"], "tags": []},
+       "expected": {"match_count": [1], "recent_actions": ["buy#2"], "context_count": [1], "tag_overlap": [0]}}
+    ]
+  },
+  {
+    "id": "later-clock",
+    "shared": {
+      "history": ["books", "games", "books", "books"],
+      "actions": ["view", "buy", "cart", "click"],
+      "times": [9.0, 7.0, 3.0, 11.0],
+      "now": [14.0]
+    },
+    "expectedShared": {"history_size": [4]},
+    "items": [
+      {"id": "same", "input": {"category": ["books"], "tags": ["games"]},
+       "expected": {"match_count": [3], "recent_actions": ["view#2", "cart#3"], "context_count": [3], "tag_overlap": [1]}},
+      {"id": "healthy", "input": {"category": ["games"], "tags": []},
+       "expected": {"match_count": [1], "recent_actions": ["buy#3"], "context_count": [1], "tag_overlap": [0]}}
+    ]
+  },
+  {
+    "id": "empty-history",
+    "shared": {"history": [], "actions": [], "times": [], "now": [10.0]},
+    "expectedShared": {"history_size": [0]},
+    "items": [
+      {"id": "cold", "input": {"category": ["books"], "tags": ["books"]},
+       "expected": {"match_count": [0], "recent_actions": [], "context_count": [0], "tag_overlap": [0]}}
+    ]
+  },
+  {
+    "id": "missing-history",
+    "shared": {"actions": [], "times": [], "now": [10.0]},
+    "expectedShared": {"history_size": [-10]},
+    "items": [
+      {"id": "cold", "input": {"category": ["books"], "tags": ["books"]},
+       "expected": {"match_count": [-1], "recent_actions": ["unavailable"], "context_count": [-2], "tag_overlap": [-3]}}
+    ]
+  }
+]

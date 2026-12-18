@@ -1,0 +1,28 @@
+[
+  {
+    "id":"first-user",
+    "shared":{"events":[{"industryId":"A","region":"B"},{"industryId":"B","region":"B"},{"industryId":"A","region":"C"}]},
+    "expectedShared":{},
+    "items":[
+      {"id":"a", "input":{"left_key":["A"],"right_key":["A"]},
+       "expected":{"left_count":[2],"right_count":[2],"subset_count":[2],"region_count":[0]}},
+      {"id":"b", "input":{"left_key":["A"],"right_key":["C"]},
+       "expected":{"left_count":[2],"right_count":[0],"subset_count":[2],"region_count":[0]}},
+      {"id":"c", "input":{"left_key":["B"],"right_key":["C"]},
+       "expected":{"left_count":[1],"right_count":[0],"subset_count":[0],"region_count":[2]}}
+    ]
+  },
+  {
+    "id":"second-user",
+    "shared":{"events":[{"industryId":"B","region":"A"},{"industryId":"C","region":"B"},{"industryId":"C","region":"A"}]},
+    "expectedShared":{},
+    "items":[
+      {"id":"a", "input":{"left_key":["A"],"right_key":["A"]},
+       "expected":{"left_count":[0],"right_count":[0],"subset_count":[0],"region_count":[2]}},
+      {"id":"b", "input":{"left_key":["A"],"right_key":["C"]},
+       "expected":{"left_count":[0],"right_count":[2],"subset_count":[0],"region_count":[2]}},
+      {"id":"c", "input":{"left_key":["B"],"right_key":["C"]},
+       "expected":{"left_count":[1],"right_count":[2],"subset_count":[0],"region_count":[1]}}
+    ]
+  }
+]

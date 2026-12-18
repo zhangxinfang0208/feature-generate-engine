@@ -4,6 +4,7 @@ import com.example.featuredag.api.FeatureDagEngine;
 import com.example.featuredag.api.FeatureGenerationException;
 import com.example.featuredag.api.GenerateResult;
 import com.example.featuredag.api.InitOptions;
+import com.example.featuredag.api.OfflineGenerateRequest;
 import com.example.featuredag.api.OnlineColumnarGenerateRequest;
 import com.example.featuredag.api.OnlineGenerateRequest;
 import com.example.featuredag.physical.ExecutionEnvironment;
@@ -14,6 +15,7 @@ import org.junit.runners.Parameterized;
 
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -69,6 +71,23 @@ public class RankingEndToEndTest {
     @Test
     public void columnarInputsKeepDuplicateIdsMissingCellsAndEmptySequences() {
         cases.verifyColumnar(engine(ExecutionEnvironment.ONLINE, true, OUTPUTS));
+    }
+
+    @Test
+    public void zeroMatchesPreserveEmptySequenceOnlyWithMissingPropagation() {
+        Map<String, List<?>> row = new LinkedHashMap<>();
+        row.put("history", singletonList("books"));
+        row.put("actions", singletonList("view"));
+        row.put("times", singletonList(9.0));
+        row.put("now", singletonList(10.0));
+        row.put("category", singletonList("games"));
+        for (boolean propagate : new boolean[] {false, true}) {
+            FeatureDagEngine engine = engine(ExecutionEnvironment.OFFLINE, propagate, "contexts", "context_count");
+            Map<String, List<?>> values = engine.generate(new OfflineGenerateRequest("zero", row)).featureValues();
+            assertEquals(propagate ? Collections.emptyList() : singletonList("unavailable"),
+                    values.get("recent_actions"));
+            assertEquals(singletonList(propagate ? 0 : 1), values.get("context_count"));
+        }
     }
 
     @Test

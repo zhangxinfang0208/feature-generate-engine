@@ -78,6 +78,24 @@ public class FusionEndToEndTest {
     }
 
     @Test
+    public void firstMatchNeedsASuccessfulRowBeforeTheRuleCountsAsCovered() {
+        Group group = cases.groups[0];
+        EndToEndTrace trace = new EndToEndTrace();
+        FeatureDagEngine engine = FeatureDagEngine.init(cases.model, InitOptions.builder()
+                .environment(ExecutionEnvironment.ONLINE).fusionEnabled(true).propagateMissingInputs(true)
+                .targetFeatures(Collections.singleton("first")).runtimeTraceObserver(trace).build());
+        assertTrue(engine.describePhysicalPlan().contains("rewriteRuleId=sequence-first-match"));
+        // favorites 仅包含 A 和 C。首行查询 B，会在 first_element 失败后由输出节点填入 none。
+        for (int i = 0; i < 2; i++) {
+            EndToEndCases.Item item = group.items.get(i);
+            GenerateResult result = engine.generate(new OnlineGenerateRequest(
+                    item.id, group.shared, singletonList(item.input)));
+            assertEquals(item.expected.get("first"), result.candidateFeatureValues().get(0).get("first"));
+            assertEquals(i == 0 ? Collections.emptySet() : Collections.singleton("sequence-first-match"), trace.rules);
+        }
+    }
+
+    @Test
     public void overlappingSelectionsShareOnlyIdenticalFunctionsAndViews() {
         EndToEndTrace trace = new EndToEndTrace();
         FeatureDagEngine engine = FeatureDagEngine.init(cases.model, options(true, trace));

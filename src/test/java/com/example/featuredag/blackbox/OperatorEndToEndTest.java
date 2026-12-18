@@ -7,12 +7,13 @@ import com.example.featuredag.api.OnlineBatchGenerateResult;
 import com.example.featuredag.api.OnlineRequestGroup;
 import com.example.featuredag.blackbox.EndToEndCases.Group;
 import com.example.featuredag.blackbox.EndToEndCases.Item;
-import com.example.featuredag.operator.BatchKernelKind;
+import com.example.featuredag.operator.BatchDomain;
 import com.example.featuredag.operator.OperatorDefinition;
 import com.example.featuredag.operator.OperatorRegistry;
 import com.example.featuredag.operator.builtin.InitialBusinessOperators;
 import com.example.featuredag.physical.ExecutionEnvironment;
 import com.example.featuredag.runtime.OperatorInvocationKind;
+import com.example.featuredag.runtime.RuntimeTraceObserver;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
@@ -26,6 +27,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static java.util.Collections.emptyList;
+import static java.util.Collections.singletonList;
 import static org.junit.Assert.assertEquals;
 
 public class OperatorEndToEndTest {
@@ -43,38 +46,69 @@ public class OperatorEndToEndTest {
         return names;
     }
 
+    // 每次调用单独收集，不能让后一次批调用掩盖前一次漏执行或路由不符。
+    private static RuntimeTraceObserver collect(List<EndToEndTrace> calls) {
+        return (id, plan, result) -> {
+            EndToEndTrace trace = new EndToEndTrace();
+            trace.onExecutionFinished(id, plan, result);
+            calls.add(trace);
+        };
+    }
+
     @Test
     public void everyStandardOperatorExecutesInSingleAndBatch() {
-        EndToEndTrace trace = new EndToEndTrace();
+        List<EndToEndTrace> calls = new ArrayList<>();
         FeatureDagEngine engine = FeatureDagEngine.init(cases.model, InitOptions.builder()
                 .environment(ExecutionEnvironment.OFFLINE).propagateMissingInputs(true)
-                .runtimeTraceObserver(trace).build());
+                .runtimeTraceObserver(collect(calls)).build());
         cases.verifyOffline(engine);
-        EndToEndTrace.assertCoverage("Single", standardOperators(), trace.single);
-        assertBatch("Offline Batch", trace);
+        int rows = 0;
+        for (Group group : cases.groups) rows += group.items.size();
+        assertEquals(rows + 1, calls.size());
+        for (int i = 0; i < rows; i++) {
+            EndToEndTrace.assertCoverage("Single/" + i, standardOperators(), calls.get(i).single);
+        }
+        assertBatch("Offline Batch", calls.get(rows));
     }
 
     private static void assertBatch(String path, EndToEndTrace trace) {
         EndToEndTrace.assertCoverage(path, standardOperators(), trace.batch.keySet());
+        Set<String> nativeOperators = new LinkedHashSet<>();
+        for (Map.Entry<String, OperatorInvocationKind> entry : trace.batch.entrySet()) {
+            if (entry.getValue() == OperatorInvocationKind.BATCH_NATIVE) nativeOperators.add(entry.getKey());
+            else assertEquals(path + "/" + entry.getKey(),
+                    OperatorInvocationKind.BATCH_SCALAR_ADAPTER, entry.getValue());
+        }
+        EndToEndTrace.assertCoverage(path + " native", NativeBatchDispatch.examples().keySet(), nativeOperators);
+    }
+
+    @Test
+    public void registeredNativeKernelsRunInBothDirectAndBoundDispatch() {
         OperatorRegistry registry = OperatorRegistry.standard();
-        for (String name : standardOperators()) {
-            OperatorInvocationKind expected = registry.batchKernelKind(name) == BatchKernelKind.NATIVE
-                    ? OperatorInvocationKind.BATCH_NATIVE : OperatorInvocationKind.BATCH_SCALAR_ADAPTER;
-            assertEquals(path + "/" + name, expected, trace.batch.get(name));
+        for (Map.Entry<String, List<Object>> example : NativeBatchDispatch.examples().entrySet()) {
+            OperatorDefinition op = registry.require(example.getKey());
+            NativeBatchDispatch.verify(op, example.getValue(), BatchDomain.OFFLINE_ROW);
+            NativeBatchDispatch.verify(op, example.getValue(), BatchDomain.ONLINE_CANDIDATE);
         }
     }
 
     @Test
     public void allCandidateOperatorsExecuteForRowAndColumnInputs() {
-        EndToEndTrace trace = new EndToEndTrace();
+        List<EndToEndTrace> calls = new ArrayList<>();
         FeatureDagEngine engine = FeatureDagEngine.init(cases.model, InitOptions.builder()
                 .environment(ExecutionEnvironment.ONLINE).fusionEnabled(false)
-                .propagateMissingInputs(true).runtimeTraceObserver(trace).build());
+                .propagateMissingInputs(true).runtimeTraceObserver(collect(calls)).build());
         cases.verifyOnline(engine);
-        assertBatch("Online", trace);
-        trace.batch.clear();
+        assertEquals(cases.groups.length + 1, calls.size());
+        for (int i = 0; i < cases.groups.length; i++) assertBatch("Online/" + i, calls.get(i));
+        assertBatch("Online Batch", calls.get(cases.groups.length));
+        calls.clear();
         cases.verifyColumnar(engine);
-        assertBatch("Columnar", trace);
+        assertEquals(2 * cases.groups.length, calls.size());
+        for (int i = 0; i < cases.groups.length; i++) {
+            assertBatch("Columnar rows/" + i, calls.get(2 * i));
+            assertBatch("Columnar columns/" + i, calls.get(2 * i + 1));
+        }
     }
 
     @Test
@@ -101,6 +135,9 @@ public class OperatorEndToEndTest {
         List<Map<String, List<?>>> rows = new ArrayList<>();
         for (Item item : items) rows.add(item.input);
         List<OnlineRequestGroup> groups = new ArrayList<>();
+        Map<String, Object> newEvent = new LinkedHashMap<>();
+        newEvent.put("key", "X");
+        newEvent.put("value", 4);
         for (int offset : new int[] {0, 32}) {
             Map<String, List<?>> shared = new LinkedHashMap<>();
             for (String name : Arrays.asList("history", "events")) {
@@ -108,28 +145,43 @@ public class OperatorEndToEndTest {
                 List<Object> padded = new ArrayList<>(Collections.nCopies(64, filler));
                 int index = offset;
                 for (Object value : sample.shared.get(name)) padded.set(index++, value);
+                // 同时改变元素集合和下标。只平移序列无法识别 intersection 错用首组索引。
+                if (offset != 0) {
+                    if ("history".equals(name)) padded.set(offset + 1, "X");
+                    else padded.set(offset, newEvent);
+                }
                 shared.put(name, padded);
             }
             groups.add(new OnlineRequestGroup("offset-" + offset, shared, rows));
         }
         OnlineBatchGenerateResult result = engine.generateBatch(new OnlineBatchGenerateRequest("indexed", groups));
         assertEquals(2, result.groupResults().size());
-        for (int g = 0; g < groups.size(); g++) {
-            List<Map<String, List<?>>> actual = result.groupResults().get(g).candidateFeatureValues();
-            assertEquals(items.size(), actual.size());
-            for (int i = 0; i < items.size(); i++) {
-                Map<String, List<?>> expected = new LinkedHashMap<>();
-                for (String name : targets) {
-                    List<?> values = items.get(i).expected.get(name);
-                    if (name.endsWith("positions")) {
-                        List<Integer> shifted = new ArrayList<>();
-                        for (Object pos : values) shifted.add((Integer) pos + 32 * g);
-                        values = shifted;
-                    }
-                    expected.put(name, values);
-                }
-                ExternalGoldenCasesVerifier.assertValues("group-" + g + "/item-" + i, expected, actual.get(i));
-            }
+        List<Map<String, List<?>>> first = result.groupResults().get(0).candidateFeatureValues();
+        assertEquals(rows.size(), first.size());
+        for (int i = 0; i < first.size(); i++) {
+            Map<String, List<?>> expected = new LinkedHashMap<>(items.get(i).expected);
+            expected.keySet().retainAll(targets);
+            ExternalGoldenCasesVerifier.assertValues("first/item-" + i, expected, first.get(i));
         }
+
+        // 第二组历史为 A X A C，事件为 X4 C2 A3，查询标签依次为 BAB、XYX、CXA、BAB。
+        Object c2 = sample.shared.get("events").get(1);
+        Object a3 = sample.shared.get("events").get(2);
+        List<Map<String, List<?>>> second = result.groupResults().get(1).candidateFeatureValues();
+        assertEquals(rows.size(), second.size());
+        for (Map<String, List<?>> row : second) assertEquals(targets, row.keySet());
+        assertIndexedRow(second.get(0), emptyList(), Arrays.asList(32, 34), singletonList("A"), singletonList(a3));
+        assertIndexedRow(second.get(1), singletonList(33), singletonList(33), singletonList("X"), singletonList(newEvent));
+        assertIndexedRow(second.get(2), singletonList(35), Arrays.asList(32, 33, 34, 35),
+                Arrays.asList("C", "X", "A"), Arrays.asList(newEvent, c2, a3));
+        assertEquals(second.get(0), second.get(3));
+    }
+
+    private static void assertIndexedRow(Map<String, List<?>> row, List<Integer> positions,
+            List<Integer> any, List<String> common, List<?> events) {
+        assertEquals("positions", positions, row.get("positions"));
+        assertEquals("any_positions", any, row.get("any_positions"));
+        assertEquals("common", common, row.get("common"));
+        assertEquals("events_for_tags", events, row.get("events_for_tags"));
     }
 }

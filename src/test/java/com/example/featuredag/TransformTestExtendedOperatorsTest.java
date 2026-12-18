@@ -22,8 +22,10 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.Test;
 
+import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -33,6 +35,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
@@ -47,7 +50,7 @@ import static org.junit.Assert.assertTrue;
  *
  * <p>平台输入适配语义：encode=pureDense 的 365D 整型序列按 dft=0 补齐到 365；
  * 核心引擎公共 API 接收的是适配后的 List，因此样例解析器显式模拟该边界转换。
- * dft 仍只在源缺失时生效，筛选未命中静默输出空序列。</p>
+ * 样例显式启用缺失传播，筛选零命中保留空序列，算子失败仍可回退到 dft。</p>
  */
 public final class TransformTestExtendedOperatorsTest {
     private static final String MODEL_RESOURCE =
@@ -232,7 +235,7 @@ public final class TransformTestExtendedOperatorsTest {
 
         Map<String, List<?>> noMatchValues = batch.rows().get(1);
         assertFeatureValuesEqual(goldenSection("no_match_feature_values"), noMatchValues);
-        // 筛选未命中静默输出空序列（dft 不参与，边界语义见 2089bc8）。
+        // 输入有效，筛选零命中，保留空序列。
         assertTrue(noMatchValues.get(PKG_SLOT_AGE).isEmpty());
         // add(base, 5) 的字面量基线：空集长度 0 + 5 = 5，仍产出 Long 载体。
         assertEquals(Long.valueOf(5L), noMatchValues.get(PKG_CNT_SMOOTH).get(0));
@@ -248,6 +251,7 @@ public final class TransformTestExtendedOperatorsTest {
                 resource(MODEL_RESOURCE),
                 InitOptions.builder()
                         .environment(ExecutionEnvironment.OFFLINE)
+                        .propagateMissingInputs(true)
                         .planId("transform-test-extended-ut")
                         .build());
     }
@@ -273,7 +277,7 @@ public final class TransformTestExtendedOperatorsTest {
     }
 
     private static Map<String, List<?>> sampleRow() {
-        String[] lines = resource(SAMPLE_RESOURCE).strip().split("\\R");
+        String[] lines = resource(SAMPLE_RESOURCE).split("\\R");
         if (lines.length != 2) {
             throw new AssertionError("Expected one TSV header and one data row");
         }
@@ -400,8 +404,8 @@ public final class TransformTestExtendedOperatorsTest {
         if (stream == null) {
             throw new AssertionError("Missing test resource: " + name);
         }
-        try (InputStream input = stream) {
-            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        try (BufferedReader input = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+            return input.lines().collect(Collectors.joining("\n"));
         } catch (IOException error) {
             throw new AssertionError("Failed to read test resource: " + name, error);
         }

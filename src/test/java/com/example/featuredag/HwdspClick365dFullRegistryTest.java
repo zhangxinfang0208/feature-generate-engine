@@ -9,6 +9,7 @@ import com.example.featuredag.api.OfflineGenerateRequest;
 import com.example.featuredag.config.FeatureConfig;
 import com.example.featuredag.config.FeatureConfigLoader;
 import com.example.featuredag.config.FeatureConfigMapper;
+import com.example.featuredag.config.FeatureOutputDescriptor;
 import com.example.featuredag.config.FeatureSetConfig;
 import com.example.featuredag.config.MappedFeatureSet;
 import com.example.featuredag.logical.LogicalDag;
@@ -22,8 +23,10 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.Test;
 
+import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -33,6 +36,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
@@ -159,14 +163,14 @@ public final class HwdspClick365dFullRegistryTest {
                 resource(VERBATIM_RESOURCE),
                 InitOptions.builder()
                         .environment(ExecutionEnvironment.OFFLINE)
+                        .propagateMissingInputs(true)
                         .planId("transform-test-verbatim-ut")
                         .build());
         Map<String, List<?>> values = engine.generate(new OfflineGenerateRequest(
                 "transform-test-verbatim-single",
                 subRow(sampleRow(), PACKAGE_SEQUENCE, APPC2_SEQUENCE))).featureValues();
 
-        // 样例行 appc2 序列中没有目标类目取值：筛选未命中静默输出空序列，dft 不参与
-        // （边界语义见 2089bc8：dft 仅在源缺失时生效）。
+        // 输入完整、目标类目未命中。开启缺失传播后保留合法空序列。
         assertEquals(
                 Collections.singleton("small_appc2_click_pkg_strength_seq"),
                 values.keySet());
@@ -224,7 +228,7 @@ public final class HwdspClick365dFullRegistryTest {
         assertEquals(FINAL_OUTPUTS, mapped.targetFeatures());
         // order 属性驱动输出顺序：1..17 依次对应原模型、扩展业务和算术测试输出。
         List<String> outputOrder = new ArrayList<String>();
-        for (var output : mapped.outputs()) outputOrder.add(output.featureName());
+        for (FeatureOutputDescriptor output : mapped.outputs()) outputOrder.add(output.featureName());
         assertEquals(ORDERED_OUTPUTS, outputOrder);
 
         LogicalDag dag = new LogicalDagBuilder(
@@ -388,6 +392,7 @@ public final class HwdspClick365dFullRegistryTest {
                 resource(MODEL_RESOURCE),
                 InitOptions.builder()
                         .environment(ExecutionEnvironment.OFFLINE)
+                        .propagateMissingInputs(true)
                         .planId("hwdsp-click-365d-full-registry-ut")
                         .build());
     }
@@ -413,7 +418,7 @@ public final class HwdspClick365dFullRegistryTest {
     }
 
     private static Map<String, List<?>> sampleRow() {
-        String[] lines = resource(SAMPLE_RESOURCE).strip().split("\\R");
+        String[] lines = resource(SAMPLE_RESOURCE).split("\\R");
         if (lines.length != 2) {
             throw new AssertionError("Expected one TSV header and one data row");
         }
@@ -534,8 +539,8 @@ public final class HwdspClick365dFullRegistryTest {
         if (stream == null) {
             throw new AssertionError("Missing test resource: " + name);
         }
-        try (InputStream input = stream) {
-            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        try (BufferedReader input = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+            return input.lines().collect(Collectors.joining("\n"));
         } catch (IOException error) {
             throw new AssertionError("Failed to read test resource: " + name, error);
         }

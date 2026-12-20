@@ -71,8 +71,7 @@ public final class FeatureDagEngine {
     private final Set<String> requiredSharedInputNames;
     private final Set<String> requiredCandidateInputNames;
     private final PhysicalPlan plan;
-    private final DagRuntime runtime;
-    private final DagRuntime.BoundOnlinePlan onlinePlan;
+    private final DagRuntime.BoundPlan runtimePlan;
     private final FeatureInputDecoder inputDecoder;
     private final FeatureOutputEncoder outputEncoder;
     private final RuntimeObservabilityController observabilityController;
@@ -85,7 +84,7 @@ public final class FeatureDagEngine {
             String planId,
             LogicalDag logicalDag,
             PhysicalPlan plan,
-            DagRuntime runtime,
+            DagRuntime.BoundPlan runtimePlan,
             FeatureInputDecoder inputDecoder,
             FeatureOutputEncoder outputEncoder,
             RuntimeObservabilityController observabilityController,
@@ -123,8 +122,7 @@ public final class FeatureDagEngine {
         this.requiredSharedInputNames = Collections.unmodifiableSet(sharedInputs);
         this.requiredCandidateInputNames = Collections.unmodifiableSet(candidateInputs);
         this.plan = plan;
-        this.runtime = runtime;
-        this.onlinePlan = environment == ExecutionEnvironment.ONLINE ? runtime.bindOnline(plan) : null;
+        this.runtimePlan = runtimePlan;
         this.inputDecoder = inputDecoder;
         this.outputEncoder = outputEncoder;
         this.observabilityController = Objects.requireNonNull(
@@ -617,9 +615,8 @@ public final class FeatureDagEngine {
             ExecutionResult result = measure(
                     observation,
                     ExecutionPhase.RUNTIME,
-                    () -> onlinePlan != null ? onlinePlan.execute(context)
-                            : runtime.execute(plan, context,
-                                    observation != null || runtimeTraceObserver != RuntimeTraceObserver.NOOP));
+                    () -> runtimePlan.execute(context,
+                            observation != null || runtimeTraceObserver != RuntimeTraceObserver.NOOP));
             publishRuntimeTrace(context.executionId(), result);
             return result;
         } catch (RuntimeException error) {
@@ -815,7 +812,8 @@ public final class FeatureDagEngine {
                     dag, mapped.outputs());
             return new FeatureDagEngine(
                     options.environment(), mapped, planId, dag, plan,
-                    new DagRuntime(operators, executors, options.propagateMissingInputs()),
+                    new DagRuntime(operators, executors, options.propagateMissingInputs())
+                            .bind(plan, options.nodeParallelism()),
                     inputDecoder,
                     outputEncoder,
                     options.observabilityController(),

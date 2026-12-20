@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 单次执行的上下文（运行时）：承载单请求、离线行批或在线分组批输入，
@@ -36,6 +37,16 @@ public final class ExecutionContext {
     private Map<String, RuntimeNodeState> nodeStates;
     private int expectedLiveSlots;
     private Map<String, MissingRows> missingSlots;
+    private Object batchFailureLock;
+
+    /** 节点结果与状态表结构由调用线程发布，缺失标记在节点内部就可能被读取。 */
+    void prepareParallel(boolean propagateMissingInputs) {
+        batchFailureLock = new Object();
+        if (propagateMissingInputs) {
+            missingSlots = missingSlots == null ? new ConcurrentHashMap<String, MissingRows>()
+                    : new ConcurrentHashMap<String, MissingRows>(missingSlots);
+        }
+    }
 
     // 外部调用者可能已经取得低层 Map 引用，只初始化未创建的容器。
     void prepareStorage(int nodes, int liveSlots) {
@@ -210,6 +221,15 @@ public final class ExecutionContext {
 
     /** 顶层批元素不可变；逐个值句柄只扫描一次，不能依赖算子纯度推断成功。 */
     EvaluationFailure firstBatchFailure(ValueHandle handle) {
+        if (batchFailureLock != null) {
+            synchronized (batchFailureLock) {
+                return checkBatchFailure(handle);
+            }
+        }
+        return checkBatchFailure(handle);
+    }
+
+    private EvaluationFailure checkBatchFailure(ValueHandle handle) {
         List<?> values;
         if (handle instanceof CandidateVectorValue vector) values = vector.values();
         else if (handle instanceof OfflineBatchValue batch) values = batch.values();

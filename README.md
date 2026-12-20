@@ -13,6 +13,10 @@
 设置 `.fusionEnabled(false)` 并重建引擎可关闭全部融合。未配置任何融合选项时默认关闭。
 [接入示例与扩展约束](docs/architecture/operator-optimization-extension.md#融合扩展入口)。
 
+通过 `InitOptions.builder().environment(ExecutionEnvironment.OFFLINE).nodeParallelism(4).build()`
+可让调用线程和最多 3 个辅助线程并行执行独立的物理节点。在线入口也支持此选项。默认值为 1，
+保持串行。小请求建议先保留默认值。适用场景、并发上限和失败处理见[物理节点并行执行](docs/physical-node-parallelism-todo.md)。
+
 ## 标准算子
 
 `OperatorRegistry.standard()` 注册以下 32 个算子：

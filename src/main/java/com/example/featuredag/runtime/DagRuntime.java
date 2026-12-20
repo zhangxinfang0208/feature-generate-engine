@@ -17,6 +17,7 @@ import com.example.featuredag.physical.ExecutionEnvironment;
 import com.example.featuredag.physical.ExecutionStage;
 import com.example.featuredag.physical.OperatorInvocationPolicy;
 import com.example.featuredag.physical.PhysicalNode;
+import com.example.featuredag.physical.PhysicalNodeSchedule;
 import com.example.featuredag.physical.PhysicalPlan;
 import com.example.featuredag.physical.SequenceViewInputMode;
 
@@ -29,6 +30,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.IntConsumer;
 import java.util.function.UnaryOperator;
 
 /**
@@ -62,6 +64,62 @@ public final class DagRuntime {
     /** C9/C10：在初始化阶段解析槽位和执行器，只绑定当前引擎的不可变在线计划。 */
     public BoundOnlinePlan bindOnline(PhysicalPlan plan) {
         return new BoundOnlinePlan(plan);
+    }
+
+    /** C10：绑定当前引擎的在线地址表与可选的物理节点调度表。 */
+    public BoundPlan bind(PhysicalPlan plan, int nodeParallelism) {
+        if (nodeParallelism < 1) throw new IllegalArgumentException("nodeParallelism must be positive");
+        return new BoundPlan(plan, nodeParallelism);
+    }
+
+    public final class BoundPlan {
+        private final PhysicalPlan plan;
+        private final BoundOnlinePlan online;
+        private final PhysicalNodeSchedule schedule;
+        private final NodeWorkers workers;
+
+        private BoundPlan(PhysicalPlan plan, int parallelism) {
+            this.plan = plan;
+            online = plan.environment() == ExecutionEnvironment.ONLINE ? bindOnline(plan) : null;
+            schedule = parallelism > 1 ? new PhysicalNodeSchedule(plan, operatorRegistry) : null;
+            workers = schedule != null && schedule.maxWidth() > 1
+                    ? new NodeWorkers(Math.min(parallelism, schedule.maxWidth())) : null;
+        }
+
+        public ExecutionResult execute(ExecutionContext context, boolean retainIntermediateValues) {
+            // 保留预绑定在线执行的历史槽位生命周期。
+            return DagRuntime.this.execute(plan, context, online != null || retainIntermediateValues,
+                    online, workers == null ? null : this);
+        }
+
+        private void executeLevels(ExecutionContext context, boolean retain) {
+            context.prepareParallel(propagateMissingInputs);
+            List<PhysicalNode> nodes = plan.nodes();
+            // 在调用线程按计划次序建立状态表，工作线程只写各自节点的状态和缺失标记。
+            RuntimeNodeState[] states = new RuntimeNodeState[nodes.size()];
+            for (int i = 0; i < nodes.size(); i++) {
+                states[i] = context.state(nodes.get(i).physicalNodeId());
+            }
+            IntConsumer run = index -> executeNode(nodes.get(index), context,
+                    online == null ? null : online.nodes[index], states[index], true);
+            try {
+                for (PhysicalNodeSchedule.Level level : schedule.levels()) {
+                    workers.execute(level.nodes(), run);
+                    // 同层无读写依赖。统一发布可避免并发修改可被扩展取得的 LinkedHashMap。
+                    for (int index : level.nodes()) {
+                        context.storeResult(nodes.get(index).outputSlot(), index, states[index].resultHandle());
+                    }
+                    if (!retain) {
+                        for (PhysicalPlan.SlotRelease release : level.releases()) {
+                            context.releaseIntermediate(release.slot(), release.physicalNodeId());
+                        }
+                    }
+                }
+            } catch (RuntimeException | Error failure) {
+                context.nodeStates().values().removeIf(state -> state.status() == ExecutionStatus.NOT_STARTED);
+                throw failure;
+            }
+        }
     }
 
     private record BoundNode(int output, int[] inputs, PhysicalExecutor executor,
@@ -102,7 +160,7 @@ public final class DagRuntime {
         }
 
         public ExecutionResult execute(ExecutionContext context) {
-            return DagRuntime.this.execute(plan, context, true, this);
+            return DagRuntime.this.execute(plan, context, true, this, null);
         }
     }
 
@@ -127,11 +185,11 @@ public final class DagRuntime {
 
     /** retainIntermediateValues=false 仅用于无需值追踪的执行；公共低层默认保留。 */
     public ExecutionResult execute(PhysicalPlan plan, ExecutionContext context, boolean retainIntermediateValues) {
-        return execute(plan, context, retainIntermediateValues, null);
+        return execute(plan, context, retainIntermediateValues, null, null);
     }
 
     private ExecutionResult execute(PhysicalPlan plan, ExecutionContext context,
-            boolean retainIntermediateValues, BoundOnlinePlan bound) {
+            boolean retainIntermediateValues, BoundOnlinePlan bound, BoundPlan parallel) {
         if (plan.environment() != context.environment()) {
             throw new IllegalArgumentException(
                     "Plan environment " + plan.environment() + " does not match context " + context.environment());
@@ -144,12 +202,17 @@ public final class DagRuntime {
         } else {
             context.prepareIndexedStorage(bound.indexes);
         }
-        // C9：按物理拓扑序逐节点执行，每个节点只写入计划分配的唯一输出槽（slot:N）。
-        for (int index = 0; index < plan.nodes().size(); index++) {
-            executeNode(plan.nodes().get(index), context, bound == null ? null : bound.nodes[index]);
-            if (!retainIntermediateValues) {
-                for (PhysicalPlan.SlotRelease release : plan.releasesAfterNode(index)) {
-                    context.releaseIntermediate(release.slot(), release.physicalNodeId());
+        if (parallel != null) {
+            parallel.executeLevels(context, retainIntermediateValues);
+        } else {
+            for (int index = 0; index < plan.nodes().size(); index++) {
+                PhysicalNode node = plan.nodes().get(index);
+                executeNode(node, context, bound == null ? null : bound.nodes[index],
+                        context.state(node.physicalNodeId()), false);
+                if (!retainIntermediateValues) {
+                    for (PhysicalPlan.SlotRelease release : plan.releasesAfterNode(index)) {
+                        context.releaseIntermediate(release.slot(), release.physicalNodeId());
+                    }
                 }
             }
         }
@@ -166,9 +229,9 @@ public final class DagRuntime {
                 outputs, context.nodeStates(), context.runtimeCache().snapshot());
     }
 
-    private void executeNode(PhysicalNode node, ExecutionContext context, BoundNode bound) {
-        RuntimeNodeState state = context.state(node.physicalNodeId());
-        // 状态更新与槽写入包在同一异常边界内：成功节点一定有结果，失败节点保留耗时和原始异常。
+    private void executeNode(PhysicalNode node, ExecutionContext context, BoundNode bound,
+            RuntimeNodeState state, boolean deferPublication) {
+        // 串行路径直接写槽。并行路径先把值存入节点状态，层结束后由调用线程统一写槽。
         state.markRunning();
         long start = System.nanoTime();
         try {
@@ -199,7 +262,9 @@ public final class DagRuntime {
                     }
                 };
             }
-            context.storeResult(node.outputSlot(), bound == null ? -1 : bound.output(), result);
+            if (!deferPublication) {
+                context.storeResult(node.outputSlot(), bound == null ? -1 : bound.output(), result);
+            }
             state.markSuccess(result, System.nanoTime() - start);
         } catch (RuntimeException error) {
             state.markFailure(error, System.nanoTime() - start);

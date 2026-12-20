@@ -18,6 +18,7 @@ import java.util.Objects;
 import java.util.Set;
 
 public final class InitOptions {
+    private final int nodeParallelism;
     private final boolean propagateMissingInputs;
     private final boolean fusionEnabled;
     private final boolean onlineSequenceFusion;
@@ -34,6 +35,7 @@ public final class InitOptions {
     private final List<FusionExtension> resolvedFusionExtensions;
 
     private InitOptions(Builder builder) {
+        this.nodeParallelism = builder.nodeParallelism;
         this.propagateMissingInputs = builder.propagateMissingInputs;
         this.onlineSequenceFusion = builder.onlineSequenceFusion;
         this.environment = Objects.requireNonNull(builder.environment, "environment");
@@ -94,6 +96,7 @@ public final class InitOptions {
     @Deprecated
     public boolean onlineSequenceFusion() { return onlineSequenceFusion; }
     public boolean propagateMissingInputs() { return propagateMissingInputs; }
+    public int nodeParallelism() { return nodeParallelism; }
     public String planId() { return planId; }
     public Set<String> targetFeatures() { return targetFeatures; }
     public Map<String, Set<EntityScope>> rawFeatureScopes() { return rawFeatureScopes; }
@@ -135,6 +138,7 @@ public final class InitOptions {
     }
 
     public static final class Builder {
+        private int nodeParallelism = 1;
         private boolean propagateMissingInputs;
         private Boolean fusionEnabled;
         private boolean onlineSequenceFusion;
@@ -156,6 +160,13 @@ public final class InitOptions {
         }
 
         private ExecutionEnvironment environment;
+
+        /** 物理节点执行并行度，含调用线程。默认 1 保持串行，辅助线程由同一引擎的请求共享。 */
+        public Builder nodeParallelism(int value) {
+            if (value < 1) throw new IllegalArgumentException("nodeParallelism must be positive");
+            this.nodeParallelism = value;
+            return this;
+        }
 
         /** 模型级策略：缺失 BASE 短路，成功得到的空序列保留；默认沿用历史回退。 */
         public Builder propagateMissingInputs(boolean enabled) {

@@ -611,24 +611,24 @@ public final class FeatureDagEngine {
     private ExecutionResult executeRuntime(
             ExecutionContext context,
             ExecutionObservation observation) {
+        ExecutionResult result;
         try {
-            ExecutionResult result = measure(
+            result = measure(
                     observation,
                     ExecutionPhase.RUNTIME,
                     () -> runtimePlan.execute(context,
                             observation != null || runtimeTraceObserver != RuntimeTraceObserver.NOOP));
-            publishRuntimeTrace(context.executionId(), result);
-            return result;
-        } catch (RuntimeException error) {
-            // 失败时也发布已完成节点，便于从最后一个 FAILED 节点定位参数和根因。
-            publishRuntimeTrace(
-                    context.executionId(),
-                    new ExecutionResult(
-                            Map.of(),
-                            context.nodeStates(),
-                            context.runtimeCache().snapshot()));
-            throw attachRuntimeNodeContext(context, error);
+        } catch (RuntimeException | Error error) {
+            // 所有在途节点已结束。只有开启原值跟踪时才为失败构造快照。
+            if (runtimeTraceObserver != RuntimeTraceObserver.NOOP) {
+                publishRuntimeTrace(context.executionId(), new ExecutionResult(
+                        Collections.emptyMap(), context.nodeStates(), context.runtimeCache().snapshot()));
+            }
+            if (error instanceof Error) throw (Error) error;
+            throw attachRuntimeNodeContext(context, (RuntimeException) error);
         }
+        publishRuntimeTrace(context.executionId(), result);
+        return result;
     }
 
     private RuntimeException attachRuntimeNodeContext(
@@ -701,7 +701,7 @@ public final class FeatureDagEngine {
         long start = System.nanoTime();
         try {
             return operation.get();
-        } catch (RuntimeException error) {
+        } catch (RuntimeException | Error error) {
             observation.markFailure(phase, error);
             throw error;
         } finally {

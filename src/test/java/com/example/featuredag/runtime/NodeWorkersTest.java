@@ -1,5 +1,6 @@
 package com.example.featuredag.runtime;
 
+import org.junit.After;
 import org.junit.Test;
 
 import java.util.Arrays;
@@ -13,6 +14,12 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.Assert.*;
 
 public class NodeWorkersTest {
+    private final NodeWorkers.Pool pool = new NodeWorkers.Pool(1);
+
+    @After public void closePool() {
+        pool.close();
+    }
+
     private static void await(CountDownLatch latch) {
         try {
             assertTrue("worker did not reach barrier", latch.await(5, TimeUnit.SECONDS));
@@ -24,7 +31,7 @@ public class NodeWorkersTest {
     @Test public void concurrentFailuresAreJoinedAndFirstPlanIndexWins() {
         CountDownLatch both = new CountDownLatch(2);
         AtomicInteger finished = new AtomicInteger();
-        NodeWorkers workers = new NodeWorkers(2);
+        NodeWorkers workers = new NodeWorkers(2, pool);
         IllegalStateException error = assertThrows(IllegalStateException.class,
                 () -> workers.execute(Arrays.asList(3, 5, 7), index -> {
                     both.countDown();
@@ -37,7 +44,28 @@ public class NodeWorkersTest {
     }
 
     @Test public void busyEngineFallsBackToCallerWithoutQueueingNestedWork() {
-        NodeWorkers workers = new NodeWorkers(2);
+        // 全局还有空闲名额，单引擎的配额已经用尽。
+        try (NodeWorkers.Pool spare = new NodeWorkers.Pool(2)) {
+            NodeWorkers workers = new NodeWorkers(2, spare);
+            assertNestedFallback(workers, workers);
+        }
+    }
+
+    @Test public void busyPoolFallsBackAcrossEnginesAndRestoresBothPermits() {
+        NodeWorkers first = new NodeWorkers(2, pool);
+        NodeWorkers second = new NodeWorkers(2, pool);
+        assertNestedFallback(first, second);
+        // 不等待上一轮的工作线程重新进入 poll，连续交接也应能并行。
+        for (int i = 0; i < 100; i++) {
+            CountDownLatch both = new CountDownLatch(2);
+            (i % 2 == 0 ? first : second).execute(Arrays.asList(0, 1), index -> {
+                both.countDown();
+                await(both);
+            });
+        }
+    }
+
+    private static void assertNestedFallback(NodeWorkers workers, NodeWorkers nested) {
         Thread caller = Thread.currentThread();
         CountDownLatch helper = new CountDownLatch(1);
         CountDownLatch nestedDone = new CountDownLatch(1);
@@ -46,7 +74,7 @@ public class NodeWorkersTest {
             if (Thread.currentThread() == caller) {
                 await(helper);
                 try {
-                    workers.execute(Arrays.asList(2, 3, 4), inner -> {
+                    nested.execute(Arrays.asList(2, 3, 4), inner -> {
                         assertSame(caller, Thread.currentThread());
                         calls.incrementAndGet();
                     });
@@ -61,8 +89,53 @@ public class NodeWorkersTest {
         assertEquals(3, calls.get());
     }
 
+    @Test public void reusedWorkerDoesNotInheritRequestStateOrClassLoader() {
+        InheritableThreadLocal<String> request = new InheritableThreadLocal<String>();
+        Thread caller = Thread.currentThread();
+        ClassLoader previous = caller.getContextClassLoader();
+        AtomicReference<Thread> worker = new AtomicReference<Thread>();
+        try {
+            caller.setContextClassLoader(new ClassLoader(previous) {});
+            for (String id : Arrays.asList("first", "second")) {
+                request.set(id);
+                CountDownLatch both = new CountDownLatch(2);
+                new NodeWorkers(2, pool).execute(Arrays.asList(0, 1), index -> {
+                    both.countDown();
+                    await(both);
+                    if (Thread.currentThread() == caller) {
+                        assertEquals(id, request.get());
+                    } else {
+                        worker.compareAndSet(null, Thread.currentThread());
+                        assertSame(worker.get(), Thread.currentThread());
+                        assertNull(request.get());
+                        assertSame(NodeWorkers.class.getClassLoader(), Thread.currentThread().getContextClassLoader());
+                    }
+                });
+            }
+            assertNotNull(worker.get());
+        } finally {
+            request.remove();
+            caller.setContextClassLoader(previous);
+        }
+    }
+
+    @Test public void workerErrorWinsOverCallerExceptionAndDoesNotLeakPermits() {
+        Thread caller = Thread.currentThread();
+        NodeWorkers workers = new NodeWorkers(2, pool);
+        CountDownLatch both = new CountDownLatch(2);
+        AssertionError fatal = new AssertionError("helper");
+        assertSame(fatal, assertThrows(AssertionError.class, () ->
+                workers.execute(Arrays.asList(0, 1), index -> {
+                    both.countDown();
+                    await(both);
+                    if (Thread.currentThread() == caller) throw new IllegalStateException("caller");
+                    throw fatal;
+                })));
+        assertNestedFallback(workers, workers);
+    }
+
     @Test public void interruptWaitsForInFlightWorkAndPreservesFlag() throws Exception {
-        NodeWorkers workers = new NodeWorkers(2);
+        NodeWorkers workers = new NodeWorkers(2, pool);
         CountDownLatch workerStarted = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         AtomicBoolean workerDone = new AtomicBoolean();

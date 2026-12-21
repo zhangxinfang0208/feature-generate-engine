@@ -81,7 +81,8 @@ public final class DagRuntime {
         private BoundPlan(PhysicalPlan plan, int parallelism) {
             this.plan = plan;
             online = plan.environment() == ExecutionEnvironment.ONLINE ? bindOnline(plan) : null;
-            schedule = parallelism > 1 ? new PhysicalNodeSchedule(plan, operatorRegistry) : null;
+            schedule = parallelism > 1 ? new PhysicalNodeSchedule(plan, operatorRegistry,
+                    node -> executorRegistry.require(node.executorId()).supportsNodeParallelism(node)) : null;
             workers = schedule != null && schedule.maxWidth() > 1
                     ? new NodeWorkers(Math.min(parallelism, schedule.maxWidth())) : null;
         }
@@ -266,7 +267,7 @@ public final class DagRuntime {
                 context.storeResult(node.outputSlot(), bound == null ? -1 : bound.output(), result);
             }
             state.markSuccess(result, System.nanoTime() - start);
-        } catch (RuntimeException error) {
+        } catch (RuntimeException | Error error) {
             state.markFailure(error, System.nanoTime() - start);
             throw error;
         }

@@ -15,6 +15,8 @@ import com.example.featuredag.runtime.CacheKind;
 import com.example.featuredag.runtime.CacheStats;
 import com.example.featuredag.runtime.DagRuntime;
 import com.example.featuredag.runtime.ExecutionContext;
+import com.example.featuredag.runtime.ExecutionDiagnostics;
+import com.example.featuredag.runtime.ExecutionPhase;
 import com.example.featuredag.runtime.ExecutionResult;
 import com.example.featuredag.runtime.ExecutionStatus;
 import com.example.featuredag.runtime.ObservabilityOptions;
@@ -22,6 +24,7 @@ import com.example.featuredag.runtime.PhysicalExecutor;
 import com.example.featuredag.runtime.RuntimeNodeState;
 import org.junit.Test;
 
+import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -29,6 +32,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.RandomAccess;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -93,18 +97,23 @@ public class NodeParallelismTest {
                 .addOperatorExtension(probe).build()).generate(new OfflineGenerateRequest("one", row(2, 3)));
     }
 
+    private static void awaitBoth(CountDownLatch entered) {
+        entered.countDown();
+        try {
+            assertTrue("independent nodes did not overlap", entered.await(5, TimeUnit.SECONDS));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
+        }
+    }
+
     @Test public void independentCallsOverlapAndSharedDependencyRunsOnce() {
         CountDownLatch entered = new CountDownLatch(2);
         AtomicInteger calls = new AtomicInteger();
         Probe probe = new Probe() {
             @Override public Object evaluate(List<Object> args) {
                 calls.incrementAndGet();
-                entered.countDown();
-                try {
-                    assertTrue("independent nodes did not overlap", entered.await(5, TimeUnit.SECONDS));
-                } catch (InterruptedException e) {
-                    throw new AssertionError(e);
-                }
+                awaitBoth(entered);
                 return args.get(0);
             }
         };
@@ -215,6 +224,49 @@ public class NodeParallelismTest {
                 engine.generate(new OfflineGenerateRequest("good", row(2, 3))).featureValues().get("sum"));
     }
 
+    @Test public void fatalErrorsKeepIdentityAndPublishFailedNodeAndRequest() {
+        for (int parallelism : new int[] {1, 2}) {
+            AssertionError fatal = new AssertionError("operator failure");
+            AtomicReference<ExecutionDiagnostics> observation = new AtomicReference<ExecutionDiagnostics>();
+            AtomicReference<ExecutionResult> trace = new AtomicReference<ExecutionResult>();
+            AtomicInteger traceCalls = new AtomicInteger();
+            Thread caller = Thread.currentThread();
+            Probe failing = new Probe() {
+                @Override public Object evaluate(List<Object> args) {
+                    if (Integer.valueOf(2).equals(args.get(0))) throw fatal;
+                    return args.get(0);
+                }
+            };
+            FeatureDagEngine engine = FeatureDagEngine.init(JOIN, InitOptions.builder()
+                    .environment(ExecutionEnvironment.OFFLINE).nodeParallelism(parallelism)
+                    .addOperatorExtension(failing).runtimeObserver(observation::set)
+                    .runtimeTraceObserver((id, plan, result) -> {
+                        assertSame(caller, Thread.currentThread());
+                        traceCalls.incrementAndGet();
+                        trace.set(result);
+                    }).build());
+            assertSame(fatal, assertThrows(AssertionError.class,
+                    () -> engine.generate(new OfflineGenerateRequest("bad", row(2, 3)))));
+            assertEquals(ExecutionStatus.FAILED, observation.get().status());
+            assertEquals(ExecutionPhase.RUNTIME, observation.get().failurePhase());
+            assertEquals(AssertionError.class.getName(), observation.get().errorType());
+            assertEquals(1, traceCalls.get());
+            int failures = 0;
+            for (RuntimeNodeState state : trace.get().nodeStates().values()) {
+                if (state.status() == ExecutionStatus.FAILED) {
+                    failures++;
+                    assertSame(fatal, state.error());
+                } else {
+                    assertEquals(ExecutionStatus.SUCCESS, state.status());
+                }
+            }
+            assertEquals(1, failures);
+            assertEquals(Collections.singletonList(7L),
+                    engine.generate(new OfflineGenerateRequest("good", row(4, 3))).featureValues().get("sum"));
+            assertEquals(ExecutionStatus.SUCCESS, observation.get().status());
+        }
+    }
+
     @Test public void onlineGroupsAndColumnsMatchSerialWithAndWithoutFusion() {
         Map<String, List<?>> shared = new LinkedHashMap<String, List<?>>();
         shared.put("ids", Arrays.asList("a", "a"));
@@ -251,6 +303,32 @@ public class NodeParallelismTest {
                     parallel.generateColumnarResult(columnar).candidateFeatureColumns());
             assertEquals(a.get().cacheStats(), b.get().cacheStats());
         }
+    }
+
+    @Test public void independentFusedMatchesReadBothHistoriesConcurrently() {
+        CountDownLatch entered = new CountDownLatch(2);
+        // 借用的历史只在匹配扫描时读取。单候选、单元素保证每条分支只进入一次。
+        class History extends AbstractList<String> implements RandomAccess {
+            private final String value;
+            History(String value) { this.value = value; }
+            @Override public int size() { return 1; }
+            @Override public String get(int index) {
+                assertEquals(0, index);
+                awaitBoth(entered);
+                return value;
+            }
+        }
+        FeatureDagEngine engine = FeatureDagEngine.init(SEQUENCES, options(ExecutionEnvironment.ONLINE, 2)
+                .fusionEnabled(true).propagateMissingInputs(true).build());
+        assertEquals(2, engine.describePhysicalPlan().split("SPECIALIZED/sequence-match", -1).length - 1);
+        Map<String, List<?>> shared = new LinkedHashMap<String, List<?>>();
+        shared.put("ids", new History("a"));
+        shared.put("tags", new History("b"));
+        Map<String, List<?>> candidate = Collections.singletonMap("k", Collections.singletonList("a"));
+        Map<String, List<?>> result = engine.generate(OnlineGenerateRequest.borrowed(
+                "overlap", shared, Collections.singletonList(candidate))).candidateFeatureValues().get(0);
+        assertEquals(Collections.singletonList(1), result.get("count"));
+        assertEquals(Collections.singletonList(0), result.get("hits"));
     }
 
     @Test public void exclusiveExtensionCanUseMutableSlotsAndRequestCache() {

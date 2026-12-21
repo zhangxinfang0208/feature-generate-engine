@@ -12,6 +12,9 @@ import java.util.Objects;
 
 /** C10：按物理计划统计请求序列中每个候选键的出现次数或是否存在。 */
 public final class SequenceMatchExecutor implements PhysicalExecutor {
+    // 每组的匹配索引仅在本次 execute 内创建和使用，不读写 RuntimeCache。
+    @Override public boolean supportsNodeParallelism(PhysicalNode node) { return true; }
+
     @Override
     public void validate(PhysicalNode node) {
         if (node.inputSlots().size() != 2

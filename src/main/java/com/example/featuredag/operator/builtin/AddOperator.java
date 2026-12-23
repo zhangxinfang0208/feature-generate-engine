@@ -11,13 +11,11 @@ import java.util.List;
 /**
  * add：数值标量或等长序列加法，标量向序列广播。
  *
- * <p>普通整型载体通过带溢出检查的 long 求和，其余走精确十进制；双方均为整型载体时产出 Long（溢出直接失败
+ * <p>普通整型载体及安全范围内的整数值 Double 走精确加法，其余走十进制；双方均为整型载体时产出 Long（溢出直接失败
  * 不回绕，与 to_bigint 的失败语义一致），任一浮点载体产出 Double。
  * 类型推断按 DOUBLE &gt; BIGINT &gt; INT 取宽度上界。
  *
- * <p>不提供原生 BatchOperatorKernel：每行只做一次轻量数值加法，批内没有可复用的
- * 中间量，key 分配与查找开销反噬（成本模型见 AGENTS.md），
- * 由 SingleLoopBatchOperatorKernel 逐行适配，结果与 Single 完全一致。
+ * <p>广播整数在每次序列调用前绑定。小数、非有限值及越界值保留标量校验与十进制语义。
  */
 public final class AddOperator extends AbstractElementWiseOperator<Void> {
     private static final List<String> PARAMETER_NAMES = Collections.unmodifiableList(
@@ -37,13 +35,41 @@ public final class AddOperator extends AbstractElementWiseOperator<Void> {
         return sum(arguments.get(0), arguments.get(1));
     }
 
+    @Override protected Object evaluatePrepared(List<Object> arguments, Void prepared) {
+        Object left = arguments.get(0);
+        Object right = arguments.get(1);
+        if (DoubleSequence.canRead(left) && smallInteger(right)) {
+            return broadcast((DoubleSequence) left, (Number) right, true);
+        }
+        if (DoubleSequence.canRead(right) && smallInteger(left)) {
+            return broadcast((DoubleSequence) right, (Number) left, false);
+        }
+        return super.evaluatePrepared(arguments, prepared);
+    }
+
+    private List<Double> broadcast(DoubleSequence sequence, Number scalar, boolean sequenceFirst) {
+        long increment = scalar.longValue();
+        double[] result = new double[sequence.size()];
+        for (int i = 0; i < result.length; i++) {
+            try {
+                double x = sequence.doubleAt(i);
+                if (smallInteger(x)) {
+                    result[i] = (long) x + increment;
+                } else {
+                    // 按原顺序回退当前元素，不能把已算过的输入再读一遍。
+                    Object sum = sequenceFirst ? decimalSum(x, scalar) : decimalSum(scalar, x);
+                    result[i] = (Double) sum;
+                }
+            } catch (RuntimeException error) {
+                throw elementError(i, error);
+            }
+        }
+        return new NumericSequences.Doubles(result);
+    }
+
     static Object sum(Object left, Object right) {
-        if (left instanceof Double && OperatorSupport.isLongCarrier(right)) {
-            Double exact = exactSum((Double) left, (Number) right);
-            if (exact != null) return exact;
-        } else if (right instanceof Double && OperatorSupport.isLongCarrier(left)) {
-            Double exact = exactSum((Double) right, (Number) left);
-            if (exact != null) return exact;
+        if ((left instanceof Double || right instanceof Double) && smallInteger(left) && smallInteger(right)) {
+            return Double.valueOf((double) (((Number) left).longValue() + ((Number) right).longValue()));
         }
         // C6：仅对可无损表示为 long 的载体走快路径，保持 Long 输出与溢出失败语义。
         if (OperatorSupport.isLongCarrier(left) && OperatorSupport.isLongCarrier(right)) {
@@ -54,17 +80,22 @@ public final class AddOperator extends AbstractElementWiseOperator<Void> {
                 // 失败时回到精确路径，保留原有异常类型及完整结果文本；BigInteger 也始终走该路径。
             }
         }
+        return decimalSum(left, right);
+    }
+
+    private static Object decimalSum(Object left, Object right) {
         BigDecimal sum = OperatorSupport.arithmeticOperand(left, "add")
                 .add(OperatorSupport.arithmeticOperand(right, "add"));
         return OperatorSupport.arithmeticCarrier(sum, left, right, "add");
     }
 
     // 两个绝对值不超过 2^52 的整数相加仍精确。先转 long 可将 -0.0 规范为 +0.0。
-    private static Double exactSum(double x, Number y) {
-        long n = y.longValue();
-        if (Math.abs(x) <= 0x1.0p52 && x == (long) x && n >= -(1L << 52) && n <= (1L << 52)) {
-            return Double.valueOf((double) ((long) x + n));
-        }
-        return null;
+    private static boolean smallInteger(Object value) {
+        return (value instanceof Double || OperatorSupport.isLongCarrier(value))
+                && smallInteger(((Number) value).doubleValue());
+    }
+
+    private static boolean smallInteger(double value) {
+        return Math.abs(value) <= 0x1.0p52 && value == (long) value;
     }
 }

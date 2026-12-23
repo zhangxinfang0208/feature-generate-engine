@@ -9,10 +9,10 @@ import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.OperatorInputMetadata;
 import com.example.featuredag.operator.OperatorSemantic;
 import com.example.featuredag.operator.RecoverableBatchOperatorKernel;
+import com.example.featuredag.operator.SequenceList;
 import com.example.featuredag.operator.SequenceMatchIndex;
 import com.example.featuredag.operator.SequenceMatchSemantic;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -42,7 +42,7 @@ public final class FindIndicesOperator extends AbstractBuiltinOperator
     @Override
     public BatchOperatorResult evaluateBatch(BatchOperatorCall call) {
         BatchOperatorResultBuilder result = new BatchOperatorResultBuilder(call.rowCount());
-        // C10：算法选择留在 Kernel 内；首次查询直接扫描，同组同一序列再次出现才建索引。
+        // C10：算法选择留在 Kernel 内；同组相邻行共享字符串序列时首行直接建索引，非连续复用在第二次查询时建索引。
         // 独立序列不支付全量索引成本；所有请求状态仅保存在本次调用的局部 Map 中。
         Map<OperatorSupport.IdentityBatchKey, SequenceMatchIndex> indexes =
                 new LinkedHashMap<OperatorSupport.IdentityBatchKey, SequenceMatchIndex>();
@@ -64,12 +64,20 @@ public final class FindIndicesOperator extends AbstractBuiltinOperator
                             groupIndex, sequence);
                     index = indexes.get(key);
                     if (index == null) {
-                        List<Integer> positions = find(sequence, target);
-                        indexes.put(key, UNINDEXED);
-                        result.addValue(positions);
-                        continue;
-                    }
-                    if (index == UNINDEXED) {
+                        if ((target == null || target instanceof String)
+                                && sharedWithNext(call, rowIndex, groupIndex, sequence)) {
+                            int size = OperatorSupport.sequenceSize(sequence, name(), "sequence");
+                            index = SequenceMatchIndex.tryStringPositions(size, i ->
+                                    OperatorSupport.sequenceElementAt(sequence, i, name(), "sequence"));
+                        }
+                        if (index == null) {
+                            List<Integer> positions = find(sequence, target);
+                            indexes.put(key, UNINDEXED);
+                            result.addValue(positions);
+                            continue;
+                        }
+                        indexes.put(key, index);
+                    } else if (index == UNINDEXED) {
                         int size = OperatorSupport.sequenceSize(sequence, name(), "sequence");
                         index = SequenceMatchIndex.positions(size, i ->
                                 OperatorSupport.sequenceElementAt(sequence, i, name(), "sequence"));
@@ -87,17 +95,16 @@ public final class FindIndicesOperator extends AbstractBuiltinOperator
         return result.build();
     }
 
+    private static boolean sharedWithNext(BatchOperatorCall call, int row, int group, Object sequence) {
+        int next = row + 1;
+        return next < call.rowCount() && call.layout().groupIndexAt(next) == group
+                && call.arguments().get(0).valueAt(next) == sequence;
+    }
+
     private List<Integer> find(Object rawSequence, Object target) {
         int sequenceSize = OperatorSupport.sequenceSize(rawSequence, name(), "sequence");
-        List<Integer> result = new ArrayList<Integer>();
-        // Objects.equals 同时支持 null 元素和 null target，语义与索引路径保持一致。
-        for (int index = 0; index < sequenceSize; index++) {
-            if (Objects.equals(
-                    OperatorSupport.sequenceElementAt(rawSequence, index, name(), "sequence"),
-                    target)) {
-                result.add(index);
-            }
-        }
-        return OperatorSupport.freezeOwnedList(result);
+        // 首行扫描与批内索引均返回有序下标，保留 null 键的匹配语义。
+        return SequenceList.Positions.matching(sequenceSize, index -> Objects.equals(
+                OperatorSupport.sequenceElementAt(rawSequence, index, name(), "sequence"), target));
     }
 }

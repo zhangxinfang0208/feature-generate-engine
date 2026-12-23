@@ -1,7 +1,6 @@
 package com.example.featuredag.operator;
 
 import java.util.BitSet;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -34,9 +33,19 @@ public final class SequenceMatchIndex {
     }
 
     public static SequenceMatchIndex positions(int size, IntFunction<Object> elementAt) {
+        return positions(size, elementAt, false);
+    }
+
+    /** 首次查询只允许提前索引字符串和 null，遇到外部对象即退回不依赖 hashCode 的扫描。 */
+    public static SequenceMatchIndex tryStringPositions(int size, IntFunction<Object> elementAt) {
+        return positions(size, elementAt, true);
+    }
+
+    private static SequenceMatchIndex positions(int size, IntFunction<Object> elementAt, boolean stringsOnly) {
         SequenceMatchIndex index = new SequenceMatchIndex(size, true);
         for (int i = 0; i < size; i++) {
             Object key = elementAt.apply(i);
+            if (stringsOnly && key != null && !(key instanceof String)) return null;
             int slot = index.slot(key);
             index.previous[i] = index.read(slot, key);
             index.write(slot, key, i + 1);
@@ -72,7 +81,7 @@ public final class SequenceMatchIndex {
     public List<Integer> positionsOf(Object key) {
         if (previous == null) throw new IllegalStateException("Expected a position index");
         int tail = read(slot(key), key) - 1;
-        if (tail < 0) return Collections.emptyList();
+        if (tail < 0) return SequenceList.Positions.EMPTY;
         List<Integer> result = (List<Integer>) results[tail];
         if (result == null) {
             result = materialize(tail);

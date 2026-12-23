@@ -347,6 +347,11 @@ final class OperatorSupport {
         return false;
     }
 
+    static long truncatedLong(double value, String operator) {
+        if (Math.abs(value) < 0x1.0p53) return (long) value;
+        return truncatedLong((Object) Double.valueOf(value), operator);
+    }
+
     static long truncatedLong(Object value, String operator) {
         if (canTruncateAsBinary(value)) return ((Number) value).longValue();
         try {

@@ -14,9 +14,7 @@ import java.util.List;
  * log_base：对数变换；value 与 base 支持等长序列和标量广播，upbound 固定为标量。
  *
  * <p>全标量调用保持原有行为；任一 value/base 输入为序列时按逻辑下标逐元素计算。
- * 不提供原生 BatchOperatorKernel：批内只复用 log(base) 的预计算，
- * 每行仍需对 value 做 Math.log，复用收益不足以覆盖批开销（实测 batch 劣化约 0.1x），
- * 由 SingleLoopBatchOperatorKernel 逐行适配，结果与 Single 完全一致。
+ * 固定底数仅对每次非空序列调用计算一次对数，原生列避免逐项装箱。
  */
 public final class LogBaseOperator extends AbstractElementWiseOperator<LogBaseOperator.Parameters> {
     public LogBaseOperator() {
@@ -56,6 +54,30 @@ public final class LogBaseOperator extends AbstractElementWiseOperator<LogBaseOp
     @Override protected Object compute(List<Object> arguments, Parameters parameters, int index) {
         double value = OperatorSupport.finiteDouble(arguments.get(0), "log_base value");
         return logarithm(value, parameters.logBase(arguments.get(1)), parameters.upper);
+    }
+
+    @Override protected Object evaluatePrepared(List<Object> arguments, Parameters parameters) {
+        if (parameters == null) {
+            throw new IllegalStateException("log_base parameters were not prepared");
+        }
+        if (!DoubleSequence.canRead(arguments.get(0)) || !parameters.fixed) {
+            return super.evaluatePrepared(arguments, parameters);
+        }
+        DoubleSequence input = (DoubleSequence) arguments.get(0);
+        double[] result = new double[input.size()];
+        double logBase = Double.NaN;
+        for (int i = 0; i < result.length; i++) {
+            try {
+                double value = input.doubleAt(i);
+                if (!Double.isFinite(value)) throw new IllegalArgumentException("log_base value must be finite");
+                // 保持空序列不读取底数，第一个 value 的有限性校验仍先于底数校验。
+                if (i == 0) logBase = parameters.logBase(arguments.get(1));
+                result[i] = logarithm(value, logBase, parameters.upper);
+            } catch (RuntimeException error) {
+                throw elementError(i, error);
+            }
+        }
+        return new NumericSequences.Doubles(result);
     }
 
     static final class Parameters {

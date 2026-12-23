@@ -7,6 +7,7 @@ import com.example.featuredag.operator.ElementKernel;
 import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.OperatorInputMetadata;
 import com.example.featuredag.operator.OperatorSemantic;
+import com.example.featuredag.operator.OperatorSequence;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -20,6 +21,8 @@ import java.util.List;
  */
 public abstract class AbstractElementWiseOperator<P> extends AbstractBuiltinOperator
         implements BorrowedArgumentsKernel {
+    private static final int[] NO_ADDITIONAL_PORTS = new int[0];
+
     protected AbstractElementWiseOperator(String name, int arity) {
         this(name, arity, arity, true, Collections.<OperatorSemantic>emptyList());
     }
@@ -83,6 +86,9 @@ public abstract class AbstractElementWiseOperator<P> extends AbstractBuiltinOper
     /** 允许已有专用序列容器保留原生存储，默认处理标量广播及等长序列。 */
     protected Object evaluatePrepared(List<Object> arguments, P prepared) {
         int size = -1;
+        int first = -1;
+        int[] additional = NO_ADDITIONAL_PORTS;
+        int count = 0;
         for (int j = 0; j < arguments.size(); j++) {
             Object arg = arguments.get(j);
             if (argumentRole(j) != ArgumentRole.ELEMENT || !OperatorSupport.isSequence(arg)) continue;
@@ -92,19 +98,26 @@ public abstract class AbstractElementWiseOperator<P> extends AbstractBuiltinOper
                         + j + " has length " + length + ", expected " + size);
             }
             size = length;
+            // 单序列广播只保留一个端口。多个序列按原参数顺序读取，保持失败顺序。
+            if (first < 0) {
+                first = j;
+            } else {
+                if (count == 0) additional = new int[arguments.size() - 1];
+                additional[count++] = j;
+            }
         }
         if (size < 0) return compute(arguments, prepared, -1);
         if (size == 0) return Collections.emptyList();
         List<Object> result = new ArrayList<Object>(size);
         Object[] values = arguments.toArray(new Object[arguments.size()]);
         List<Object> scalar = Arrays.asList(values);
+        Object sequence = arguments.get(first);
         for (int i = 0; i < size; i++) {
             try {
-                for (int j = 0; j < values.length; j++) {
-                    Object arg = arguments.get(j);
-                    if (argumentRole(j) == ArgumentRole.ELEMENT && OperatorSupport.isSequence(arg)) {
-                        values[j] = OperatorSupport.sequenceElementAt(arg, i, name(), "argument " + j);
-                    }
+                values[first] = elementAt(sequence, i);
+                for (int k = 0; k < count; k++) {
+                    int port = additional[k];
+                    values[port] = elementAt(arguments.get(port), i);
                 }
                 result.add(compute(scalar, prepared, i));
             } catch (RuntimeException error) {
@@ -112,5 +125,11 @@ public abstract class AbstractElementWiseOperator<P> extends AbstractBuiltinOper
             }
         }
         return OperatorSupport.freezeOwnedList(result);
+    }
+
+    // 端口在进入循环前已确认为序列，双协议输入保持 OperatorSequence 优先。
+    private static Object elementAt(Object sequence, int index) {
+        return sequence instanceof OperatorSequence
+                ? ((OperatorSequence) sequence).elementAt(index) : ((List<?>) sequence).get(index);
     }
 }

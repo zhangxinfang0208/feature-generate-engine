@@ -17,6 +17,22 @@ public final class ToBigintOperator extends AbstractNumericCastOperator {
     }
 
     @Override
+    Object castValue(Object value) {
+        if (!DoubleSequence.canRead(value)) return super.castValue(value);
+        DoubleSequence input = (DoubleSequence) value;
+        long[] result = new long[input.size()];
+        for (int i = 0; i < result.length; i++) {
+            double element = input.doubleAt(i);
+            try {
+                result[i] = OperatorSupport.truncatedLong(element, name());
+            } catch (RuntimeException error) {
+                throw elementError(i, error);
+            }
+        }
+        return new NumericSequences.Longs(result);
+    }
+
+    @Override
     Number castElement(Object value) {
         if (value instanceof Long) return (Long) value;
         if (OperatorSupport.isLongCarrier(value)) return Long.valueOf(((Number) value).longValue());

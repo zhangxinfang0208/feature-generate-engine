@@ -100,24 +100,35 @@ first_element(slice_by_indices(times, find_indices(tags, key)))
 
 求交规则只接受直接来自两个 `POSITIONS` 算子的严格递增 INT 下标。保留这两个生产者，便于多个条件复用相同的匹配结果。普通 INT 序列仍保留通用交集的左序去重语义。计数和切片共享交集时，计划会包含一个 `position-intersection` 和一个独立的长度节点。单独替换求交内核只对应一个逻辑节点，因而不计入 `fusedPhysicalNodeCount`。
 
-有序求交在 `POSITIONS` 模式首次命中时，按 `min(INITIAL_MATCH_CAPACITY, 较短输入长度)` 分配下标数组。初始容量上限为 8，数组写满后按需倍增，最多分配到较短输入长度。例如较短输入有 20 个位置时，容量依次可达 8、16、20。输出只保留实际命中的下标。`COUNT` 模式和零命中都不分配交集下标数组。
+有序求交在 `POSITIONS` 模式首次命中时，按 `min(Positions.Builder.INITIAL_CAPACITY, 较短输入长度)` 分配下标数组。初始容量上限为 8，数组写满后按需倍增，最多分配到较短输入长度。例如较短输入有 20 个位置时，容量依次可达 8、16、20。输出只保留实际命中的下标。`COUNT` 模式和零命中都不分配交集下标数组。
 
 拼接和时间差规则只消费同一执行域内的独占中间节点。共享前缀、其他目标输出、具名特征默认值边界和带配置对象的拼接保留各自输出槽。下标越界、长度不等或非法时间差按原特征的 `dft` 恢复。候选缺失遵循 `propagateMissingInputs`，失败不会跨行或跨请求组传播。
 
 单请求中，如果请求级上游算子失败且当前节点没有缺失行，`SequenceTransformFusion` 沿用通用路径的失败传播方式。即使下游依赖 ITEM，特征的 `dft` 也只回退一次，写入共享结果。存在部分候选缺失时仍逐行处理。分组批请求的候选输出按组隔离，失败组不会影响其他组。
+
+## 关闭融合时的独立算子
+
+当 `fusionEnabled(false)` 时，每个逻辑算子仍独立求值。通用逐元素模板先绑定序列参数的位置，按原参数顺序读取等长序列。广播标量无需逐项判断。内部数值列实现只读 List，独占结果数组，不跨请求保存输入。
+
+- `calc_delta_seq` 在原生 Batch 中按请求组和配置对象引用复用最近一次成功解析的配置。不同基准时间仍分别计算。输出为原生 double 列。
+- `add` 对原生 double 列与整数标量的正反向广播逐项判断精确范围。两个操作数都是绝对值不超过 2 的 52 次方的整数时，先用 long 求和再返回 Double。整数值的 `1.0` 也符合条件。遇到小数、非有限值和范围外的值仍走原有十进制计算与校验。
+- `log_base` 对原生 double 列和固定底数缓存分母，非空序列先按原顺序校验首项和底数。空序列不触发底数校验。`to_bigint` 在安全区间内直接向零截断，保留大数的十进制语义和溢出检查。
+- `zip_concat` 可直接读取内部切片和原生 long 列。外部对象同时实现 List 和 OperatorSequence 时仍优先调用 `elementAt`。嵌套拼接仍会分别生成中间结果，输出长度限制仅在最终编码时生效。
+
+验证用例见 [StandaloneSequenceOperatorTest](../../src/test/java/com/example/featuredag/operator/builtin/StandaloneSequenceOperatorTest.java)。
 
 ## 内存与并发
 
 - C9 保留物理计划的命名槽。绑定阶段按拓扑顺序分配整数槽，验证输入已产生、输出唯一及根输出可达。每个请求单独分配值数组。扩展执行器如需访问 `ExecutionContext.resultSlots()`，运行时会把已产生的结果按原顺序写入 Map，此后复用同一份 Map。
 - 单请求在线执行时，运行时独占或内核已冻结的逐候选结果列可以直接传递给下游，避免为每个中间序列再复制一份候选引用数组。公开的 `CandidateVectorValue` 构造器仍为调用方的普通列表创建快照。
 - C10 在初始化时绑定物理计划指定的 Single、Batch 内核和专用执行器。运行时仍按请求输入域选择单行或批量求值，保留参数数量、结果行数、逐行失败和观测检查。直接调用低层 `DagRuntime.execute` 仍可执行未绑定计划。
-- `find_indices` 批内按请求组和具体序列对象隔离。首个健康候选直接扫描，第二次查询才建索引。位置模式通过原生整数数组保存前一个逻辑下标，首次查询某个键时才按原顺序生成不可变列表。计数和命中模式不存下标。
+- `find_indices` 批内按请求组和具体序列对象隔离。当下一行属于同组且引用同一序列，首个查询键及历史元素都为字符串或 null 时，首行直接建位置索引。其余情况首行使用等值扫描，同组再次查询时建索引。仅按引用比较视图，首行不要求外部对象实现可用的哈希函数。位置模式通过原生整数数组保存前一个逻辑下标，首次查询某个键时才按原顺序生成不可变列表。计数和命中模式不存下标。
 - 数组表使用乘法混合和线性探测，最多 16,384 个槽，每次最多探测 16 次，剩余冲突交给局部 HashMap。槽值为 0 表示空槽，键可为 null。位置链和结果引用数组按序列长度分配，容量上限仅针对哈希表。没有跨请求缓存或请求内并行。
 
 ## 验证
 
 ```bash
-mvn -Dtest=FusionSwitchTest,SequenceTransformModeTest,SequenceTransformRulesTest,SequenceTransformFusionTest,SequenceTransformFailureRoutingTest,PositionIntersectionTest,FusionExtensionTest,SequenceFirstMatchFusionTest,OnlineItemSequenceTest,CandidateVectorOwnershipTest,OnlineColumnarInputTest,OnlineColumnarOutputTest,OnlineBorrowedSequenceTest,OnlineBorrowedInputTest,ListSliceViewTest,PositionOutputReuseTest,SequenceFusionRulesTest,SequenceMatchInputTest,SequenceMatchIndexTest,PositionIndexIsolationTest,OnlineSequenceFusionTest,BoundOnlinePlanTest test
+mvn -Dtest=StandaloneSequenceOperatorTest,FusionSwitchTest,SequenceTransformModeTest,SequenceTransformRulesTest,SequenceTransformFusionTest,SequenceTransformFailureRoutingTest,PositionIntersectionTest,FusionExtensionTest,SequenceFirstMatchFusionTest,OnlineItemSequenceTest,CandidateVectorOwnershipTest,OnlineColumnarInputTest,OnlineColumnarOutputTest,OnlineBorrowedSequenceTest,OnlineBorrowedInputTest,ListSliceViewTest,PositionOutputReuseTest,SequenceFusionRulesTest,SequenceMatchInputTest,SequenceMatchIndexTest,PositionIndexIsolationTest,OnlineSequenceFusionTest,BoundOnlinePlanTest test
 bash scripts/run-self-test.sh
 ```
 

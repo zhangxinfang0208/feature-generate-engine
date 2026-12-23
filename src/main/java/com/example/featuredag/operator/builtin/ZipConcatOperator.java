@@ -104,6 +104,12 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
         return result.build();
     }
 
+    // 内部切片的 elementAt 委托给 get，外部同时实现两种协议时仍优先使用 elementAt。
+    private static boolean canReadList(Object value) {
+        return value instanceof List<?>
+                && (!(value instanceof OperatorSequence) || value instanceof SequenceList<?>);
+    }
+
     private List<String> zipSequences(
             List<Object> arguments,
             int sequenceCount,
@@ -111,8 +117,7 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
         if (sequenceCount == 2) {
             Object left = arguments.get(0);
             Object right = arguments.get(1);
-            if (left instanceof List<?> && right instanceof List<?>
-                    && !(left instanceof OperatorSequence) && !(right instanceof OperatorSequence)) {
+            if (canReadList(left) && canReadList(right)) {
                 return zipPair((List<?>) left, (List<?>) right, delimiter);
             }
         }
@@ -156,6 +161,10 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
                     appendDouble(joined, ((DoubleSequence) source).doubleAt(row));
                     continue;
                 }
+                if (source instanceof NumericSequences.Longs) {
+                    joined.append(((NumericSequences.Longs) source).longAt(row));
+                    continue;
+                }
                 Object value = source.get(row);
                 // 短宽 Double 序列实测走 JDK 的 toString 格式化后再追加更省时。
                 if (value instanceof Double) joined.append(value.toString());
@@ -180,6 +189,14 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
         }
         if (size == 0) return Collections.emptyList();
         // StringSequence 立即逐项生成字符串，不持有输入、回调或借用的底表。
+        if (right instanceof NumericSequences.Longs) {
+            NumericSequences.Longs numbers = (NumericSequences.Longs) right;
+            return new StringSequence(size, row -> {
+                Object a = left.get(row);
+                if (a instanceof Map<?, ?>) throw eventElement(0, row);
+                return String.valueOf(a) + delimiter + numbers.longAt(row);
+            });
+        }
         if (right instanceof DoubleSequence) {
             DoubleSequence numbers = (DoubleSequence) right;
             return new StringSequence(size, row -> {

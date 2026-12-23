@@ -4,7 +4,9 @@ import org.junit.After;
 import org.junit.Test;
 
 import java.util.Arrays;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -25,6 +27,68 @@ public class NodeWorkersTest {
             assertTrue("worker did not reach barrier", latch.await(5, TimeUnit.SECONDS));
         } catch (InterruptedException e) {
             throw new AssertionError(e);
+        }
+    }
+
+    @Test public void bindingPrestartsOnlyRequiredWorkersAndLargerPlansReuseThem() {
+        AtomicInteger creations = new AtomicInteger();
+        // childValue 在创建线程时由父线程调用。只统计创建次数，不向工作线程传递值。
+        InheritableThreadLocal<String> marker = new InheritableThreadLocal<String>() {
+            @Override protected String childValue(String value) {
+                creations.incrementAndGet();
+                return null;
+            }
+        };
+        marker.set("init");
+        try (NodeWorkers.Pool shared = new NodeWorkers.Pool(3, 0)) {
+            assertEquals(0, creations.get());
+            new NodeWorkers(2, shared);
+            assertEquals(1, creations.get());
+            NodeWorkers workers = new NodeWorkers(8, shared);
+            assertEquals(3, creations.get());
+            new NodeWorkers(3, shared);
+            assertEquals(3, creations.get());
+
+            marker.set("request");
+            Thread caller = Thread.currentThread();
+            Set<Thread> threads = ConcurrentHashMap.newKeySet();
+            CountDownLatch entered = new CountDownLatch(4);
+            workers.execute(Arrays.asList(0, 1, 2, 3), index -> {
+                Thread thread = Thread.currentThread();
+                threads.add(thread);
+                entered.countDown();
+                await(entered);
+                if (thread != caller) {
+                    assertTrue(thread.isDaemon());
+                    assertNull(marker.get());
+                }
+            });
+            assertEquals(4, threads.size());
+            assertTrue(threads.contains(caller));
+            assertEquals(3, creations.get());
+        } finally {
+            marker.remove();
+        }
+    }
+
+    @Test public void failedPoolExpansionCanBeRetriedWithoutLosingExistingWorker() {
+        InheritableThreadLocal<String> marker = new InheritableThreadLocal<String>() {
+            @Override protected String childValue(String value) {
+                throw new IllegalStateException("creation rejected");
+            }
+        };
+        try (NodeWorkers.Pool shared = new NodeWorkers.Pool(2, 1)) {
+            marker.set("fail");
+            try {
+                assertThrows(IllegalStateException.class, () -> new NodeWorkers(3, shared));
+            } finally {
+                marker.remove();
+            }
+            CountDownLatch entered = new CountDownLatch(3);
+            new NodeWorkers(3, shared).execute(Arrays.asList(0, 1, 2), index -> {
+                entered.countDown();
+                await(entered);
+            });
         }
     }
 

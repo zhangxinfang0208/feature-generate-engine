@@ -1,7 +1,5 @@
 package com.example.featuredag.runtime;
 
-import java.lang.reflect.Constructor;
-import java.lang.reflect.InvocationTargetException;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CancellationException;
@@ -16,58 +14,58 @@ import java.util.function.IntConsumer;
 /** 调用线程参与计算。不等待辅助线程名额，繁忙时由当前线程继续领取工作。 */
 final class NodeWorkers {
     private static final AtomicInteger IDS = new AtomicInteger();
-    private static final Pool SHARED = new Pool(Math.max(1, Runtime.getRuntime().availableProcessors() - 1));
+
+    private static final class Shared {
+        private static final Pool POOL = new Pool(Math.max(1, Runtime.getRuntime().availableProcessors() - 1), 0);
+    }
 
     /** 每个已提交的任务都占用一个全局名额，含正在交接给空闲线程的任务。 */
     static final class Pool implements AutoCloseable {
         private final int limit;
-        private final Semaphore free;
+        private final Semaphore free = new Semaphore(0);
         private final ThreadPoolExecutor executor;
 
         Pool(int capacity) {
-            ThreadFactory factory = isolatedFactory();
-            limit = factory == null ? 0 : capacity;
-            free = new Semaphore(limit);
-            if (limit == 0) {
-                executor = null;
-                return;
-            }
-            // 上一层刚归还名额时，线程可能还没进入 take/poll。缓冲区只容纳已获名额的交接，
-            // 不额外接纳等待名额的任务，也不依赖拒绝异常来判断饱和。
-            executor = new ThreadPoolExecutor(limit, limit, 30L, TimeUnit.SECONDS,
-                    new ArrayBlockingQueue<Runnable>(limit), factory);
-            executor.allowCoreThreadTimeOut(true);
+            this(capacity, capacity);
         }
 
-        @Override public void close() {
-            if (executor != null) executor.shutdown();
-        }
-    }
-
-    // 只查找公开构造器，保持 Java 8 编译兼容。运行时无法关闭继承时仅用调用线程。
-    private static ThreadFactory isolatedFactory() {
-        final Constructor<Thread> constructor;
-        try {
-            constructor = Thread.class.getConstructor(ThreadGroup.class, Runnable.class,
-                    String.class, long.class, boolean.class);
-        } catch (NoSuchMethodException | SecurityException unavailable) {
-            return null;
-        }
-        return task -> {
-            try {
-                Thread thread = constructor.newInstance(null, task,
-                        "feature-dag-node-" + IDS.incrementAndGet(), 0L, false);
+        Pool(int capacity, int initialSize) {
+            limit = capacity;
+            ThreadFactory factory = task -> {
+                Thread thread = new Thread(task, "feature-dag-node-" + IDS.incrementAndGet());
                 thread.setContextClassLoader(NodeWorkers.class.getClassLoader());
                 thread.setDaemon(true);
                 return thread;
-            } catch (InvocationTargetException failure) {
-                Throwable cause = failure.getCause();
-                if (cause instanceof Error) throw (Error) cause;
-                throw new IllegalStateException("Cannot create isolated node worker", cause);
-            } catch (ReflectiveOperationException failure) {
-                throw new IllegalStateException("Cannot create isolated node worker", failure);
+            };
+            // 上一层刚归还名额时，线程可能还没进入 take/poll。缓冲区只容纳已获名额的交接，
+            // 不额外接纳等待名额的任务，也不依赖拒绝异常来判断饱和。
+            executor = new ThreadPoolExecutor(0, limit, 0L, TimeUnit.MILLISECONDS,
+                    new ArrayBlockingQueue<Runnable>(limit), factory);
+            ensureWorkers(initialSize);
+        }
+
+        // 初始化或扩容时在引擎初始化线程上预启动。只按最大已绑定并行需求扩容。
+        private synchronized void ensureWorkers(int size) {
+            int previous = executor.getCorePoolSize();
+            if (size <= previous) return;
+            try {
+                executor.setCorePoolSize(size);
+                executor.prestartAllCoreThreads();
+            } catch (RuntimeException | Error failure) {
+                executor.setCorePoolSize(previous);
+                throw failure;
             }
-        };
+            free.release(size - previous);
+        }
+
+        // 避免 execute 在 setCorePoolSize 与预启动之间从请求线程创建新线程。
+        private synchronized void submit(Runnable task) {
+            executor.execute(task);
+        }
+
+        @Override public void close() {
+            executor.shutdown();
+        }
     }
 
     private final Pool pool;
@@ -75,12 +73,13 @@ final class NodeWorkers {
     private final Semaphore available;
 
     NodeWorkers(int parallelism) {
-        this(parallelism, SHARED);
+        this(parallelism, Shared.POOL);
     }
 
     NodeWorkers(int parallelism, Pool pool) {
         this.pool = pool;
         helpers = Math.min(pool.limit, parallelism - 1);
+        pool.ensureWorkers(helpers);
         available = new Semaphore(helpers);
     }
 
@@ -98,8 +97,7 @@ final class NodeWorkers {
 
     void execute(List<Integer> nodes, IntConsumer executeNode) {
         checkInterrupted();
-        ThreadPoolExecutor executor = pool.executor;
-        if (nodes.size() <= 1 || executor == null
+        if (nodes.size() <= 1
                 || available.availablePermits() == 0 || pool.free.availablePermits() == 0) {
             for (int i = 0; i < nodes.size(); i++) {
                 executeNode.accept(nodes.get(i));
@@ -122,7 +120,7 @@ final class NodeWorkers {
         try {
             while (submitted < count && !work.stop && !work.caller.isInterrupted() && tryAcquire()) {
                 try {
-                    executor.execute(assist);
+                    pool.submit(assist);
                     submitted++;
                 } catch (RuntimeException | Error failure) {
                     release();

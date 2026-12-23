@@ -15,7 +15,8 @@
 
 通过 `InitOptions.builder().environment(ExecutionEnvironment.OFFLINE).nodeParallelism(4).build()`
 可让调用线程和最多 3 个辅助线程并行执行独立的物理节点。在线入口也支持此选项。默认值为 1，
-保持串行。小请求建议先保留默认值。适用场景、并发上限和失败处理见[物理节点并行执行](docs/physical-node-parallelism-todo.md)。
+保持串行。启用并行时，请在没有请求上下文的启动线程中初始化引擎，标准线程池会预启动并复用工作线程。
+小请求建议先保留默认值。适用场景、并发上限和失败处理见[物理节点并行执行](docs/physical-node-parallelism-todo.md)。
 
 ## 标准算子
 

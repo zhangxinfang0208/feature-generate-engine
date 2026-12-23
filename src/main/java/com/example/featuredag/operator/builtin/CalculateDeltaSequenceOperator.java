@@ -12,14 +12,11 @@ import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.RecoverableBatchOperatorKernel;
 
-import java.io.Serializable;
 import java.math.BigDecimal;
-import java.util.AbstractList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.RandomAccess;
 
 /**
  * 按元素计算差值，输出长度和顺序与输入序列完全一致。
@@ -93,6 +90,10 @@ public final class CalculateDeltaSequenceOperator
         BatchOperatorResultBuilder result = new BatchOperatorResultBuilder(call.rowCount());
         // 同一请求组内若序列对象、base 与配置都相同，只计算一次；追加结果时仍严格保持 Batch 行顺序。
         Map<DeltaBatchKey, Object> values = new LinkedHashMap<DeltaBatchKey, Object>();
+        // 配置列在一次批调用内只读。仅复用同组、同一引用且已成功解析的配置。
+        int cachedGroup = -1;
+        Object cachedConfig = null;
+        DeltaOptions cachedOptions = null;
         for (int rowIndex = 0; rowIndex < call.rowCount(); rowIndex++) {
             Object sequence = call.arguments().get(0).valueAt(rowIndex);
             Object rawBase = call.arguments().get(1).valueAt(rowIndex);
@@ -103,9 +104,17 @@ public final class CalculateDeltaSequenceOperator
             try {
                 double base = OperatorSupport.finiteDouble(
                         rawBase, "calc_delta_seq base");
-                DeltaOptions options = call.arguments().size() == 3
-                        ? DeltaOptions.from(rawOptions)
-                        : DeltaOptions.defaults();
+                DeltaOptions options;
+                if (call.arguments().size() == 2) {
+                    options = DeltaOptions.defaults();
+                } else if (cachedOptions != null && groupIndex == cachedGroup && rawOptions == cachedConfig) {
+                    options = cachedOptions;
+                } else {
+                    options = DeltaOptions.from(rawOptions);
+                    cachedConfig = rawOptions;
+                    cachedGroup = groupIndex;
+                    cachedOptions = options;
+                }
                 DeltaBatchKey key = new DeltaBatchKey(
                         groupIndex, sequence, base, options);
                 Object value = values.get(key);
@@ -134,27 +143,7 @@ public final class CalculateDeltaSequenceOperator
             Object element = sequence.get(index);
             result[index] = options.convert(element, base, index);
         }
-        return new DeltaValues(result);
-    }
-
-    /** 计算阶段保持 primitive 存储；仅在 List 消费方实际读取时装箱。 */
-    private static final class DeltaValues extends AbstractList<Double>
-            implements DoubleSequence, RandomAccess, Serializable {
-        private static final long serialVersionUID = 1L;
-        private final double[] values;
-
-        private DeltaValues(double[] values) {
-            this.values = values;
-        }
-
-        @Override
-        public int size() { return values.length; }
-
-        @Override
-        public Double get(int index) { return Double.valueOf(doubleAt(index)); }
-
-        @Override
-        public double doubleAt(int index) { return values[index]; }
+        return new NumericSequences.Doubles(result);
     }
 
     private enum DeltaDirection {

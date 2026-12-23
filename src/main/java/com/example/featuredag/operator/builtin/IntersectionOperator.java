@@ -8,7 +8,10 @@ import com.example.featuredag.operator.BatchOperatorCall;
 import com.example.featuredag.operator.BatchOperatorResult;
 import com.example.featuredag.operator.BatchOperatorResultBuilder;
 import com.example.featuredag.operator.BorrowedArgumentsKernel;
+import com.example.featuredag.operator.IntersectionMode;
 import com.example.featuredag.operator.OperatorInference;
+import com.example.featuredag.operator.PositionIntersection;
+import com.example.featuredag.operator.SequenceList;
 import com.example.featuredag.operator.OperatorInputMetadata;
 import com.example.featuredag.operator.RecoverableBatchOperatorKernel;
 
@@ -58,6 +61,9 @@ public final class IntersectionOperator extends AbstractBuiltinOperator
     public Object evaluate(List<Object> arguments) {
         Object left = arguments.get(0);
         Object right = arguments.get(1);
+        if (left instanceof SequenceList.Positions && right instanceof SequenceList.Positions) {
+            return PositionIntersection.merge(left, right, IntersectionMode.POSITIONS);
+        }
         int leftSize = OperatorSupport.sequenceSize(left, name(), "left");
         int rightSize = OperatorSupport.sequenceSize(right, name(), "right");
         return scan(left, leftSize, right, rightSize, null);
@@ -72,6 +78,11 @@ public final class IntersectionOperator extends AbstractBuiltinOperator
         for (int row = 0; row < call.rowCount(); row++) {
             Object left = call.arguments().get(0).valueAt(row);
             Object right = call.arguments().get(1).valueAt(row);
+            // 只有引擎自产的升序下标具备此保证。普通数值列表仍需去重、保序和精确比较。
+            if (left instanceof SequenceList.Positions && right instanceof SequenceList.Positions) {
+                result.addValue(PositionIntersection.merge(left, right, IntersectionMode.POSITIONS));
+                continue;
+            }
             boolean sharedLeft = leftRun.select(row, left);
             boolean sharedRight = rightRun.select(row, right);
             try {

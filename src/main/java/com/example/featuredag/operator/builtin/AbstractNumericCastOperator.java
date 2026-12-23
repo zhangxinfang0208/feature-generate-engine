@@ -36,7 +36,7 @@ abstract class AbstractNumericCastOperator extends AbstractElementWiseOperator<V
         return castElement(arguments.get(0));
     }
 
-    private Object castValue(Object value) {
+    Object castValue(Object value) {
         return OperatorSupport.isSequence(value)
                 ? OperatorSupport.mapSequence(value, name(), this::castElement)
                 : castElement(value);

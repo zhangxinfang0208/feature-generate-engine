@@ -1,8 +1,10 @@
 package com.example.featuredag.operator;
 
 import java.util.AbstractList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.RandomAccess;
+import java.util.function.IntPredicate;
 import java.util.function.IntUnaryOperator;
 
 /**
@@ -55,7 +57,43 @@ public abstract class SequenceList<E> extends AbstractList<E> implements RandomA
     public static final class Positions extends SequenceList<Integer> {
         private final int[] indices;
 
+        static final Positions EMPTY = new Positions(new int[0]);
         Positions(int[] indices) { this.indices = indices; }
+
+        /** 按逻辑下标单遍收集，外部无法传入未经验证的下标数组。 */
+        public static Positions matching(int size, IntPredicate match) {
+            Builder hits = new Builder(size);
+            for (int i = 0; i < size; i++) {
+                if (match.test(i)) hits.add(i);
+            }
+            return hits.build();
+        }
+
+        /** 仅在包内构建非负、严格递增的逻辑下标。 */
+        static final class Builder {
+            // 稀疏命中时只预留少量位置，后续容量不超过输入给出的上界。
+            private static final int INITIAL_CAPACITY = 8;
+            private final int limit;
+            private int[] hits;
+            private int count;
+
+            Builder(int limit) { this.limit = limit; }
+
+            void add(int position) {
+                if (hits == null) {
+                    hits = new int[Math.min(limit, INITIAL_CAPACITY)];
+                } else if (count == hits.length) {
+                    hits = Arrays.copyOf(hits, count + Math.min(count, limit - count));
+                }
+                hits[count++] = position;
+            }
+
+            Positions build() {
+                if (hits == null) return EMPTY;
+                return new Positions(count == hits.length ? hits : Arrays.copyOf(hits, count));
+            }
+        }
+
         @Override public int size() { return indices.length; }
         public int positionAt(int index) { return indices[index]; }
         @Override public Integer get(int index) { return indices[index]; }

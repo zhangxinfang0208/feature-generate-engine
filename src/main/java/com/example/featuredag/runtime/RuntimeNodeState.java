@@ -14,6 +14,8 @@ public final class RuntimeNodeState {
     private final String physicalNodeId;
     private ExecutionStatus status = ExecutionStatus.NOT_STARTED;
     private ValueHandle resultHandle;
+    private int kernelInvocationCount;
+    private int effectiveRows;
     private boolean cacheHit;
     private String cacheSource;
     private long durationNanos;
@@ -37,6 +39,14 @@ public final class RuntimeNodeState {
     public String physicalNodeId() { return physicalNodeId; }
     public ExecutionStatus status() { return status; }
     public ValueHandle resultHandle() { return resultHandle; }
+    // 统计运行时向单行、批量内核或专用执行器的派发，不展开适配器内部调用。
+    void recordDispatch(int rows) {
+        kernelInvocationCount++;
+        effectiveRows += rows;
+    }
+
+    public int kernelInvocationCount() { return kernelInvocationCount; }
+    public int effectiveRows() { return effectiveRows; }
     public boolean cacheHit() { return cacheHit; }
     public String cacheSource() { return cacheSource; }
     public long durationNanos() { return durationNanos; }
@@ -128,6 +138,8 @@ public final class RuntimeNodeState {
         RuntimeNodeState copy = new RuntimeNodeState(physicalNodeId);
         copy.status = status;
         copy.resultHandle = resultHandle;
+        copy.kernelInvocationCount = kernelInvocationCount;
+        copy.effectiveRows = effectiveRows;
         copy.cacheHit = cacheHit;
         copy.cacheSource = cacheSource;
         copy.durationNanos = durationNanos;

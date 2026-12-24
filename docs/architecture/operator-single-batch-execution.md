@@ -62,11 +62,34 @@ Single 与 Native Batch Kernel 可以直接消费 operator 层的 `OperatorSeque
 
 ## 4. 缓存与批内复用
 
-通用候选批去重路径（CANDIDATE_KEY）已移除：批内重复计算由原生 Batch 的 identity 键复用消除
-（`find_indices`/`find_indices_any`/`hit`/`intersection`/`count_distinct`/`zip_concat`/`calc_delta_seq` 在 Kernel 内部按
-`(group, sequence, 参数)` 身份键缓存；其中 `calc_delta_seq` 的参数键覆盖 `base`、`direction`、
-`divisor` 和 `need_ceil`）；未提供原生 Batch 的算子由 `SCALAR_ADAPTER` 逐行计算。
-缓存资格仍以 deterministic 且 sideEffectFree 为准（C8 元数据）。
+普通算子由各自的 Batch Kernel 或逐行适配器管理批内复用。复用要求算子确定且无副作用。
+
+### 4.1 独立逐元素算子
+
+`min`、`max`、`discrete`、`add`、`sub`、`mul`、`div`、`log_base`、`list_concat` 和 `lower`
+通过 `PositionReusableOperator` 显式接入。关闭融合或节点未被融合时，物理计划仍显示
+`SCALAR_ADAPTER`，运行时观测为 `BATCH_SCALAR_ADAPTER`。位置表只属于当前节点的一次 Batch 调用。
+
+例如，同组的两个候选用 `[2,0,2]` 和 `[1,2]` 访问同一条长度为 3 的历史序列。
+执行 `min(slice_by_indices(xs,idx),80)` 时，只计算位置 2、0、1 各一次，按两行原有下标返回 5 个值。
+输出沿用已校验的下标，后续独立的 `max`、`discrete` 可以各建自己的位置表。不同节点之间不共享表。
+
+- 仅在多行 `ONLINE_CANDIDATE` 批内尝试。算子须声明 `ELEMENT_WISE`、支持序列视图和借用参数，
+  并保证 `bindElement` 与 Single 等价。切片内下标仅可用于报错，成功值必须可安全共享。
+- 仅一个逐元素端口可输入非空的引擎切片。用底表对象身份和切片映射后的原位置定位元素。
+  同组只为一套绑定建表。底表、端口或任一其他参数的引用发生变化时，该行走 Single。换组即重置。
+- 底表长度不超过 4096，且当前切片长度乘以本组剩余行数（含当前行）大于底表长度时，才尝试建表。
+  这是控制内存和低重复场景开销的估算，实际只计算访问到的位置。普通列表、空切片和多序列对齐沿用 Single。
+- 只记录成功值。失败位置在下一行重新求值，按该行切片内下标报错。缺失传播和 `dft` 仍由运行时处理。
+
+验证见 [BatchPositionReuseTest](../../src/test/java/com/example/featuredag/operator/BatchPositionReuseTest.java)
+和 [StandalonePositionReuseTest](../../src/test/java/com/example/featuredag/api/StandalonePositionReuseTest.java)。
+
+### 4.2 原生 Batch
+
+`find_indices`、`find_indices_any`、`hit`、`intersection`、`count_distinct`、`zip_concat` 和
+`calc_delta_seq` 在 Kernel 内部按 `(group, sequence, 参数)` 身份键缓存。其中 `calc_delta_seq` 的参数键
+覆盖 `base`、`direction`、`divisor` 和 `need_ceil`。
 
 `find_indices_any`、`hit` 和 `intersection` 在同组连续至少 4 行引用同一个长度至少为 32 的序列时，可以建一次索引。短序列和独立行走扫描路径。每个 Batch 调用仅保留各输入列当前一段的索引，切换组或序列引用时丢弃。不同视图即使共享底层块也分别处理。
 
@@ -84,7 +107,7 @@ Single 与 Native Batch Kernel 可以直接消费 operator 层的 `OperatorSeque
 
 逐行 Native Batch 使用同一个 `RowEvaluator` 同时生成 Single 与 Batch 路径，Batch 侧通过可移动
 行视图访问列值，不创建逐行参数 List。它减少逐行调度和参数对象，但不自动减少逐行业务计算；
-批内重复计算由 Native Batch 的身份键复用消除。Rewrite 仍负责跨节点消除中间物化和改变算法复杂度，例如
+批内重复计算可由 Native Batch 的身份键或适配器的位置表消除。Rewrite 仍负责跨节点消除中间物化和改变算法复杂度，例如
 把“按 key 过滤序列后 count”转换为“一次建索引后按 key 查询”。两者是互补能力。
 
 Single 恢复调用使用 `OperatorEvaluationResult` 表示成功值或 Kernel `RuntimeException`。Batch 恢复调用
@@ -127,7 +150,7 @@ Single、SPECIALIZED 和非算子节点不携带 Batch 域，行数为零。
 - 首期 8 个算子中 `find_indices`、`count_distinct`、`zip_concat`、`calc_delta_seq` 提供原生 Batch（批内按 identity 键复用）；`discrete`、`log_base`、`slice_by_indices`、`get_seq_length` 不提供原生 Batch（复用收益不足以覆盖批开销，实测劣化约 0.1x~0.3x），由 `SCALAR_ADAPTER` 逐行适配；
 - `find_indices_any`、`hit`、`intersection` 验证分组、连续复用、独立输入、异常隔离以及具体视图的逻辑顺序。
 - 每个标准 Native Batch 使用相同输入逐行对比 Single 结果；
-- `SCALAR_ADAPTER` 保持调用次数、顺序和异常语义；
+- `SCALAR_ADAPTER` 保持行序和异常语义。未接入位置复用时保持 Single 调用次数，接入后核对实际访问的位置数。
 - `DIRECT` 保留具体 `OperatorSequence`，`MATERIALIZE` 只包含视图 selection 内的元素；
 - Single、Native Batch 与 `SCALAR_ADAPTER` 的视图输入逐行等价；
 - 零行、单行、多行 Batch；

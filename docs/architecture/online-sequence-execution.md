@@ -110,6 +110,7 @@ first_element(slice_by_indices(times, find_indices(tags, key)))
 
 当 `fusionEnabled(false)` 时，每个逻辑算子仍独立求值。通用逐元素模板先绑定序列参数的位置，按原参数顺序读取等长序列。广播标量无需逐项判断。内部数值列实现只读 List，独占结果数组，不跨请求保存输入。
 
+- 多个候选的切片访问同一历史位置时，`min`、`max`、`discrete` 等算子可在各自的 Batch 调用内复用该位置的成功值。详见[独立逐元素算子](operator-single-batch-execution.md#41-独立逐元素算子)。
 - `calc_delta_seq` 在原生 Batch 中按请求组和配置对象引用复用最近一次成功解析的配置。不同基准时间仍分别计算。输出为原生 double 列。
 - `add` 对原生 double 列与整数标量的正反向广播逐项判断精确范围。两个操作数都是绝对值不超过 2 的 52 次方的整数时，先用 long 求和再返回 Double。整数值的 `1.0` 也符合条件。遇到小数、非有限值和范围外的值仍走原有十进制计算与校验。
 - `log_base` 对原生 double 列和固定底数缓存分母，非空序列先按原顺序校验首项和底数。空序列不触发底数校验。`to_bigint` 在安全区间内直接向零截断，保留大数的十进制语义和溢出检查。

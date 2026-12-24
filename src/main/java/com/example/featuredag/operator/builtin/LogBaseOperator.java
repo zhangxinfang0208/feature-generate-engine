@@ -7,6 +7,7 @@ import com.example.featuredag.operator.OperatorSemantic;
 import com.example.featuredag.operator.SequenceMatchSemantic;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.operator.OperatorInference;
+import com.example.featuredag.operator.PositionReusableOperator;
 
 import java.util.List;
 
@@ -16,7 +17,8 @@ import java.util.List;
  * <p>全标量调用保持原有行为；任一 value/base 输入为序列时按逻辑下标逐元素计算。
  * 固定底数仅对每次非空序列调用计算一次对数，原生列避免逐项装箱。
  */
-public final class LogBaseOperator extends AbstractElementWiseOperator<LogBaseOperator.Parameters> {
+public final class LogBaseOperator extends AbstractElementWiseOperator<LogBaseOperator.Parameters>
+        implements PositionReusableOperator {
     public LogBaseOperator() {
         super("log_base", 3,
                 java.util.Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.LOG_BASE));

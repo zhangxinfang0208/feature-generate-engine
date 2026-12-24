@@ -57,9 +57,21 @@ public abstract class AbstractElementWiseOperator<P> extends AbstractBuiltinOper
 
     @Override public final ElementKernel bindElement(final int port, final List<Object> arguments) {
         final P prepared = prepare(arguments);
-        return (value, index) -> {
-            arguments.set(port, value);
-            return checked(arguments, prepared, index);
+        return new ElementKernel() {
+            @Override public Object apply(Object value, int index) {
+                arguments.set(port, value);
+                return checked(arguments, prepared, index);
+            }
+
+            @Override public Object applyAt(OperatorSequence input, int index) {
+                Object value;
+                try {
+                    value = input.elementAt(index);
+                } catch (RuntimeException error) {
+                    throw elementError(index, error);
+                }
+                return apply(value, index);
+            }
         };
     }
 

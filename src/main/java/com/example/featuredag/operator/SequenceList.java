@@ -125,13 +125,18 @@ public abstract class SequenceList<E> extends AbstractList<E> implements RandomA
     }
 
     /** 多次切片只保留一层逻辑下标到原始底表的映射。 */
-    private static final class Selection<T> extends SequenceList<T> implements OperatorSequence {
+    static final class Selection<T> extends SequenceList<T> implements OperatorSequence {
         private final SequenceList<T> source;
         private final int[] indices;
 
-        Selection(SequenceList<T> source, int[] indices) {
+        private Selection(SequenceList<T> source, int[] indices) {
             this.source = source;
             this.indices = indices;
+        }
+
+        /** 逐元素结果沿用已校验的下标，不复制下标，也不保留原始借用列。 */
+        <R> SequenceList<R> project(SequenceList<R> results) {
+            return new Selection<R>(results, indices);
         }
 
         @Override SequenceList<T> base() { return source; }

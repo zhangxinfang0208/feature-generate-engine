@@ -268,8 +268,10 @@ slot 自然复用，不产生真实缓存 lookup，因此不计入 `RuntimeCache
 
 ### 7.2 候选批内复用
 
-通用候选批去重路径（`CANDIDATE_KEY`）已移除：批内重复计算由原生 Batch 的 identity 键复用消除，
-未提供原生 Batch 的算子逐行计算。`CachePolicy.CANDIDATE_KEY`/`ExecutionMode.CANDIDATE_KEY`
+原生 Batch 可以按输入对象身份复用。逐行适配器中，支持借用参数和视图的纯逐元素算子可显式实现
+`PositionReusableOperator`，在同一节点内按历史位置复用成功结果。接入条件和回退规则见
+[独立逐元素算子](operator-single-batch-execution.md#41-独立逐元素算子)。跨节点复用见 7.5 节。
+`CachePolicy.CANDIDATE_KEY`/`ExecutionMode.CANDIDATE_KEY`
 仅保留供融合改写（`CountAfterKeyedSequenceFilterRule`，默认不注册）标注融合执行器节点，不再由
 Planner 授予普通算子。非确定性或有副作用算子仍必须使用 `CachePolicy.NONE`。
 

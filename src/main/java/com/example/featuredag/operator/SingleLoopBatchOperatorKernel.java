@@ -3,12 +3,14 @@ package com.example.featuredag.operator;
 import java.util.List;
 import java.util.Objects;
 
-/** 默认 Batch 适配器：保持逐行调用次数、顺序和异常语义。 */
+/** 默认 Batch 适配器。逐行求值，只有显式接入位置复用的算子可跳过已计算的元素。 */
 public final class SingleLoopBatchOperatorKernel implements RecoverableBatchOperatorKernel {
     private final SingleOperatorKernel singleKernel;
+    private final PositionReusableOperator positionOperator;
 
     public SingleLoopBatchOperatorKernel(SingleOperatorKernel singleKernel) {
         this.singleKernel = Objects.requireNonNull(singleKernel, "singleKernel");
+        this.positionOperator = BatchPositionReuse.eligible(singleKernel);
     }
 
     @Override
@@ -33,6 +35,9 @@ public final class SingleLoopBatchOperatorKernel implements RecoverableBatchOper
 
     private BatchOperatorResult evaluateBorrowedArguments(BatchOperatorCall call) {
         BatchOperatorResultBuilder result = new BatchOperatorResultBuilder(call.rowCount());
+        boolean canReuse = positionOperator != null && call.rowCount() > 1
+                && call.layout().domain() == BatchDomain.ONLINE_CANDIDATE;
+        BatchPositionReuse reuse = null;
         // 每次 Batch 调用独占容器；不能放在共享 Kernel 实例或 ThreadLocal 中。
         Object[] values = new Object[call.arguments().size()];
         List<Object> arguments = java.util.Collections.unmodifiableList(
@@ -43,7 +48,12 @@ public final class SingleLoopBatchOperatorKernel implements RecoverableBatchOper
                 values[columnIndex] = call.arguments().get(columnIndex).valueAt(rowIndex);
             }
             try {
-                result.addValue(singleKernel.evaluate(arguments));
+                if (canReuse && BatchPositionReuse.hasSlice(values)) {
+                    if (reuse == null) reuse = new BatchPositionReuse(positionOperator, call.layout());
+                    result.addValue(reuse.evaluate(rowIndex, arguments));
+                } else {
+                    result.addValue(singleKernel.evaluate(arguments));
+                }
             } catch (RuntimeException error) {
                 result.addFailure(error);
             }

@@ -8,6 +8,12 @@ public interface PhysicalExecutor {
     default void validate(PhysicalNode node) {
     }
 
+    /**
+     * 声明本节点可与其他独立节点同时执行。只允许读取输入槽和只读上下文、更新自身状态。
+     * 使用请求级缓存、访问可变槽表或依赖调用线程上下文的执行器必须保持默认独占。
+     */
+    default boolean supportsNodeParallelism(PhysicalNode node) { return false; }
+
     /** 上游失败行应原样传递到输出，不重复计数，也不将其当作业务值。 */
     static boolean isFailure(Object value) {
         return value instanceof EvaluationFailure;

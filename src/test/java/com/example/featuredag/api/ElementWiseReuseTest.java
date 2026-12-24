@@ -28,6 +28,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.*;
 
@@ -260,7 +261,7 @@ public class ElementWiseReuseTest {
 
     /** 扩展只声明计算能力。不注册规则、执行器或缓存。计数仅供单测观察实际计算量。 */
     private static class Square implements OperatorDefinition {
-        int evaluations;
+        final AtomicInteger evaluations = new AtomicInteger();
         @Override public String name() { return "square"; }
         @Override public int minArguments() { return 1; }
         @Override public int maxArguments() { return 1; }
@@ -279,7 +280,7 @@ public class ElementWiseReuseTest {
             return values;
         }
         private Object square(Object value) {
-            evaluations++;
+            evaluations.incrementAndGet();
             long x = ((Number)value).longValue();
             return x == 2 ? null : Long.valueOf(x * x);
         }
@@ -295,8 +296,8 @@ public class ElementWiseReuseTest {
         List<Map<String,List<?>>> fused = engine(config,true,p.observer,fast).generate(request()).candidateFeatureValues();
         assertEquals(plain,fused);
         assertEquals(Arrays.asList(25L,null,25L),fused.get(0).get("x"));
-        assertEquals(10,normal.evaluations);
-        assertEquals(3,fast.evaluations);
+        assertEquals(10,normal.evaluations.get());
+        assertEquals(3,fast.evaluations.get());
         assertEquals(3,p.computed);
     }
 

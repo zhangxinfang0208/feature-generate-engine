@@ -202,4 +202,137 @@ public class BatchPositionReuseTest {
         assertEquals(buckets.valueAt(0), buckets.valueAt(2));
         assertEquals(Arrays.asList(2, 2, 2), buckets.valueAt(3));
     }
+
+    @Test public void rareCandidateCannotPinHistoryAndBoxedCapsCanMatchByValue() {
+        for (int rare : new int[]{0, 99, -1}) {
+            History history = new History(Collections.nCopies(1000, 300).toArray());
+            Integer[] indices = new Integer[50];
+            for (int i = 0; i < indices.length; i++) indices[i] = i;
+            List<?> row = select(SequenceList.borrowed(history), indices);
+            Object[] caps = new Object[100];
+            for (int i = 0; i < caps.length; i++) caps[i] = Integer.valueOf(i == rare ? 260 : 250);
+            BatchOperatorResult result = batch("min", 100, repeat(row, 100), column(caps));
+            assertFalse(result.hasFailures());
+            for (int i = 0; i < caps.length; i++) {
+                assertEquals(Collections.nCopies(50, caps[i]), result.values().valueAt(i));
+            }
+            assertEquals(rare < 0 ? 50 : 100, history.reads);
+            PositionReuseStats stats = result.positionReuseStats();
+            assertEquals(5000, stats.visits());
+            assertEquals(history.reads, stats.computed());
+            assertEquals(5000 - history.reads, stats.hits());
+            assertEquals(1, stats.tables());
+        }
+    }
+
+    @Test public void shortHistoryCanReplaceAnUnconfirmedBinding() {
+        History history = new History(10, 20, 30);
+        List<?> row = select(SequenceList.borrowed(history), 0, 1, 2);
+        BatchOperatorResult result = batch("min", 5, repeat(row, 5), column(10, 25, 25, 25, 25));
+        assertEquals(Arrays.asList(10, 10, 10), result.values().valueAt(0));
+        assertEquals(Arrays.asList(10, 20, 25), result.values().valueAt(4));
+        assertEquals(6, history.reads);
+        assertEquals(2, result.positionReuseStats().tables());
+    }
+
+    @Test public void differentNumericCarriersAndSignedZerosDoNotCollide() {
+        List<?> row = select(SequenceList.copyOf(Arrays.asList(300, 300)), 0, 1);
+        Object[] caps = {250, 250L, 250.0, 250.0f, 250};
+        BatchColumn values = batch("min", 5, repeat(row, 5), column(caps)).values();
+        for (int i = 0; i < caps.length; i++) {
+            assertEquals(Arrays.asList(caps[i], caps[i]), values.valueAt(i));
+        }
+        BatchColumn signed = batch("min", 4, repeat(row, 4), column(-0.0, 0.0, 0.0f, -0.0)).values();
+        assertEquals(Arrays.asList(-0.0, -0.0), signed.valueAt(0));
+        assertEquals(Arrays.asList(0.0, 0.0), signed.valueAt(1));
+        assertEquals(Arrays.asList(0.0f, 0.0f), signed.valueAt(2));
+    }
+
+    @Test public void aSingleNonEmptyRowCannotAllocateALongHistoryTable() {
+        for (int length : new int[]{1000, 4096}) {
+            List<?> base = SequenceList.copyOf(Collections.nCopies(length, 5));
+            Integer[] indices = new Integer[length / 100 + 1];
+            for (int i = 0; i < indices.length; i++) indices[i] = i;
+            Object[] rows = new Object[100];
+            Arrays.fill(rows, Collections.emptyList());
+            rows[0] = select(base, indices);
+            BatchOperatorResult result = batch("min", 100, column(rows), repeat(3, 100));
+            assertEquals(Collections.nCopies(indices.length, 3), result.values().valueAt(0));
+            assertEquals(Collections.emptyList(), result.values().valueAt(99));
+            assertEquals(0, result.positionReuseStats().tables());
+            assertEquals(indices.length, result.positionReuseStats().computed());
+        }
+    }
+
+    @Test public void disjointRowsAndDifferentGroupsDoNotPromotePendingResults() {
+        List<?> base = SequenceList.copyOf(Collections.nCopies(1000, 5));
+        Object[] rows = new Object[200];
+        for (int i = 0; i < rows.length; i++) {
+            Integer[] indices = new Integer[11];
+            for (int j = 0; j < indices.length; j++) indices[j] = (i * 11 + j) % 1000;
+            rows[i] = select(base, indices);
+        }
+        BatchOperatorResult disjoint = batch("min", 100, column(rows), repeat(4, 200));
+        assertEquals(0, disjoint.positionReuseStats().tables());
+        assertEquals(2200, disjoint.positionReuseStats().computed());
+        Arrays.fill(rows, 1, 200, Collections.emptyList());
+        rows[100] = rows[0];
+        BatchOperatorResult grouped = batch("min", 100, column(rows), repeat(4, 200));
+        assertEquals(0, grouped.positionReuseStats().tables());
+        assertEquals(22, grouped.positionReuseStats().computed());
+    }
+
+    @Test public void overlapAcrossBitmapWordsReusesOnlyMatchingIndices() {
+        Object[] data = new Object[130];
+        for (int i = 0; i < data.length; i++) data[i] = i;
+        History history = new History(data);
+        List<?> base = SequenceList.borrowed(history);
+        List<?> a = select(base, 0, 63, 64, 129);
+        List<?> b = select(base, 128, 65, 129, 63);
+        Object[] rows = new Object[40];
+        Arrays.fill(rows, b);
+        rows[0] = a;
+        rows[2] = select(base, 65, 128, 63, 129);
+        BatchOperatorResult result = batch("min", 40, column(rows), repeat(200, 40));
+        assertEquals(Arrays.asList(128, 65, 129, 63), result.values().valueAt(1));
+        assertEquals(Arrays.asList(65, 128, 63, 129), result.values().valueAt(2));
+        assertEquals(6, history.reads);
+        assertEquals(1, result.positionReuseStats().tables());
+        assertEquals(154, result.positionReuseStats().hits());
+    }
+
+    @Test public void promotionKeepsTheProbeRowReusableAcrossIndependentNodes() {
+        History history = new History(Collections.nCopies(1000, 40).toArray());
+        Integer[] indices = new Integer[50];
+        for (int i = 0; i < indices.length; i++) indices[i] = i;
+        List<?> input = select(SequenceList.borrowed(history), indices);
+        BatchOperatorResult upper = batch("min", 100, repeat(input, 100), repeat(80, 100));
+        BatchOperatorResult lower = batch("max", 100, repeat(10, 100), upper.values());
+        BatchOperatorResult buckets = batch("discrete", 100, lower.values(), repeat(Arrays.asList(10, 50), 100));
+        for (BatchOperatorResult result : Arrays.asList(upper, lower, buckets)) {
+            assertEquals(5000, result.positionReuseStats().visits());
+            assertEquals(50, result.positionReuseStats().computed());
+            assertSame(result.values().valueAt(0), result.values().valueAt(99));
+        }
+        assertEquals(50, history.reads);
+        assertEquals(Collections.nCopies(50, 1), buckets.values().valueAt(0));
+    }
+
+    @Test public void failureWhilePromotingDoesNotChangePreviousRowOrCacheBadPosition() {
+        Object[] data = Collections.nCopies(70, (Object) 100).toArray();
+        data[69] = Double.NaN;
+        List<?> base = SequenceList.copyOf(Arrays.asList(data));
+        List<?> good = select(base, 0, 1, 2);
+        Object[] rows = new Object[30];
+        Arrays.fill(rows, good);
+        rows[1] = select(base, 0, 69, 2);
+        rows[2] = select(base, 69, 0, 1);
+        BatchOperatorResult result = batch("min", 30, column(rows), repeat(80, 30));
+        assertEquals(Arrays.asList(80, 80, 80), result.values().valueAt(0));
+        assertEquals(result.values().valueAt(0), result.values().valueAt(3));
+        assertEquals(2, result.rowFailures().size());
+        assertTrue(result.rowFailures().get(1).getMessage().contains("index 1"));
+        assertTrue(result.rowFailures().get(2).getMessage().contains("index 0"));
+        assertEquals(5, result.positionReuseStats().computed());
+    }
 }

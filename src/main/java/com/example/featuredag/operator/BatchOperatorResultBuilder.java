@@ -37,13 +37,26 @@ public final class BatchOperatorResultBuilder {
         rowFailures.put(rowIndex, failure);
     }
 
+    /** 在添加当前行之前，将此前成功的探测行改为等价的只读投影，供下一节点复用。 */
+    void projectPrevious(int row, SequenceList<?> projection) {
+        requireRemainingRow();
+        if (rowFailures != null && rowFailures.containsKey(row)) {
+            throw new IllegalStateException("Cannot project a failed row");
+        }
+        values.set(row, projection);
+    }
+
     public BatchOperatorResult build() {
+        return build(null);
+    }
+
+    BatchOperatorResult build(PositionReuseStats stats) {
         if (values.size() != expectedRows) {
             throw new IllegalStateException(
                     "Batch result has " + values.size() + " rows, expected " + expectedRows);
         }
         return new BatchOperatorResult(ListBatchColumn.owned(values),
-                rowFailures == null ? Collections.<Integer, RuntimeException>emptyMap() : rowFailures);
+                rowFailures == null ? Collections.<Integer, RuntimeException>emptyMap() : rowFailures, stats);
     }
 
     private void requireRemainingRow() {

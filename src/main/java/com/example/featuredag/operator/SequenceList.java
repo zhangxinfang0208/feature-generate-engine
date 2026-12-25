@@ -124,6 +124,39 @@ public abstract class SequenceList<E> extends AbstractList<E> implements RandomA
         return index;
     }
 
+    /** 原语结果底表的已发布位置只写一次，未计算位置不能通过投影访问。 */
+    static final class DoubleBase extends SequenceList<Double> {
+        final double[] values;
+        DoubleBase(int size) { values = new double[size]; }
+        @Override public int size() { return values.length; }
+        @Override public Double get(int index) { return values[index]; }
+    }
+
+    static final class LongBase extends SequenceList<Long> {
+        final long[] values;
+        LongBase(int size) { values = new long[size]; }
+        @Override public int size() { return values.length; }
+        @Override public Long get(int index) { return values[index]; }
+    }
+
+    public static boolean hasDoubles(Object input) {
+        return input instanceof Selection<?> && ((Selection<?>) input).source instanceof DoubleBase;
+    }
+
+    public static boolean hasLongs(Object input) {
+        return input instanceof Selection<?> && ((Selection<?>) input).source instanceof LongBase;
+    }
+
+    public static double doubleAt(Object input, int index) {
+        Selection<?> slice = (Selection<?>) input;
+        return ((DoubleBase) slice.source).values[slice.indices[index]];
+    }
+
+    public static long longAt(Object input, int index) {
+        Selection<?> slice = (Selection<?>) input;
+        return ((LongBase) slice.source).values[slice.indices[index]];
+    }
+
     /** 多次切片只保留一层逻辑下标到原始底表的映射。 */
     static final class Selection<T> extends SequenceList<T> implements OperatorSequence {
         private final SequenceList<T> source;
@@ -137,6 +170,11 @@ public abstract class SequenceList<E> extends AbstractList<E> implements RandomA
         /** 逐元素结果沿用已校验的下标，不复制下标，也不保留原始借用列。 */
         <R> SequenceList<R> project(SequenceList<R> results) {
             return new Selection<R>(results, indices);
+        }
+
+        /** 调用方已校验底表身份。只有逻辑顺序、长度和重复次数均一致才能共享整行。 */
+        boolean sameIndices(Selection<?> other) {
+            return Arrays.equals(indices, other.indices);
         }
 
         @Override SequenceList<T> base() { return source; }

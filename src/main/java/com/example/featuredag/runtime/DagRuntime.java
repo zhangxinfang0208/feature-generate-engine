@@ -656,6 +656,9 @@ public final class DagRuntime {
                             + batchLocation(domain) + ": " + error.getMessage(),
                     error);
         }
+        if (result.positionReuseStats() != null) {
+            context.runtimeCache().recordPositions(result.positionReuseStats(), state);
+        }
         state.addOperatorFailures(result.rowFailures().size());
         if (merged == null && !result.hasFailures()) {
             // 仅复用明确不可变的内置列；扩展 Kernel 的任意 BatchColumn 仍立即快照，避免别名泄漏。

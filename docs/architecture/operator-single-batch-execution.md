@@ -74,13 +74,54 @@ Single 与 Native Batch Kernel 可以直接消费 operator 层的 `OperatorSeque
 执行 `min(slice_by_indices(xs,idx),80)` 时，只计算位置 2、0、1 各一次，按两行原有下标返回 5 个值。
 输出沿用已校验的下标，后续独立的 `max`、`discrete` 可以各建自己的位置表。不同节点之间不共享表。
 
-- 仅在多行 `ONLINE_CANDIDATE` 批内尝试。算子须声明 `ELEMENT_WISE`、支持序列视图和借用参数，
+- 仅在多行 `ONLINE_CANDIDATE` 批内尝试。走逐行适配器的算子须声明 `ELEMENT_WISE`、支持序列视图和借用参数，
   并保证 `bindElement` 与 Single 等价。切片内下标仅可用于报错，成功值必须可安全共享。
-- 仅一个逐元素端口可输入非空的引擎切片。用底表对象身份和切片映射后的原位置定位元素。
-  同组只为一套绑定建表。底表、端口或任一其他参数的引用发生变化时，该行走 Single。换组即重置。
-- 底表长度不超过 4096，且当前切片长度乘以本组剩余行数（含当前行）大于底表长度时，才尝试建表。
-  这是控制内存和低重复场景开销的估算，实际只计算访问到的位置。普通列表、空切片和多序列对齐沿用 Single。
-- 只记录成功值。失败位置在下一行重新求值，按该行切片内下标报错。缺失传播和 `dft` 仍由运行时处理。
+- 用 `InitOptions.builder().standalonePositionReuseEnabled(false)` 关闭这条路径。默认开启，
+  与 `fusionEnabled` 独立。修改开关后需要重新初始化引擎。离线、单行及已融合节点不受影响。
+- 逐行适配器只接受一个逐元素端口上的非空引擎切片。绑定要求请求组、底表引用和端口一致。
+  其余参数默认要求同一引用。Byte、Short、Integer、Long、Float、Double 允许同类型同值，
+  浮点数比较原始位，区分正负零。边界列表、配置和其他对象不会做深比较。
+- 历史长度最多为 4096。预估当前行宽乘以剩余行数大于历史长度时，才开始观察重复。
+  对长度超过 64 的历史，先按 Single 计算，保留最近一个符合条件的成功切片及其结果。
+  再遇到相同绑定并确认有原位置重叠时，才用已计算的结果建立位置表。探测行和后续行
+  都按原下标投影，保证下游算子仍能按位置复用。两次下标序列完全一致时复用只读结果。
+- 历史长度不超过 64 时，一个 long 就能标记所有位置，允许首行直接建表，复用行内重复下标。
+  若该绑定尚未再次成功使用，后来重复且重叠的另一套绑定可替换它一次。
+  每组最多建立一张长表，短表最多多建一张。确认绑定后其余输入逐行求值，换组重置。
+- 逐行适配器遇到普通列表、空切片和多序列时沿用 Single。失败位置不写表，下一行按自身切片内下标报错。
+  缺失传播和 `dft` 仍由运行时处理。
+
+#### 原生节点如何延续下标
+
+`calc_delta_seq → add → log_base → to_bigint` 可以连续传递 `SequenceList.Selection`。
+每层产出新的结果底表，沿用输入的不可变下标。下游按直接输入的底表身份绑定，
+所以两个不同的时间基准或分桶配置不会混用结果。已计算标记和绑定只由本次 Batch 持有，
+只读投影不持有计算回调。第一个探测行如果已按普通路径求值，建表时只搬运成功结果，不再执行公式。
+
+- `calc_delta_seq` 先按 Native 路径校验时间基准和配置，再用基准的双精度值和解析后的选项绑定。
+  `add` 的 double 列与小整数标量广播、固定底数的 `log_base` 以及 `to_bigint` 可在原语数组上读写。
+  其余允许复用但类型不固定的逐元素算子仍可使用对象数组。
+- `zip_concat` 逐行核对各列的完整下标，包括重复与顺序。每列底表按端口匹配，分隔符按文本匹配。
+  同一行的下标只要有一列不同，就使用普通 ZIP 路径。多列和嵌套 ZIP 均保留长度检查与原有格式。
+- 只要一个节点走普通列表回退，下游就不能假设仍有下标。不会根据值相等反推位置。
+  位置表只计算实际访问的元素，完整保留尾部校验和输出截断规则。
+
+用同组的三行 `[0,1,3]`、`[0,2,3]`、`[0,1,2,3]` 访问长度为 5 的历史。
+每层共访问 10 项，计算 4 项，未访问的位置 4 即使非法也不读取。示例与参数隔离测试见
+[ContinuousPositionReuseTest](../../src/test/java/com/example/featuredag/operator/ContinuousPositionReuseTest.java)。
+
+#### 如何验证位置复用
+
+在 `RuntimeObserver` 的节点快照中查看 `inputCount()` 和 `uniqueInputCount()`，分别对应访问位置数和实际计算数。
+两者之差为省去的计算数。统计包含符合条件的成功 Single 切片，表内失败计至出错位置。
+Single 抛错时没有逐元素进度，该行不计入这两项。未建表时没有该类缓存统计。
+`CacheKind.STANDALONE_POSITION` 的 `puts` 为建表次数，`lookups`、`hits`、`misses` 只覆盖建表后
+使用位置表的元素，整行复用按行宽计入命中。节点和请求都提供汇总，缓存内容不写入请求级存储。
+这个类别的 `cacheHit` 表示确实复用了元素。调试追踪可读 `standalonePositions`、
+`standaloneComputed` 和 `standaloneTables`。
+
+例如，100 行各访问相同的 50 个位置，历史长度为 1000。若首行的阈值与后 99 行不同，
+会访问 5000 个位置，计算 100 个，命中 4900 个，建表一次。调换特殊行到末尾时计数相同。
 
 验证见 [BatchPositionReuseTest](../../src/test/java/com/example/featuredag/operator/BatchPositionReuseTest.java)
 和 [StandalonePositionReuseTest](../../src/test/java/com/example/featuredag/api/StandalonePositionReuseTest.java)。

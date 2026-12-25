@@ -5,17 +5,20 @@ import com.example.featuredag.operator.BatchColumn;
 import com.example.featuredag.operator.BatchOperatorCall;
 import com.example.featuredag.operator.BatchOperatorResult;
 import com.example.featuredag.operator.BatchOperatorResultBuilder;
+import com.example.featuredag.operator.BatchPositionReuse;
 import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.OperatorInputMetadata;
 import com.example.featuredag.operator.OperatorSemantic;
+import com.example.featuredag.operator.PositionBatchKernel;
+import com.example.featuredag.operator.SequenceList;
 import com.example.featuredag.operator.SequenceMatchSemantic;
-import com.example.featuredag.operator.RecoverableBatchOperatorKernel;
 
+import java.util.Arrays;
 import java.util.List;
 
 /** 单参数数值转换直接读输入列，单行与批量复用元素转换及失败语义。 */
 abstract class AbstractNumericCastOperator extends AbstractElementWiseOperator<Void>
-        implements RecoverableBatchOperatorKernel {
+        implements PositionBatchKernel {
     private final DataType outputType;
 
     AbstractNumericCastOperator(String name, DataType outputType) {
@@ -48,17 +51,25 @@ abstract class AbstractNumericCastOperator extends AbstractElementWiseOperator<V
     }
 
     @Override
-    public final BatchOperatorResult evaluateBatch(BatchOperatorCall call) {
+    public final BatchOperatorResult evaluateBatch(BatchOperatorCall call, boolean reuseEnabled) {
         BatchOperatorResultBuilder result = new BatchOperatorResultBuilder(call.rowCount());
+        BatchPositionReuse reuse = this instanceof BatchPositionReuse.Rows
+                ? BatchPositionReuse.forNative(call, result, reuseEnabled, (BatchPositionReuse.Rows) this) : null;
+        List<Object> args = reuse == null ? null : Arrays.asList(new Object[1]);
         BatchColumn input = call.arguments().get(0);
         for (int row = 0; row < call.rowCount(); row++) {
             Object value = input.valueAt(row);
             try {
-                result.addValue(castValue(value));
+                Object projected = null;
+                if (reuse != null && value instanceof SequenceList<?>) {
+                    args.set(0, value);
+                    projected = reuse.tryAligned(row, args, 1);
+                }
+                result.addValue(projected == null ? castValue(value) : projected);
             } catch (RuntimeException error) {
                 result.addFailure(error);
             }
         }
-        return result.build();
+        return BatchPositionReuse.finish(result, reuse);
     }
 }

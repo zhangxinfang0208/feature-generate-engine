@@ -93,6 +93,14 @@ public final class RuntimeTracePrinter {
                             .append(" elementComputed=").append(state.uniqueInputCount())
                             .append('\n');
                 }
+                if (state.operatorInvocationKind() == OperatorInvocationKind.BATCH_SCALAR_ADAPTER
+                        && state.dedupInputCount() > 0) {
+                    CacheStats positions = stats.get(CacheKind.STANDALONE_POSITION);
+                    builder.append("  standalonePositions=").append(state.dedupInputCount())
+                            .append(" standaloneComputed=").append(state.uniqueInputCount())
+                            .append(" standaloneTables=").append(positions == null ? 0 : positions.puts())
+                            .append('\n');
+                }
                 if (stats.containsKey(CacheKind.TIME_BUCKET)) {
                     builder.append("  timeBucketPositions=").append(state.dedupInputCount())
                             .append(" timeBucketComputed=").append(state.uniqueInputCount())

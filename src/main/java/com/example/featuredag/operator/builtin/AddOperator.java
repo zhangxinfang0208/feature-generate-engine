@@ -1,8 +1,10 @@
 package com.example.featuredag.operator.builtin;
 
 import com.example.featuredag.operator.OperatorSemantic;
-import com.example.featuredag.operator.SequenceMatchSemantic;
+import com.example.featuredag.operator.PositionBuffer;
 import com.example.featuredag.operator.PositionReusableOperator;
+import com.example.featuredag.operator.SequenceList;
+import com.example.featuredag.operator.SequenceMatchSemantic;
 
 import java.math.BigDecimal;
 import java.util.Arrays;
@@ -41,27 +43,39 @@ public final class AddOperator extends AbstractElementWiseOperator<Void>
         Object left = arguments.get(0);
         Object right = arguments.get(1);
         if (DoubleSequence.canRead(left) && smallInteger(right)) {
-            return broadcast((DoubleSequence) left, (Number) right, true);
+            return broadcast((List<?>) left, (Number) right, true);
         }
         if (DoubleSequence.canRead(right) && smallInteger(left)) {
-            return broadcast((DoubleSequence) right, (Number) left, false);
+            return broadcast((List<?>) right, (Number) left, false);
         }
         return super.evaluatePrepared(arguments, prepared);
     }
 
-    private List<Double> broadcast(DoubleSequence sequence, Number scalar, boolean sequenceFirst) {
-        long increment = scalar.longValue();
+    @Override public PositionBuffer bindPositions(int size, int port, List<Object> row) {
+        Object scalar = row.get(1 - port);
+        if (!SequenceList.hasDoubles(row.get(port)) || !smallInteger(scalar)) {
+            return PositionReusableOperator.super.bindPositions(size, port, row);
+        }
+        Number number = (Number) scalar;
+        return PositionBuffer.doubles(size, (args, i) -> {
+            try {
+                return addScalar(SequenceList.doubleAt(args.get(port), i), number, port == 0);
+            } catch (RuntimeException error) {
+                throw elementError(i, error);
+            }
+        });
+    }
+
+    private static double addScalar(double x, Number scalar, boolean sequenceFirst) {
+        if (smallInteger(x)) return (long) x + scalar.longValue();
+        return (Double) (sequenceFirst ? decimalSum(x, scalar) : decimalSum(scalar, x));
+    }
+
+    private List<Double> broadcast(List<?> sequence, Number scalar, boolean sequenceFirst) {
         double[] result = new double[sequence.size()];
         for (int i = 0; i < result.length; i++) {
             try {
-                double x = sequence.doubleAt(i);
-                if (smallInteger(x)) {
-                    result[i] = (long) x + increment;
-                } else {
-                    // 按原顺序回退当前元素，不能把已算过的输入再读一遍。
-                    Object sum = sequenceFirst ? decimalSum(x, scalar) : decimalSum(scalar, x);
-                    result[i] = (Double) sum;
-                }
+                result[i] = addScalar(DoubleSequence.read(sequence, i), scalar, sequenceFirst);
             } catch (RuntimeException error) {
                 throw elementError(i, error);
             }

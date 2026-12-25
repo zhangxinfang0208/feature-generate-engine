@@ -9,8 +9,12 @@ public final class SingleLoopBatchOperatorKernel implements RecoverableBatchOper
     private final PositionReusableOperator positionOperator;
 
     public SingleLoopBatchOperatorKernel(SingleOperatorKernel singleKernel) {
+        this(singleKernel, true);
+    }
+
+    SingleLoopBatchOperatorKernel(SingleOperatorKernel singleKernel, boolean reuseEnabled) {
         this.singleKernel = Objects.requireNonNull(singleKernel, "singleKernel");
-        this.positionOperator = BatchPositionReuse.eligible(singleKernel);
+        this.positionOperator = reuseEnabled ? BatchPositionReuse.eligible(singleKernel) : null;
     }
 
     @Override
@@ -49,8 +53,10 @@ public final class SingleLoopBatchOperatorKernel implements RecoverableBatchOper
             }
             try {
                 if (canReuse && BatchPositionReuse.hasSlice(values)) {
-                    if (reuse == null) reuse = new BatchPositionReuse(positionOperator, call.layout());
-                    result.addValue(reuse.evaluate(rowIndex, arguments));
+                    if (reuse == null) {
+                        reuse = new BatchPositionReuse(positionOperator, call.layout(), result);
+                    }
+                    result.addValue(reuse.evaluate(rowIndex, arguments, positionOperator));
                 } else {
                     result.addValue(singleKernel.evaluate(arguments));
                 }
@@ -58,7 +64,7 @@ public final class SingleLoopBatchOperatorKernel implements RecoverableBatchOper
                 result.addFailure(error);
             }
         }
-        return result.build();
+        return result.build(reuse == null ? null : reuse.stats());
     }
 
     @Override

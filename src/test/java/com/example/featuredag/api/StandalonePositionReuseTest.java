@@ -1,6 +1,11 @@
 package com.example.featuredag.api;
 
 import com.example.featuredag.physical.ExecutionEnvironment;
+import com.example.featuredag.runtime.CacheKind;
+import com.example.featuredag.runtime.CacheStats;
+import com.example.featuredag.runtime.ExecutionDiagnostics;
+import com.example.featuredag.runtime.NodeExecutionSnapshot;
+import com.example.featuredag.runtime.RuntimeTracePrinter;
 import org.junit.Test;
 
 import java.util.Arrays;
@@ -11,6 +16,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.*;
 
@@ -67,6 +73,47 @@ public class StandalonePositionReuseTest {
             for (Future<Void> task : pool.invokeAll(Arrays.asList(first, second))) task.get();
         } finally {
             pool.shutdownNow();
+        }
+    }
+
+    @Test public void positionSwitchIsIndependentOfFusionAndReportsActualHits() {
+        assertTrue(InitOptions.online("default").standalonePositionReuseEnabled());
+        for (boolean fusion : new boolean[]{false, true}) {
+            for (boolean enabled : new boolean[]{false, true}) {
+                AtomicReference<ExecutionDiagnostics> captured = new AtomicReference<ExecutionDiagnostics>();
+                AtomicReference<String> trace = new AtomicReference<String>();
+                FeatureDagEngine engine = FeatureDagEngine.init(MODEL, InitOptions.builder()
+                        .environment(ExecutionEnvironment.ONLINE).propagateMissingInputs(true)
+                        .standalonePositionReuseEnabled(enabled).fusionEnabled(fusion)
+                        .runtimeObserver(captured::set)
+                        .runtimeTraceObserver((id, plan, result) -> trace.set(RuntimeTracePrinter.print(id, plan, result)))
+                        .build());
+                check(engine, 100L, 3);
+                ExecutionDiagnostics diagnostics = captured.get();
+                assertNotNull(diagnostics);
+                assertEquals(fusion, engine.describePhysicalPlan().contains("rewriteRuleId=sequence-element-wise"));
+                CacheKind kind = CacheKind.STANDALONE_POSITION;
+                if (fusion || !enabled) {
+                    assertFalse(diagnostics.cacheStats().containsKey(kind));
+                    assertFalse(trace.get().contains("standalonePositions="));
+                } else {
+                    int nodes = 0;
+                    for (NodeExecutionSnapshot node : diagnostics.nodes()) {
+                        CacheStats stats = node.cacheStats().get(kind);
+                        if (stats == null) continue;
+                        nodes++;
+                        assertEquals(9, node.inputCount());
+                        assertEquals(3, node.uniqueInputCount());
+                        assertEquals(6, stats.hits());
+                        assertEquals(1, stats.puts());
+                    }
+                    assertEquals(3, nodes);
+                    assertEquals(18, diagnostics.cacheStats().get(kind).hits());
+                    assertEquals(3, diagnostics.cacheStats().get(kind).puts());
+                    assertTrue(trace.get(), trace.get().contains(
+                            "standalonePositions=9 standaloneComputed=3 standaloneTables=1"));
+                }
+            }
         }
     }
 }

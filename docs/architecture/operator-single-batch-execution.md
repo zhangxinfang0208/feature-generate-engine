@@ -58,7 +58,23 @@ sequenceViewInputMode = DIRECT | MATERIALIZE
 Single 与 Native Batch Kernel 可以直接消费 operator 层的 `OperatorSequence`；`MATERIALIZE`
 表示运行时在 Kernel 边界按视图逻辑范围转换为只读 `List`。Batch 的适配发生在 Native Kernel 与
 `SingleLoopBatchOperatorKernel` 的共同入口之前，同一 group 内重复的具体视图按对象身份只物化一次。
-完整契约见 `docs/architecture/sequence-view-operator-support.md`。
+完整契约见[序列视图支持](sequence-view-operator-support.md)。
+
+### `calc_delta_seq` 的输入策略与兼容性
+
+未融合的 `calc_delta_seq` 仍使用原生 Batch 内核，物理计划中的 `sequenceViewInputMode`
+从 `MATERIALIZE` 改为 `DIRECT`。在线和离线的 Single、Batch 都直接读取传入的数值视图。
+当输入同时实现 `List` 和 `OperatorSequence` 时，按 `elementAt` 的逻辑顺序读取。
+普通列表仍按 `List` 读取。关闭 `standalonePositionReuseEnabled` 只停用独立节点的位置复用，
+不会恢复视图物化。对比开关两侧的性能时，两侧都已省去物化成本。
+
+这项变化会影响视图读取异常的处理。旧路径在进入内核前物化视图，读取异常可能中断整批。
+现在，内核读取视图元素时抛出的 `RuntimeException` 按[算子失败回退规则](operator-failure-default-fallback.md)
+处理。例如，两个候选分别选择 `[0,1]`、`[0,2]`，只有位置 1 无法读取。有 `dft` 时仅第一个候选
+使用默认值。无 `dft` 时请求失败，异常保留候选位置、切片内下标与原始原因。
+在输入解码或快照阶段发生的异常仍会中断请求。
+
+回归用例见 [DeltaSequenceViewRecoveryTest](../../src/test/java/com/example/featuredag/api/DeltaSequenceViewRecoveryTest.java)。
 
 ## 4. 缓存与批内复用
 

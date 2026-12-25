@@ -152,7 +152,10 @@ public final class InitOptions {
             return this;
         }
 
-        /** 控制在线候选批中独立节点的位置复用，含原生时间差、类型转换和对齐 ZIP，默认开启。 */
+        /**
+         * 控制在线候选批中独立节点的位置复用，含原生时间差、类型转换和对齐 ZIP，默认开启。
+         * 关闭后不改变序列视图输入策略。calc_delta_seq 在线和离线仍直接读取数值视图。
+         */
         public Builder standalonePositionReuseEnabled(boolean enabled) {
             this.standalonePositionReuseEnabled = enabled;
             return this;

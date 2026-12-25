@@ -139,6 +139,13 @@ public abstract class SequenceList<E> extends AbstractList<E> implements RandomA
         @Override public Long get(int index) { return values[index]; }
     }
 
+    /** 只比较切片底表身份并读取下标数组长度，不访问任何历史元素。 */
+    public static int sharedSelectionSize(Object value, Object reference) {
+        if (!(value instanceof Selection<?>) || !(reference instanceof Selection<?>)) return 0;
+        Selection<?> slice = (Selection<?>) value;
+        return slice.source == ((Selection<?>) reference).source ? slice.size() : 0;
+    }
+
     public static boolean hasDoubles(Object input) {
         return input instanceof Selection<?> && ((Selection<?>) input).source instanceof DoubleBase;
     }

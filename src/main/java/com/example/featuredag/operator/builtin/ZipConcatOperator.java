@@ -96,10 +96,10 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
                     throw new IllegalArgumentException(
                             "zip_concat requires at least two sequences");
                 }
+                List<Object> row = sequenceCount == rowArguments.length ? all : configuredRow;
                 if (reuse != null && rowArguments[0] instanceof SequenceList<?>) {
                     System.arraycopy(rowArguments, 0, normalized, 0, sequenceCount);
                     normalized[sequenceCount] = delimiter;
-                    List<Object> row = sequenceCount == rowArguments.length ? all : configuredRow;
                     Object projected = reuse.tryAligned(rowIndex, row, sequenceCount);
                     if (projected != null) {
                         result.addValue(projected);
@@ -108,10 +108,12 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
                 }
                 ZipBatchKey key = new ZipBatchKey(groupIndex, rowArguments, sequenceCount, delimiter);
                 List<String> value = values.get(key);
-                if (value == null) {
+                boolean cached = value != null;
+                if (!cached) {
                     value = zipSequences(arguments, sequenceCount, delimiter);
                     values.put(key, value);
                 }
+                if (reuse != null) reuse.recordNativeRow(rowIndex, row, sequenceCount, value, cached);
                 result.addValue(value);
             } catch (RuntimeException error) {
                 result.addFailure(error);

@@ -17,7 +17,7 @@ public final class BatchPositionReuse {
         if (!enabled || call.rowCount() < 2 || call.layout().domain() != BatchDomain.ONLINE_CANDIDATE) {
             return null;
         }
-        return new BatchPositionReuse(rows, call.layout(), output);
+        return new BatchPositionReuse(rows, call, output);
     }
 
     private static boolean aligned(List<Object> row, int columns) {
@@ -33,7 +33,15 @@ public final class BatchPositionReuse {
     }
 
     public static BatchOperatorResult finish(BatchOperatorResultBuilder output, BatchPositionReuse reuse) {
-        return output.build(reuse == null ? null : reuse.stats());
+        return finish(output, reuse, 0L);
+    }
+
+    static BatchOperatorResult finish(BatchOperatorResultBuilder output, BatchPositionReuse reuse,
+            long ordinaryVisits) {
+        if (reuse == null) {
+            return output.build(ordinaryVisits == 0 ? null : new PositionReuseStats(ordinaryVisits, 0, 0, 0, 0));
+        }
+        return output.build(reuse.stats(ordinaryVisits));
     }
 
     private static final int MAX_LENGTH = 4096;
@@ -41,6 +49,7 @@ public final class BatchPositionReuse {
     private static final int SMALL_LENGTH = Long.SIZE;
     private final Rows operator;
     private final BatchLayout layout;
+    private final List<BatchColumn> inputs;
     private final BatchOperatorResultBuilder output;
     private int group = -1;
     private Table table;
@@ -53,6 +62,9 @@ public final class BatchPositionReuse {
     private int pendingRow;
     private long[] seen;
     private long directVisits;
+    private long rowHits;
+    private int probeRow = -1;
+    private boolean sparse;
     private long lookups;
     private long misses;
     private int tables;
@@ -64,7 +76,7 @@ public final class BatchPositionReuse {
                 && op.deterministic() && op.sideEffectFree() && op.supportsSequenceView() ? op : null;
     }
 
-    // 标量、普通列表、空切片等常见输入无需分配位置表上下文或查询分组。
+    // 标量和普通列表无需分配位置表上下文或查询分组。
     static boolean hasSlice(Object[] values) {
         for (Object value : values) {
             if (value instanceof SequenceList.Selection<?>) return true;
@@ -72,41 +84,67 @@ public final class BatchPositionReuse {
         return false;
     }
 
-    BatchPositionReuse(Rows operator, BatchLayout layout,
+    BatchPositionReuse(Rows operator, BatchOperatorCall call,
             BatchOperatorResultBuilder output) {
         this.output = output;
         this.operator = operator;
-        this.layout = layout;
+        this.layout = call.layout();
+        this.inputs = call.arguments();
     }
 
-    PositionReuseStats stats() {
-        if (directVisits == 0 && tables == 0) return null;
-        return new PositionReuseStats(directVisits + lookups, lookups, lookups - misses, tables);
+    private PositionReuseStats stats(long ordinaryVisits) {
+        long visits = ordinaryVisits + directVisits + lookups;
+        if (visits == 0 && tables == 0) return null;
+        return new PositionReuseStats(visits, lookups, lookups - misses, tables, rowHits);
     }
 
     Object evaluate(int row, List<Object> args, PositionReusableOperator scalar) {
         int port = selectionPort(scalar, args);
-        if (port < 0) return operator.evaluate(args);
-        return evaluate(row, args, port, 0);
+        if (port >= 0) {
+            Object projected = tryProject(row, args, port, 0);
+            if (projected != null) return projected;
+        }
+        Object value = operator.evaluate(args);
+        recordRow(row, args, port, 0, value, false);
+        return value;
     }
 
-    /** 只有内部切片才可复用。返回 null 让原生内核保留原有的整行缓存及失败处理。 */
+    /**
+     * 未命中时始终交还原生内核。探测行也必须经过原有的整行缓存。
+     * 得到成功结果后由调用方通过 recordNativeRow 反馈，不缓存失败行。
+     */
     public Object tryAligned(int row, List<Object> args, int columns) {
         if (columns < 1 || columns > args.size() || !aligned(args, columns)) return null;
-        SequenceList.Selection<?> first = (SequenceList.Selection<?>) args.get(0);
-        int length = first.base().size();
-        // 极稀疏或超长历史不绕过原生内核的整行缓存。已建的表仍可服务后续窄行。
-        if (length > MAX_LENGTH || (table == null && pending == null
-                && length / first.size() >= layout.rowCount() - row)) return null;
-        return evaluate(row, args, 0, columns);
+        return tryProject(row, args, 0, columns);
     }
 
-    private Object evaluate(int row, List<Object> args, int port, int columns) {
+    /** 仅当当前行是探测行时才读取规范化参数。其余回退行只统计实际返回的元素数。 */
+    public void recordNativeRow(int row, List<Object> args, int columns, Object value, boolean cached) {
+        recordRow(row, args, 0, columns, value, cached);
+    }
+
+    private void recordRow(int row, List<Object> args, int port, int columns, Object value, boolean cached) {
+        if (!(value instanceof List<?>)) return;
+        List<?> result = (List<?>) value;
+        int size = result.size();
+        directVisits += size;
+        if (cached) rowHits += size;
+        if (probeRow != row) return;
+        pendingArgs = binding(pendingArgs, args, port, columns);
+        pendingPort = port;
+        pendingColumns = columns;
+        pendingRow = row;
+        pending = (SequenceList.Selection<?>) args.get(port);
+        pendingResult = result;
+    }
+
+    private Object tryProject(int row, List<Object> args, int port, int columns) {
         int current = layout.groupIndexAt(row);
         if (current != group) {
             group = current;
             table = null;
             confirmed = false;
+            sparse = false;
             forgetPending();
         }
         SequenceList.Selection<?> input = (SequenceList.Selection<?>) args.get(port);
@@ -120,16 +158,21 @@ public final class BatchPositionReuse {
             }
             return result;
         }
+        if (confirmed || input.isEmpty()) return null;
         int length = input.base().size();
-        if (confirmed || length > MAX_LENGTH || input.isEmpty()) return single(args, input);
-
-        // 长历史只在同一绑定再次访问已计算位置时建表。短历史首行若为特例，
-        // 也允许后来连续命中的绑定替换一次，避免首行锁死整组。
-        if (pending != null && pendingPort == port && pendingColumns == columns
-                && pending.base() == input.base()
-                && sameParameters(pendingArgs, args, port, columns) && overlaps(input, length)) {
+        if (length > MAX_LENGTH) return null;
+        boolean matches = pending != null && pendingPort == port && pendingColumns == columns
+                && pending.base() == input.base() && sameParameters(pendingArgs, args, port, columns);
+        // 每组最多做一次切片长度检查。低密度时只复用完全相同的成功切片。
+        if (sparse && length > SMALL_LENGTH) {
+            return matches ? repeatPending(input) : null;
+        }
+        if (matches && overlaps(input, length)) {
+            if (length > SMALL_LENGTH && !worthTable(row, port, input, length)) {
+                sparse = true;
+                return repeatPending(input);
+            }
             Table promoted = new Table(port, input.base(), args, columns);
-            // 探测行也返回同一底表的投影，避免下游每增加一个节点就多计算一整行。
             output.projectPrevious(pendingRow, promoted.seed(pending, pendingResult));
             table = promoted;
             tables++;
@@ -140,7 +183,7 @@ public final class BatchPositionReuse {
         int offset = length / input.size();
         if (offset >= layout.rowCount() - row || layout.groupIndexAt(row + offset) != group) {
             forgetPending();
-            return single(args, input);
+            return null;
         }
         if (table == null && length <= SMALL_LENGTH) {
             table = new Table(port, input.base(), args, columns);
@@ -148,24 +191,27 @@ public final class BatchPositionReuse {
             forgetPending();
             return table.project(input, args);
         }
-
-        // 不预读后续行。只保留上一条成功的候选切片，未命中不分配整张位置表。
-        Object result = single(args, input);
-        if (result instanceof List<?>) {
-            pendingArgs = binding(pendingArgs, args, port, columns);
-            pendingPort = port;
-            pendingColumns = columns;
-            pendingRow = row;
-            pending = input;
-            pendingResult = (List<?>) result;
-        }
-        return result;
+        // 行号限定后续反馈，失败后下一行不会意外复用本行参数。
+        probeRow = row;
+        return null;
     }
 
-    private Object single(List<Object> args, SequenceList.Selection<?> input) {
-        Object value = operator.evaluate(args);
+    private List<?> repeatPending(SequenceList.Selection<?> input) {
+        if (!pending.sameIndices(input)) return null;
         directVisits += input.size();
-        return value;
+        rowHits += input.size();
+        return pendingResult;
+    }
+
+    // 只读取已生成的同源切片长度，累计超过底表长度即可停止。绑定和对齐仍需逐行检查。
+    private boolean worthTable(int row, int port, SequenceList.Selection<?> input, int length) {
+        long visits = (long) pending.size() + input.size();
+        BatchColumn column = inputs.get(port);
+        for (int i = row + 1; visits <= length && i < layout.rowCount()
+                && layout.groupIndexAt(i) == group; i++) {
+            visits += column.selectionSizeAt(i, input);
+        }
+        return visits > length;
     }
 
     private void forgetPending() {

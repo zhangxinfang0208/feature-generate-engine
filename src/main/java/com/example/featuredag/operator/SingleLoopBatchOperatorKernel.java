@@ -42,6 +42,7 @@ public final class SingleLoopBatchOperatorKernel implements RecoverableBatchOper
         boolean canReuse = positionOperator != null && call.rowCount() > 1
                 && call.layout().domain() == BatchDomain.ONLINE_CANDIDATE;
         BatchPositionReuse reuse = null;
+        long ordinaryVisits = 0;
         // 每次 Batch 调用独占容器；不能放在共享 Kernel 实例或 ThreadLocal 中。
         Object[] values = new Object[call.arguments().size()];
         List<Object> arguments = java.util.Collections.unmodifiableList(
@@ -54,17 +55,19 @@ public final class SingleLoopBatchOperatorKernel implements RecoverableBatchOper
             try {
                 if (canReuse && BatchPositionReuse.hasSlice(values)) {
                     if (reuse == null) {
-                        reuse = new BatchPositionReuse(positionOperator, call.layout(), result);
+                        reuse = new BatchPositionReuse(positionOperator, call, result);
                     }
                     result.addValue(reuse.evaluate(rowIndex, arguments, positionOperator));
                 } else {
-                    result.addValue(singleKernel.evaluate(arguments));
+                    Object value = singleKernel.evaluate(arguments);
+                    if (canReuse && value instanceof List<?>) ordinaryVisits += ((List<?>) value).size();
+                    result.addValue(value);
                 }
             } catch (RuntimeException error) {
                 result.addFailure(error);
             }
         }
-        return result.build(reuse == null ? null : reuse.stats());
+        return BatchPositionReuse.finish(result, reuse, ordinaryVisits);
     }
 
     @Override

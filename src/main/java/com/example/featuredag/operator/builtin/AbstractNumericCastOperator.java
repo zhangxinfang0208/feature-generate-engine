@@ -65,7 +65,11 @@ abstract class AbstractNumericCastOperator extends AbstractElementWiseOperator<V
                     args.set(0, value);
                     projected = reuse.tryAligned(row, args, 1);
                 }
-                result.addValue(projected == null ? castValue(value) : projected);
+                if (projected == null) {
+                    projected = castValue(value);
+                    if (reuse != null) reuse.recordNativeRow(row, args, 1, projected, false);
+                }
+                result.addValue(projected);
             } catch (RuntimeException error) {
                 result.addFailure(error);
             }

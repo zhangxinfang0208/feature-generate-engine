@@ -138,10 +138,12 @@ public final class CalculateDeltaSequenceOperator
                 DeltaBatchKey key = new DeltaBatchKey(
                         groupIndex, sequence, base, options);
                 Object value = values.get(key);
-                if (value == null) {
+                boolean cached = value != null;
+                if (!cached) {
                     value = calculateWithBase(sequence, base, options);
                     values.put(key, value);
                 }
+                if (reuse != null) reuse.recordNativeRow(rowIndex, row, 1, value, cached);
                 result.addValue(value);
             } catch (RuntimeException error) {
                 result.addFailure(error);

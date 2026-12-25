@@ -21,6 +21,7 @@ public final class RuntimeNodeState {
     private long allocatedBytes;
     private int dedupInputCount;
     private int uniqueInputCount;
+    private PositionReuseStats positionReuseStats;
     private Throwable error;
     private boolean fallbackUsed;
     private int operatorFailureCount;
@@ -94,7 +95,14 @@ public final class RuntimeNodeState {
         this.dedupInputCount = inputCount;
         this.uniqueInputCount = uniqueCount;
     }
+    PositionReuseStats positionReuseStats() { return positionReuseStats; }
+
     void recordPositions(PositionReuseStats stats) {
+        positionReuseStats = stats;
+        if (stats.rowHits() > 0) {
+            cacheHit = true;
+            cacheSource = "BATCH_ROW";
+        }
         setDedupCounts((int) Math.min(Integer.MAX_VALUE, stats.visits()),
                 (int) Math.min(Integer.MAX_VALUE, stats.computed()));
         if (stats.tables() == 0) return;
@@ -147,6 +155,7 @@ public final class RuntimeNodeState {
         copy.allocatedBytes = allocatedBytes;
         copy.dedupInputCount = dedupInputCount;
         copy.uniqueInputCount = uniqueInputCount;
+        copy.positionReuseStats = positionReuseStats;
         copy.error = error;
         copy.fallbackUsed = fallbackUsed;
         copy.operatorFailureCount = operatorFailureCount;

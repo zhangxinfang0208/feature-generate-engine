@@ -12,6 +12,7 @@ import com.example.featuredag.operator.ListBatchColumn;
 import com.example.featuredag.operator.OperatorEvaluationResult;
 import com.example.featuredag.operator.OperatorRegistry;
 import com.example.featuredag.operator.OperatorSequence;
+import com.example.featuredag.operator.SequenceList;
 import com.example.featuredag.physical.ExecutorType;
 import com.example.featuredag.physical.ExecutionEnvironment;
 import com.example.featuredag.physical.ExecutionStage;
@@ -900,6 +901,12 @@ public final class DagRuntime {
         @Override
         public int size() {
             return layout.rowCount();
+        }
+
+        @Override
+        public int selectionSizeAt(int rowIndex, Object reference) {
+            // 句柄已完成绑定或物化。沿用健康行映射和组内广播，不读取序列元素。
+            return SequenceList.sharedSelectionSize(valueAt(rowIndex), reference);
         }
 
         @Override

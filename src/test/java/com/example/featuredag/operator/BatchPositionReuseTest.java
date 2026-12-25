@@ -264,6 +264,74 @@ public class BatchPositionReuseTest {
         }
     }
 
+    @Test public void twoSparseMatchesDoNotAllocateLongTablesAtEitherEnd() {
+        for (int length : new int[]{1000, 4096}) {
+            SequenceList<?> base = SequenceList.copyOf(Collections.nCopies(length, 5));
+            int width = length / 100 + 1;
+            for (int first : new int[]{0, 98}) {
+                Object[] rows = new Object[100];
+                Arrays.fill(rows, Collections.emptyList());
+                rows[first] = base.select(null, width, i -> i);
+                rows[first + 1] = base.select(null, width, i -> i);
+                BatchOperatorResult result = batch("min", 100, column(rows), repeat(3, 100));
+                assertFalse(result.hasFailures());
+                for (int row = 0; row < rows.length; row++) {
+                    int count = row == first || row == first + 1 ? width : 0;
+                    assertEquals(Collections.nCopies(count, 3), result.values().valueAt(row));
+                }
+                PositionReuseStats stats = result.positionReuseStats();
+                assertEquals(0, stats.tables());
+                assertEquals(0, stats.lookups());
+                assertEquals(2 * width, stats.visits());
+                assertEquals(stats.visits(), stats.computed() + stats.rowHits());
+                if (first == 0) assertEquals(width, stats.rowHits());
+            }
+        }
+    }
+
+    @Test public void sparseDecisionResetsPerGroupAndChecksTheWholeMapping() {
+        List<Integer> values = new ArrayList<Integer>();
+        for (int i = 0; i < 1000; i++) values.add(i);
+        SequenceList<?> base = SequenceList.copyOf(values);
+        List<?> slice = base.select(null, 11, i -> i);
+        Object[] rows = new Object[200];
+        Arrays.fill(rows, 0, 100, Collections.emptyList());
+        rows[0] = slice;
+        rows[1] = base.select(null, 11, i -> i == 10 ? 999 : i);
+        rows[2] = slice;
+        Arrays.fill(rows, 100, 200, slice);
+        Object[] caps = new Object[200];
+        Arrays.fill(caps, 1000);
+        caps[2] = 0;
+        BatchOperatorResult result = batch("min", 100, column(rows), column(caps));
+        assertEquals(999, ((List<?>) result.values().valueAt(1)).get(10));
+        assertEquals(Collections.nCopies(11, 0), result.values().valueAt(2));
+        assertEquals(slice, result.values().valueAt(199));
+        assertEquals(1, result.positionReuseStats().tables());
+        assertEquals(44, result.positionReuseStats().computed());
+    }
+
+    @Test public void unknownColumnIsReadOnceInOrderAndOrdinaryRowsAreCounted() {
+        SequenceList<?> base = SequenceList.copyOf(Collections.nCopies(1000, 5));
+        List<?> slice = base.select(null, 11, i -> i);
+        final int[] next = {0};
+        BatchColumn input = new BatchColumn() {
+            @Override public int size() { return 100; }
+            @Override public Object valueAt(int row) {
+                assertEquals(next[0]++, row);
+                return row == 0 || row == 99 ? Arrays.asList(1, 2) : slice;
+            }
+        };
+        BatchOperatorResult result = batch("min", 100, input, repeat(3, 100));
+        assertEquals(100, next[0]);
+        assertFalse(result.hasFailures());
+        assertEquals(0, result.positionReuseStats().tables());
+        assertEquals(98 * 11 + 4, result.positionReuseStats().visits());
+        assertEquals(11 + 4, result.positionReuseStats().computed());
+        assertEquals(Collections.nCopies(11, 3), result.values().valueAt(98));
+        assertEquals(Arrays.asList(1, 2), result.values().valueAt(99));
+    }
+
     @Test public void disjointRowsAndDifferentGroupsDoNotPromotePendingResults() {
         List<?> base = SequenceList.copyOf(Collections.nCopies(1000, 5));
         Object[] rows = new Object[200];

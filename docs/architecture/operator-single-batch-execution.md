@@ -119,6 +119,9 @@ Single 与 Native Batch Kernel 可以直接消费 operator 层的 `OperatorSeque
 
 #### 如何验证位置复用
 
+直接调用算子时，`BatchOperatorResult` 保留 `values` 和 `rowFailures` 两个 record 组件，
+已有的双组件解构仍可使用。通过 `positionReuseStats()` 读取内置结果列附带的统计，未收集时返回 `null`。
+
 在 `RuntimeObserver` 的节点快照中查看 `inputCount()` 和 `uniqueInputCount()`，分别对应访问位置数和实际计算数。
 两者之差为省去的计算数。开启位置复用时，统计覆盖已接入的逐行适配器，
 包括探测、普通列表和回退路径成功返回的序列元素。表内失败计至出错位置。

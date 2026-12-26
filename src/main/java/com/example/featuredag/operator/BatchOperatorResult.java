@@ -8,12 +8,7 @@ import java.util.Objects;
 /** Batch 算子的逐行结果；结果行数必须与调用行数一致。 */
 public record BatchOperatorResult(
         BatchColumn values,
-        Map<Integer, RuntimeException> rowFailures,
-        PositionReuseStats positionReuseStats) {
-
-    public BatchOperatorResult(BatchColumn values, Map<Integer, RuntimeException> rowFailures) {
-        this(values, rowFailures, null);
-    }
+        Map<Integer, RuntimeException> rowFailures) {
 
     public BatchOperatorResult {
         Objects.requireNonNull(values, "values");
@@ -42,5 +37,10 @@ public record BatchOperatorResult(
 
     public boolean hasFailures() {
         return !rowFailures.isEmpty();
+    }
+
+    /** 统计随内置结果列交付，保留原有的双组件 record 解构契约。 */
+    public PositionReuseStats positionReuseStats() {
+        return values instanceof ListBatchColumn ? ((ListBatchColumn) values).positionReuseStats() : null;
     }
 }

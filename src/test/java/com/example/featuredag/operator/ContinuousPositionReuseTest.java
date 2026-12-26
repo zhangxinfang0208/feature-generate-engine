@@ -119,6 +119,48 @@ public class ContinuousPositionReuseTest {
         assertTrue(result.positionReuseStats().hits() > 0);
     }
 
+    @Test public void zipIndexHashCollisionStillChecksEveryPosition() {
+        int[] a = {0, 31};
+        int[] b = {1, 0};
+        assertEquals(Arrays.hashCode(a), Arrays.hashCode(b));
+        List<Integer> values = new ArrayList<Integer>();
+        for (int i = 0; i < 32; i++) values.add(i);
+        SequenceList<?> xs = SequenceList.copyOf(values);
+        SequenceList<?> ys = SequenceList.copyOf(Collections.nCopies(32, "y"));
+        Object[] left = new Object[20];
+        Object[] right = new Object[20];
+        // 插入足够多的映射触发小数组迁移，再查询两个哈希相同的下标。
+        for (int i = 0; i < left.length; i++) {
+            int[] indices = i % 2 == 0 ? a : b;
+            if (i >= 2 && i < 16) indices = new int[]{i, i + 1};
+            left[i] = slice(xs, indices);
+            right[i] = slice(ys, indices);
+        }
+        BatchColumn out = check("zip_concat", 20, column(left), column(right)).values();
+        assertNotSame(out.valueAt(0), out.valueAt(1));
+        assertSame(out.valueAt(0), out.valueAt(18));
+        assertSame(out.valueAt(1), out.valueAt(19));
+    }
+
+    @Test public void lateZipMappingsKeepOrderDuplicatesAndGroupBoundaries() {
+        SequenceList<?> xs = SequenceList.copyOf(Arrays.asList(1, 2, 3, 4));
+        SequenceList<?> ys = SequenceList.copyOf(Arrays.asList("a", "b", "c", "d"));
+        int[][] indices = {{0, 1, 2}, {0, 1, 2}, {0, 2, 1}, {0, 1, 1}, {0, 2, 1}, {0, 1, 1}};
+        Object[] left = new Object[12];
+        Object[] right = new Object[12];
+        for (int i = 0; i < left.length; i++) {
+            left[i] = slice(xs, indices[i % 6]);
+            right[i] = slice(ys, indices[i % 6]);
+        }
+        BatchColumn out = check("zip_concat", 6, column(left), column(right)).values();
+        for (int start : new int[]{0, 6}) {
+            assertSame(out.valueAt(start + 2), out.valueAt(start + 4));
+            assertSame(out.valueAt(start + 3), out.valueAt(start + 5));
+            assertNotSame(out.valueAt(start + 2), out.valueAt(start + 3));
+        }
+        assertNotSame(out.valueAt(2), out.valueAt(8));
+    }
+
     @Test public void baseOptionsSourceAndGroupsCannotLeak() {
         SequenceList<?> xs = SequenceList.copyOf(Arrays.asList(1, 3, 7));
         Object row = slice(xs, 2, 0, 2);

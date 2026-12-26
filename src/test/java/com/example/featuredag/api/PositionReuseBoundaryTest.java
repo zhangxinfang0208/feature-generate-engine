@@ -205,15 +205,26 @@ public class PositionReuseBoundaryTest {
         shared.put("tags", tags);
         List<String> keys = new ArrayList<String>();
         for (int i = 0; i < 200; i++) keys.add("k" + i % 4);
-        List<?> rows = engine.generateColumnarResult(request(shared, "key", keys))
-                .candidateFeatureColumns().get("out");
-        xs.clear();
-        tags.clear();
-        for (int i = 0; i < 200; i++) {
-            List<?> row = (List<?>) rows.get(i);
-            assertSame(rows.get(i % 4), row);
-            assertEquals(3, row.size());
-            for (int j = 0; j < 3; j++) assertEquals("x" + (i % 4 * 16 + j) + "#k" + i % 4, row.get(j));
+        for (boolean early : new boolean[]{false, true}) {
+            // 只交换两行，使第二个 A 在 B、C、D 出现前触发建表。
+            if (early) Collections.swap(keys, 1, 4);
+            List<?> rows = engine.generateColumnarResult(request(shared, "key", keys))
+                    .candidateFeatureColumns().get("out");
+            if (early) {
+                xs.clear();
+                tags.clear();
+            }
+            Map<String, List<?>> byKey = new LinkedHashMap<String, List<?>>();
+            for (int i = 0; i < 200; i++) {
+                List<?> row = (List<?>) rows.get(i);
+                String key = keys.get(i);
+                List<?> first = byKey.putIfAbsent(key, row);
+                if (first != null) assertSame(first, row);
+                assertEquals(3, row.size());
+                int offset = Integer.parseInt(key.substring(1)) * 16;
+                for (int j = 0; j < 3; j++) assertEquals("x" + (offset + j) + "#" + key, row.get(j));
+            }
+            assertEquals(4, byKey.size());
         }
     }
 }

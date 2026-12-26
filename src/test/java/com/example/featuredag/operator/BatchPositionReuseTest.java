@@ -332,7 +332,7 @@ public class BatchPositionReuseTest {
         assertEquals(Arrays.asList(1, 2), result.values().valueAt(99));
     }
 
-    @Test public void disjointRowsAndDifferentGroupsDoNotPromotePendingResults() {
+    @Test public void lateOverlapPromotesOnlyWithinTheSameGroup() {
         List<?> base = SequenceList.copyOf(Collections.nCopies(1000, 5));
         Object[] rows = new Object[200];
         for (int i = 0; i < rows.length; i++) {
@@ -340,9 +340,17 @@ public class BatchPositionReuseTest {
             for (int j = 0; j < indices.length; j++) indices[j] = (i * 11 + j) % 1000;
             rows[i] = select(base, indices);
         }
+        // 每组 1100 次访问，最后 100 个位置绕回本组的起点。
+        BatchOperatorResult wrapped = batch("min", 100, column(rows), repeat(4, 200));
+        assertEquals(2, wrapped.positionReuseStats().tables());
+        assertEquals(2000, wrapped.positionReuseStats().computed());
+        assertEquals(200, wrapped.positionReuseStats().hits());
+        // 两组分别保留 90 个互不重叠的切片，即使跨组下标重复也不能建表。
+        Arrays.fill(rows, 90, 100, Collections.emptyList());
+        Arrays.fill(rows, 190, 200, Collections.emptyList());
         BatchOperatorResult disjoint = batch("min", 100, column(rows), repeat(4, 200));
         assertEquals(0, disjoint.positionReuseStats().tables());
-        assertEquals(2200, disjoint.positionReuseStats().computed());
+        assertEquals(1980, disjoint.positionReuseStats().computed());
         Arrays.fill(rows, 1, 200, Collections.emptyList());
         rows[100] = rows[0];
         BatchOperatorResult grouped = batch("min", 100, column(rows), repeat(4, 200));
@@ -374,20 +382,63 @@ public class BatchPositionReuseTest {
         assertEquals(6 * 16, result.positionReuseStats().computed());
     }
 
-    @Test public void ninthDisjointProbeResetsTheWindowAndBitmap() {
-        SequenceList<?> base = SequenceList.copyOf(Collections.nCopies(100, 100));
+    @Test public void rotatingDisjointSlicesReuseEverySuccessfulProbeAcrossNodes() {
+        Object[] data = new Object[365];
+        for (int i = 0; i < data.length; i++) data[i] = i;
+        for (int labels : new int[]{4, 8, 9, 10, 16, 22}) {
+            History history = new History(data);
+            SequenceList<?> base = SequenceList.borrowed(history);
+            Object[] rows = new Object[200];
+            for (int row = 0; row < rows.length; row++) {
+                final int offset = row % labels * 16;
+                rows[row] = base.select(null, 16, i -> offset + i);
+            }
+            BatchOperatorResult min = batch("min", 200, column(rows), repeat(210, 200));
+            BatchOperatorResult max = batch("max", 200, min.values(), repeat(10, 200));
+            assertEquals(labels * 16, history.reads);
+            for (BatchOperatorResult stage : Arrays.asList(min, max)) {
+                assertFalse(stage.hasFailures());
+                assertEquals(1, stage.positionReuseStats().tables());
+                assertEquals(labels * 16, stage.positionReuseStats().computed());
+                assertEquals(3200 - labels * 16, stage.positionReuseStats().hits());
+            }
+            for (int row = 0; row < rows.length; row++) {
+                List<?> values = (List<?>) max.values().valueAt(row);
+                assertEquals(16, values.size());
+                for (int i = 0; i < 16; i++) {
+                    assertEquals(Math.max(10, Math.min(210, row % labels * 16 + i)), values.get(i));
+                }
+            }
+        }
+    }
+
+    @Test public void earlyProbesCountTowardsTableAdmission() {
+        SequenceList<?> base = SequenceList.copyOf(Collections.nCopies(100, 4));
         Object[] rows = new Object[40];
-        for (int i = 0; i < rows.length; i++) {
-            final int start = (i % 9) * 10;
-            rows[i] = base.select(null, 10, j -> start + j);
+        Arrays.fill(rows, Collections.emptyList());
+        for (int i = 0; i < 11; i++) {
+            final int offset = i % 9 * 10;
+            rows[i] = base.select(null, 10, j -> offset + j);
         }
-        BatchOperatorResult result = batch("min", rows.length, column(rows), repeat(80, rows.length));
-        assertFalse(result.hasFailures());
+        BatchOperatorResult result = batch("min", 40, column(rows), repeat(3, 40));
+        assertEquals(1, result.positionReuseStats().tables());
+        assertEquals(90, result.positionReuseStats().computed());
+        assertEquals(20, result.positionReuseStats().hits());
+    }
+
+    @Test public void sparseRotationChecksCompleteIndicesAcrossManyProbes() {
+        SequenceList<?> base = SequenceList.copyOf(Collections.nCopies(1000, 4));
+        Object[] rows = new Object[200];
+        Arrays.fill(rows, Collections.emptyList());
+        for (int i = 0; i < 40; i++) {
+            final int offset = i % 16 * 16;
+            rows[i] = base.select(null, 16, j -> offset + j);
+        }
+        rows[40] = base.select(null, 16, j -> j == 15 ? 0 : j);
+        BatchOperatorResult result = batch("min", 200, column(rows), repeat(3, 200));
         assertEquals(0, result.positionReuseStats().tables());
-        assertEquals(400, result.positionReuseStats().computed());
-        for (int row = 0; row < rows.length; row++) {
-            assertEquals(Collections.nCopies(10, 80), result.values().valueAt(row));
-        }
+        assertEquals(24 * 16, result.positionReuseStats().rowHits());
+        assertEquals(17 * 16, result.positionReuseStats().computed());
     }
 
     @Test public void overlapAcrossBitmapWordsReusesOnlyMatchingIndices() {

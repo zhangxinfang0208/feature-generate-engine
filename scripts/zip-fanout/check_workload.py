@@ -48,7 +48,7 @@ def read_matrix(path, require_full=False):
     return cases
 
 
-def pair_counts(h, k, active, grouped, promote, fast):
+def pair_counts(h, k, active, grouped, promote, fast, seed):
     # Compute per expression first. Each row runs two ZIP layers, only the outer
     # layer joins doubles. A promoted table seeds every earlier successful slice.
     if h > 0:
@@ -59,10 +59,20 @@ def pair_counts(h, k, active, grouped, promote, fast):
         hits = active * h - joins
         misses = joins - direct * h
         empty_hits = 0
+    elif h == -1 and promote and not grouped:
+        # A cyclic 0/1/16/64 workload starts probing at the first wide slice.
+        # Seeds 0 and 1 visit width one once before that, then again as a probe.
+        empty = active // 4
+        empty_hits = empty - 1
+        early = int(seed in (0, 1))
+        projected = 2 * (active - empty - 3 - early)
+        joins = 1 + 16 + 64 + early
+        hits = empty * (1 + 16 + 64) - joins
+        misses = 0
     else:
         # Only the outer ZIP reuses an empty list. In the grouped mix the width-one
         # rows cannot start a probe. The first width-16 row seeds the table, and
-        # the width-64 group adds 64 positions. Cycling through width one resets it.
+        # the width-64 group adds 64 positions.
         empty = active if h == 0 else active // 4
         empty_hits = empty - 1
         projected = 2 * (2 * empty - 1) if promote else 0
@@ -107,10 +117,10 @@ def check_seed(case, row, integer_path, fusion=False, candidate=False):
     elif modern and int(row.get('has_pair_prefix', 1)):
         # Both layers use two columns. Candidate expectations come from the inputs,
         # independent of the observed counters. Older baselines may lack promotion.
-        promote = active * h > 365 if h >= 0 else bool(grouped)
+        promote = h == -1 or active * h > 365
         if not candidate:
             promote = promote and int(row['projected_rows']) > 0
-        expected.update(pair_counts(h, k, active, grouped, promote, integer_path and ceil))
+        expected.update(pair_counts(h, k, active, grouped, promote, integer_path and ceil, int(row['seed'])))
     else:
         # Historical logs only counted the outer ZIP as a pair.
         # Empty inputs can share identity and can also change the inner zip route.

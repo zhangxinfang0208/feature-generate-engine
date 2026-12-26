@@ -78,6 +78,20 @@ class CoverageTest(unittest.TestCase):
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, field):
                 check_seed(cases['h16_f1'], dict(row, **{field: row[field] + 1}), True, candidate=True)
 
+    def test_narrow_rows_preserve_mixed_probes(self):
+        case = read_matrix(MATRIX)['mix_f20']
+        row = dict(scenario='mix_f20', seed=0, output_positions=81000, pair_calls=1180,
+                   pair_positions=3280, double_joins=1640, integer_fast_path=1640, general_calls=0,
+                   cache_hits=980, cache_misses=1180, single_calls=0, triple_calls=0, primitive_reads=0,
+                   projected_rows=5840, position_hits=158720, position_misses=0, row_hit_elements=0,
+                   boxed_reads=0)
+        check_seed(case, row, True, candidate=True)
+        with self.assertRaisesRegex(ValueError, 'pair_positions'):
+            check_seed(case, dict(row, seed=2), True, candidate=True)
+        check_seed(case, dict(row, seed=2, pair_calls=1140, cache_misses=1140, pair_positions=3240,
+                              double_joins=1620, integer_fast_path=1620, projected_rows=5880,
+                              position_hits=158760), True, candidate=True)
+
     def test_fused_reads_must_account_for_every_delta(self):
         case = read_matrix(MATRIX)['h16_f1']
         row = dict(scenario='h16_f1', seed=0, output_positions=3200, pair_calls=0, pair_positions=0,

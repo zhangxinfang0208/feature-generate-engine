@@ -1,5 +1,6 @@
 package com.example.featuredag.runtime;
 
+import com.example.featuredag.operator.PositionReuseStats;
 import com.example.featuredag.physical.PhysicalNode;
 import com.example.featuredag.physical.PhysicalPlan;
 
@@ -91,6 +92,14 @@ public final class RuntimeTracePrinter {
                 if (stats.containsKey(CacheKind.ELEMENT_WISE)) {
                     builder.append("  elementPositions=").append(state.dedupInputCount())
                             .append(" elementComputed=").append(state.uniqueInputCount())
+                            .append('\n');
+                }
+                PositionReuseStats positions = state.positionReuseStats();
+                if (positions != null) {
+                    builder.append("  standalonePositions=").append(positions.visits())
+                            .append(" standaloneComputed=").append(positions.computed())
+                            .append(" standaloneTables=").append(positions.tables())
+                            .append(" standaloneRowHits=").append(positions.rowHits())
                             .append('\n');
                 }
                 if (stats.containsKey(CacheKind.TIME_BUCKET)) {

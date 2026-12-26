@@ -3,6 +3,7 @@ package com.example.featuredag.operator.builtin;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.operator.OperatorInputMetadata;
 import com.example.featuredag.operator.OperatorInference;
+import com.example.featuredag.operator.PositionReusableOperator;
 
 import java.math.BigDecimal;
 import java.util.Arrays;
@@ -19,11 +20,10 @@ import java.util.List;
  * 调用方可省去表达式内手工 +epsilon 的防除零写法。商按 DECIMAL64（16 位有效数字）
  * 与 double 精度对齐，超出 double 表示范围视为溢出。
  *
- * <p>不提供原生 BatchOperatorKernel：每行只做一次十进制除法，批内没有可复用的
- * 中间量，key 分配与查找开销反噬（成本模型见 AGENTS.md），
- * 由 SingleLoopBatchOperatorKernel 逐行适配，结果与 Single 完全一致。
+ * <p>由逐行适配器执行，在线批内可复用共享底表同一位置的计算结果。
  */
-public final class DivOperator extends AbstractElementWiseOperator<Void> {
+public final class DivOperator extends AbstractElementWiseOperator<Void>
+        implements PositionReusableOperator {
     private static final List<String> PARAMETER_NAMES = Collections.unmodifiableList(
             Arrays.asList("value", "divisor"));
 

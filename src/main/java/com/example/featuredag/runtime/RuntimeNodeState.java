@@ -1,6 +1,7 @@
 package com.example.featuredag.runtime;
 
 import com.example.featuredag.operator.BatchDomain;
+import com.example.featuredag.operator.PositionReuseStats;
 
 import java.util.Collections;
 import java.util.EnumMap;
@@ -20,6 +21,7 @@ public final class RuntimeNodeState {
     private long allocatedBytes;
     private int dedupInputCount;
     private int uniqueInputCount;
+    private PositionReuseStats positionReuseStats;
     private Throwable error;
     private boolean fallbackUsed;
     private int operatorFailureCount;
@@ -79,6 +81,7 @@ public final class RuntimeNodeState {
                 case SEQUENCE_INDEX: this.cacheSource = "REQUEST_INDEX"; break;
                 case SEQUENCE_COUNT: this.cacheSource = "SEQUENCE_COUNT"; break;
                 case TIME_BUCKET:
+                case STANDALONE_POSITION:
                 case ELEMENT_WISE: this.cacheSource = kind.name(); break;
                 default: throw new AssertionError(kind);
             }
@@ -91,6 +94,24 @@ public final class RuntimeNodeState {
     void setDedupCounts(int inputCount, int uniqueCount) {
         this.dedupInputCount = inputCount;
         this.uniqueInputCount = uniqueCount;
+    }
+    PositionReuseStats positionReuseStats() { return positionReuseStats; }
+
+    void recordPositions(PositionReuseStats stats) {
+        positionReuseStats = stats;
+        if (stats.rowHits() > 0) {
+            cacheHit = true;
+            cacheSource = "BATCH_ROW";
+        }
+        setDedupCounts((int) Math.min(Integer.MAX_VALUE, stats.visits()),
+                (int) Math.min(Integer.MAX_VALUE, stats.computed()));
+        if (stats.tables() == 0) return;
+        CacheKind kind = CacheKind.STANDALONE_POSITION;
+        cacheStats.computeIfAbsent(kind, ignored -> new MutableCacheStats()).addPositions(stats);
+        if (stats.hits() > 0) {
+            cacheHit = true;
+            cacheSource = kind.name();
+        }
     }
     void setFallbackUsed(boolean value) { this.fallbackUsed = value; }
     void addOperatorFailures(int count) {
@@ -134,6 +155,7 @@ public final class RuntimeNodeState {
         copy.allocatedBytes = allocatedBytes;
         copy.dedupInputCount = dedupInputCount;
         copy.uniqueInputCount = uniqueInputCount;
+        copy.positionReuseStats = positionReuseStats;
         copy.error = error;
         copy.fallbackUsed = fallbackUsed;
         copy.operatorFailureCount = operatorFailureCount;

@@ -107,15 +107,25 @@ export failure。应把 `AsyncObserverStats.dropped`、`pending` 和 `exportFail
 
 ## 缓存计数语义
 
-`RuntimeCache` 是一次 `ExecutionContext` 内的可观测缓存，缓存数据不会跨 `generate`。当前真实查找分为：
+请求级 `RuntimeCache` 的数据只在本次执行中有效。节点和请求快照按 `CacheKind` 区分统计单位。
 
-- `SEQUENCE_INDEX`：具体 `SequenceValue` 的索引缓存；
-- `SEQUENCE_COUNT`：具体序列视图和归一化 key 的计数缓存。
+| 类别 | 查询单位 | `puts` |
+|---|---|---|
+| `SEQUENCE_INDEX` | 具体序列的索引 | 写入索引次数 |
+| `SEQUENCE_COUNT` | 具体视图及归一化 key | 写入计数次数 |
+| `TIME_BUCKET`、`ELEMENT_WISE` | 融合节点按组查询位置表 | 建表次数 |
+| `STANDALONE_POSITION` | 独立算子查询位置表的元素，表内复用完整投影按行宽累计 | 建表次数 |
 
-每次 `lookup` 必须且只能增加一次 hit 或 miss；计算后写入增加一次 put。`REQUEST` 表示逻辑 canonical
-去重和物理 slot 的单次执行复用，不执行缓存查找，因此不计入 cache hit。`dedupInputCount - uniqueInputCount`
-表示融合执行器（`SequenceKeyCountExecutor`）内候选 key 去重减少的求值次数，与跨节点缓存命中是两个
-不同指标。
+各类别都满足 `hits + misses == lookups`。独立算子的表留在 Batch 内，结束后只汇总计数。
+分析新旧版本时应按类别拆分，以免把位置命中和请求级索引命中混在一起。
+
+`REQUEST` 的逻辑去重和物理 slot 复用不会产生缓存查找。节点快照中 `inputCount() - uniqueInputCount()`
+在索引计数节点表示省去的候选 key 求值次数，在逐元素节点表示省去的元素计算次数。
+逐行适配器的追踪可以打印位置统计。对于已记录独立位置统计的节点，
+`standalonePositions - standaloneComputed` 等于位置表的 `hits` 加上 `standaloneRowHits`。
+后者按节省的元素数累计无需查位置表的整行复用。仅命中整行时，`cacheHit` 为 true，
+来源为 `BATCH_ROW`，没有位置表也可命中整行。
+探测行和回退行的计数范围见[独立逐元素算子](operator-single-batch-execution.md#41-独立逐元素算子)。
 
 旧的 `ExecutionContext.cacheRegistry()` 仅为源兼容保留，直接操作它不会产生统计；新增执行器必须使用
 `runtimeCache().lookup/put`。

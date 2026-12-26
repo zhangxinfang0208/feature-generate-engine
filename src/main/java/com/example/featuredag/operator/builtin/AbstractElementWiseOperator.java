@@ -57,9 +57,21 @@ public abstract class AbstractElementWiseOperator<P> extends AbstractBuiltinOper
 
     @Override public final ElementKernel bindElement(final int port, final List<Object> arguments) {
         final P prepared = prepare(arguments);
-        return (value, index) -> {
-            arguments.set(port, value);
-            return checked(arguments, prepared, index);
+        return new ElementKernel() {
+            @Override public Object apply(Object value, int index) {
+                arguments.set(port, value);
+                return checked(arguments, prepared, index);
+            }
+
+            @Override public Object applyAt(OperatorSequence input, int index) {
+                Object value;
+                try {
+                    value = input.elementAt(index);
+                } catch (RuntimeException error) {
+                    throw elementError(index, error);
+                }
+                return apply(value, index);
+            }
         };
     }
 
@@ -91,8 +103,12 @@ public abstract class AbstractElementWiseOperator<P> extends AbstractBuiltinOper
         int count = 0;
         for (int j = 0; j < arguments.size(); j++) {
             Object arg = arguments.get(j);
-            if (argumentRole(j) != ArgumentRole.ELEMENT || !OperatorSupport.isSequence(arg)) continue;
-            int length = OperatorSupport.sequenceSize(arg, name(), "argument " + j);
+            if (argumentRole(j) != ArgumentRole.ELEMENT) continue;
+            // 空切片和低重叠回退也会逐行经过这里，已知序列类型时无需拼接参数名。
+            int length;
+            if (arg instanceof OperatorSequence) length = ((OperatorSequence) arg).size();
+            else if (arg instanceof List<?>) length = ((List<?>) arg).size();
+            else continue;
             if (size >= 0 && length != size) {
                 throw new IllegalArgumentException(name() + " requires sequences of equal length; argument "
                         + j + " has length " + length + ", expected " + size);

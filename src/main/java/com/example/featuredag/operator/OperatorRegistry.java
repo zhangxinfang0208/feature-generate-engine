@@ -20,6 +20,16 @@ public final class OperatorRegistry {
     private final Map<String, BatchOperatorKernel> batchKernels = new ConcurrentHashMap<>();
     private final Map<String, BatchOperatorKernel> scalarBatchAdapters = new ConcurrentHashMap<>();
 
+    private final boolean standalonePositionReuseEnabled;
+
+    public OperatorRegistry() {
+        this(true);
+    }
+
+    private OperatorRegistry(boolean standalonePositionReuseEnabled) {
+        this.standalonePositionReuseEnabled = standalonePositionReuseEnabled;
+    }
+
     public OperatorRegistry register(OperatorDefinition definition) {
         Objects.requireNonNull(definition, "definition");
         validateParameterNames(definition);
@@ -27,11 +37,16 @@ public final class OperatorRegistry {
         if (previous != null) {
             throw new IllegalArgumentException("Operator already registered: " + definition.name());
         }
-        BatchOperatorKernel scalarAdapter = new SingleLoopBatchOperatorKernel(definition);
+        BatchOperatorKernel scalarAdapter = new SingleLoopBatchOperatorKernel(
+                definition, standalonePositionReuseEnabled);
         scalarBatchAdapters.put(definition.name(), scalarAdapter);
-        batchKernels.put(
-                definition.name(),
-                definition instanceof BatchOperatorKernel nativeBatch ? nativeBatch : scalarAdapter);
+        BatchOperatorKernel batch = definition instanceof BatchOperatorKernel
+                ? (BatchOperatorKernel) definition : scalarAdapter;
+        if (!standalonePositionReuseEnabled && batch instanceof PositionBatchKernel) {
+            PositionBatchKernel nativeKernel = (PositionBatchKernel) batch;
+            batch = (RecoverableBatchOperatorKernel) call -> nativeKernel.evaluateBatch(call, false);
+        }
+        batchKernels.put(definition.name(), batch);
         return this;
     }
 
@@ -199,7 +214,11 @@ public final class OperatorRegistry {
     }
 
     public static OperatorRegistry standard() {
-        OperatorRegistry registry = new OperatorRegistry();
+        return standard(true);
+    }
+
+    public static OperatorRegistry standard(boolean standalonePositionReuseEnabled) {
+        OperatorRegistry registry = new OperatorRegistry(standalonePositionReuseEnabled);
         for (OperatorDefinition definition : InitialBusinessOperators.definitions()) {
             registry.register(definition);
         }

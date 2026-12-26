@@ -12,6 +12,7 @@ import com.example.featuredag.operator.ListBatchColumn;
 import com.example.featuredag.operator.OperatorEvaluationResult;
 import com.example.featuredag.operator.OperatorRegistry;
 import com.example.featuredag.operator.OperatorSequence;
+import com.example.featuredag.operator.SequenceList;
 import com.example.featuredag.physical.ExecutorType;
 import com.example.featuredag.physical.ExecutionEnvironment;
 import com.example.featuredag.physical.ExecutionStage;
@@ -656,6 +657,9 @@ public final class DagRuntime {
                             + batchLocation(domain) + ": " + error.getMessage(),
                     error);
         }
+        if (result.positionReuseStats() != null) {
+            context.runtimeCache().recordPositions(result.positionReuseStats(), state);
+        }
         state.addOperatorFailures(result.rowFailures().size());
         if (merged == null && !result.hasFailures()) {
             // 仅复用明确不可变的内置列；扩展 Kernel 的任意 BatchColumn 仍立即快照，避免别名泄漏。
@@ -897,6 +901,12 @@ public final class DagRuntime {
         @Override
         public int size() {
             return layout.rowCount();
+        }
+
+        @Override
+        public int selectionSizeAt(int rowIndex, Object reference) {
+            // 句柄已完成绑定或物化。沿用健康行映射和组内广播，不读取序列元素。
+            return SequenceList.sharedSelectionSize(valueAt(rowIndex), reference);
         }
 
         @Override

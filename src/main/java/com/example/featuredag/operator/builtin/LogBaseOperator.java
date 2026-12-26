@@ -1,12 +1,15 @@
 package com.example.featuredag.operator.builtin;
 
 import com.example.featuredag.definition.DataType;
+import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.operator.ArgumentRole;
+import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.OperatorInputMetadata;
 import com.example.featuredag.operator.OperatorSemantic;
+import com.example.featuredag.operator.PositionBuffer;
+import com.example.featuredag.operator.PositionReusableOperator;
+import com.example.featuredag.operator.SequenceList;
 import com.example.featuredag.operator.SequenceMatchSemantic;
-import com.example.featuredag.definition.ValueShape;
-import com.example.featuredag.operator.OperatorInference;
 
 import java.util.List;
 
@@ -16,7 +19,8 @@ import java.util.List;
  * <p>全标量调用保持原有行为；任一 value/base 输入为序列时按逻辑下标逐元素计算。
  * 固定底数仅对每次非空序列调用计算一次对数，原生列避免逐项装箱。
  */
-public final class LogBaseOperator extends AbstractElementWiseOperator<LogBaseOperator.Parameters> {
+public final class LogBaseOperator extends AbstractElementWiseOperator<LogBaseOperator.Parameters>
+        implements PositionReusableOperator {
     public LogBaseOperator() {
         super("log_base", 3,
                 java.util.Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.LOG_BASE));
@@ -56,6 +60,22 @@ public final class LogBaseOperator extends AbstractElementWiseOperator<LogBaseOp
         return logarithm(value, parameters.logBase(arguments.get(1)), parameters.upper);
     }
 
+    @Override public PositionBuffer bindPositions(int size, int port, List<Object> row) {
+        if (port != 0 || !SequenceList.hasDoubles(row.get(0))) {
+            return PositionReusableOperator.super.bindPositions(size, port, row);
+        }
+        Parameters parameters = prepare(row);
+        return PositionBuffer.doubles(size, (args, i) -> {
+            try {
+                double value = SequenceList.doubleAt(args.get(0), i);
+                if (!Double.isFinite(value)) throw new IllegalArgumentException("log_base value must be finite");
+                return logarithm(value, parameters.logBase(args.get(1)), parameters.upper);
+            } catch (RuntimeException error) {
+                throw elementError(i, error);
+            }
+        });
+    }
+
     @Override protected Object evaluatePrepared(List<Object> arguments, Parameters parameters) {
         if (parameters == null) {
             throw new IllegalStateException("log_base parameters were not prepared");
@@ -63,12 +83,12 @@ public final class LogBaseOperator extends AbstractElementWiseOperator<LogBaseOp
         if (!DoubleSequence.canRead(arguments.get(0)) || !parameters.fixed) {
             return super.evaluatePrepared(arguments, parameters);
         }
-        DoubleSequence input = (DoubleSequence) arguments.get(0);
+        List<?> input = (List<?>) arguments.get(0);
         double[] result = new double[input.size()];
         double logBase = Double.NaN;
         for (int i = 0; i < result.length; i++) {
             try {
-                double value = input.doubleAt(i);
+                double value = DoubleSequence.read(input, i);
                 if (!Double.isFinite(value)) throw new IllegalArgumentException("log_base value must be finite");
                 // 保持空序列不读取底数，第一个 value 的有限性校验仍先于底数校验。
                 if (i == 0) logBase = parameters.logBase(arguments.get(1));

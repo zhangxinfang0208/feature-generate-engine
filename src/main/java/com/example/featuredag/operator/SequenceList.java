@@ -124,14 +124,90 @@ public abstract class SequenceList<E> extends AbstractList<E> implements RandomA
         return index;
     }
 
+    /** 原语结果底表的已发布位置只写一次，未计算位置不能通过投影访问。 */
+    static final class DoubleBase extends SequenceList<Double> {
+        final double[] values;
+        DoubleBase(int size) { values = new double[size]; }
+        @Override public int size() { return values.length; }
+        @Override public Double get(int index) { return values[index]; }
+    }
+
+    static final class LongBase extends SequenceList<Long> {
+        final long[] values;
+        LongBase(int size) { values = new long[size]; }
+        @Override public int size() { return values.length; }
+        @Override public Long get(int index) { return values[index]; }
+    }
+
+    /** 只比较切片底表身份并读取下标数组长度，不访问任何历史元素。 */
+    public static int sharedSelectionSize(Object value, Object reference) {
+        if (!(value instanceof Selection<?>) || !(reference instanceof Selection<?>)) return 0;
+        Selection<?> slice = (Selection<?>) value;
+        return slice.source == ((Selection<?>) reference).source ? slice.size() : 0;
+    }
+
+    public static boolean hasDoubles(Object input) {
+        return input instanceof Selection<?> && ((Selection<?>) input).source instanceof DoubleBase;
+    }
+
+    public static boolean hasLongs(Object input) {
+        return input instanceof Selection<?> && ((Selection<?>) input).source instanceof LongBase;
+    }
+
+    public static double doubleAt(Object input, int index) {
+        Selection<?> slice = (Selection<?>) input;
+        return ((DoubleBase) slice.source).values[slice.indices[index]];
+    }
+
+    public static long longAt(Object input, int index) {
+        Selection<?> slice = (Selection<?>) input;
+        return ((LongBase) slice.source).values[slice.indices[index]];
+    }
+
+    /**
+     * 只由字符串结果缓冲区创建。已发布位置不再改写，所有候选共用同一投影时只复制一次。
+     * 快照仅保留所需前缀，不向调用方泄漏底表、下标或借用视图。
+     */
+    public static final class StringProjection extends Selection<String> {
+        private volatile StringSequence snapshot;
+
+        private StringProjection(SequenceList<String> source, int[] indices) {
+            super(source, indices);
+        }
+
+        public StringSequence snapshot(int limit) {
+            int length = Math.min(limit, size());
+            StringSequence result = snapshot;
+            if (result == null || result.size() != length) {
+                result = new StringSequence(length, this::get);
+                snapshot = result;
+            }
+            return result;
+        }
+    }
+
     /** 多次切片只保留一层逻辑下标到原始底表的映射。 */
-    private static final class Selection<T> extends SequenceList<T> implements OperatorSequence {
+    static class Selection<T> extends SequenceList<T> implements OperatorSequence {
         private final SequenceList<T> source;
         private final int[] indices;
 
-        Selection(SequenceList<T> source, int[] indices) {
+        private Selection(SequenceList<T> source, int[] indices) {
             this.source = source;
             this.indices = indices;
+        }
+
+        /** 逐元素结果沿用已校验的下标，不复制下标，也不保留原始借用列。 */
+        <R> SequenceList<R> project(SequenceList<R> results) {
+            return new Selection<R>(results, indices);
+        }
+
+        StringProjection projectStrings(SequenceList<String> results) {
+            return new StringProjection(results, indices);
+        }
+
+        /** 调用方已校验底表身份。只有逻辑顺序、长度和重复次数均一致才能共享整行。 */
+        boolean sameIndices(Selection<?> other) {
+            return Arrays.equals(indices, other.indices);
         }
 
         @Override SequenceList<T> base() { return source; }

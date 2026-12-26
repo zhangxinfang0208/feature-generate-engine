@@ -5,12 +5,14 @@ import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.operator.ArgumentRole;
 import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.OperatorInputMetadata;
+import com.example.featuredag.operator.PositionReusableOperator;
 
 import java.util.List;
 import java.util.Map;
 
 /** 将第二个序列的首元素广播到第一个序列，并逐元素拼接为字符串序列。 */
-public final class ListConcatOperator extends AbstractElementWiseOperator<String> {
+public final class ListConcatOperator extends AbstractElementWiseOperator<String>
+        implements PositionReusableOperator {
     public ListConcatOperator() {
         super("list_concat", 2, 3);
     }

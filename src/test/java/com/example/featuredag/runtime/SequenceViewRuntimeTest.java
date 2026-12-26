@@ -158,7 +158,7 @@ public final class SequenceViewRuntimeTest {
     }
 
     @Test
-    public void nativeBatchSequenceViewMaterialization() {
+    public void nativeBatchDeltaReadsSequenceViewDirectly() {
         OperatorRegistry registry = OperatorRegistry.standard();
         String outputFeature = "delta_result";
         List<FeatureDefinition> definitions = List.of(
@@ -182,7 +182,7 @@ public final class SequenceViewRuntimeTest {
                 ExecutionEnvironment.OFFLINE,
                 "native-sequence-view-materialization");
         assertEquals(
-                SequenceViewInputMode.MATERIALIZE,
+                SequenceViewInputMode.DIRECT,
                 sequenceMode(plan, "calc_delta_seq"));
 
         TestOperatorSequence repeated = new TestOperatorSequence(List.of(2.0, 4.0));
@@ -198,7 +198,7 @@ public final class SequenceViewRuntimeTest {
         OfflineBatchValue values = (OfflineBatchValue) result.feature(outputFeature);
         assertEquals(List.of(-1.0, -3.0), values.valueAt(0));
         assertSame(
-                "Native Batch should reuse one materialized sequence identity",
+                "Native Batch should reuse the same view identity",
                 values.valueAt(0),
                 values.valueAt(1));
         assertNotSame(

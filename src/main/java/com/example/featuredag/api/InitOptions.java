@@ -20,6 +20,7 @@ import java.util.Set;
 public final class InitOptions {
     private final boolean propagateMissingInputs;
     private final boolean fusionEnabled;
+    private final boolean standalonePositionReuseEnabled;
     private final boolean onlineSequenceFusion;
     private final ExecutionEnvironment environment;
     private final String planId;
@@ -36,6 +37,7 @@ public final class InitOptions {
     private InitOptions(Builder builder) {
         this.propagateMissingInputs = builder.propagateMissingInputs;
         this.onlineSequenceFusion = builder.onlineSequenceFusion;
+        this.standalonePositionReuseEnabled = builder.standalonePositionReuseEnabled;
         this.environment = Objects.requireNonNull(builder.environment, "environment");
         this.planId = blankToNull(builder.planId);
         this.targetFeatures = Collections.unmodifiableSet(
@@ -89,6 +91,7 @@ public final class InitOptions {
 
     public ExecutionEnvironment environment() { return environment; }
     public boolean fusionEnabled() { return fusionEnabled; }
+    public boolean standalonePositionReuseEnabled() { return standalonePositionReuseEnabled; }
 
     /** @deprecated 仅反映旧选项。请使用 {@link #fusionEnabled()} 和 {@link #resolvedFusionExtensions()}。 */
     @Deprecated
@@ -137,6 +140,7 @@ public final class InitOptions {
     public static final class Builder {
         private boolean propagateMissingInputs;
         private Boolean fusionEnabled;
+        private boolean standalonePositionReuseEnabled = true;
         private boolean onlineSequenceFusion;
 
         /**
@@ -145,6 +149,15 @@ public final class InitOptions {
          */
         public Builder fusionEnabled(boolean enabled) {
             this.fusionEnabled = enabled;
+            return this;
+        }
+
+        /**
+         * 控制在线候选批中独立节点的位置复用，含原生时间差、类型转换和对齐 ZIP，默认开启。
+         * 关闭后不改变序列视图输入策略。calc_delta_seq 在线和离线仍直接读取数值视图。
+         */
+        public Builder standalonePositionReuseEnabled(boolean enabled) {
+            this.standalonePositionReuseEnabled = enabled;
             return this;
         }
 

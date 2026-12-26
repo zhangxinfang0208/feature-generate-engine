@@ -5,7 +5,9 @@ import org.junit.Test;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -108,6 +110,21 @@ public class ContinuousPositionReuseTest {
         assertEquals(Arrays.asList(3.5, 4.5, 3.5), result.values().valueAt(7));
         check("add", 8, repeat(1, 8), result.values());
         check("add", 8, result.values(), column(1, 1, 2, 3, 4, 5, 6, 7));
+    }
+
+    @Test public void equalDivisorsStillRespectDirectionAndRounding() {
+        SequenceList<?> source = SequenceList.copyOf(Arrays.asList(1, 3, 7));
+        Object row = slice(source, 0, 1, 2);
+        Map<String, Object> normal = Collections.<String, Object>singletonMap("divisor", 2);
+        Map<String, Object> reversed = new HashMap<String, Object>(normal);
+        reversed.put("direction", "ELEMENT_MINUS_BASE");
+        Map<String, Object> rounded = new HashMap<String, Object>(normal);
+        rounded.put("need_ceil", 1);
+        BatchOperatorResult result = check("calc_delta_seq", 5,
+                column(row, row, row, row, slice(source, 0, 1, 2)), repeat(10, 5),
+                column(normal, normal, reversed, rounded, Collections.singletonMap("divisor", 2.0)));
+        assertEquals(9, result.positionReuseStats().computed());
+        assertEquals(6, result.positionReuseStats().hits());
     }
 
     @Test public void errorsKeepCurrentIndexAndNeverPoisonAnotherRow() {

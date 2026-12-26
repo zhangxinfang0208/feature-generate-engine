@@ -1,10 +1,11 @@
 """Deterministic regression tests. No elapsed-time assertions."""
+import csv
 import tempfile
 import unittest
 from pathlib import Path
 
 from analyze import tail_status
-from check_workload import check_seed, read_matrix
+from check_workload import check_counts, check_seed, read_matrix
 
 MATRIX = Path(__file__).with_name('matrix.csv')
 
@@ -56,13 +57,63 @@ class CoverageTest(unittest.TestCase):
                    False, fusion=True)
         check_seed(cases['h16_frac'], dict(row, integer_fast_path=0), True, fusion=True)
 
+    def test_legacy_pair_route_is_only_valid_as_a_baseline(self):
+        case = read_matrix(MATRIX)['h16_f1']
+        # Measured on 214c1cd: only the outer ZIP runs zipPair, with no position reuse.
+        row = dict(scenario='h16_f1', seed=0, output_positions=3200, pair_calls=200,
+                   pair_positions=3200, double_joins=3200, integer_fast_path=3200,
+                   general_calls=200, cache_hits=0, cache_misses=400, single_calls=0,
+                   triple_calls=0, primitive_reads=0, projected_rows=0, position_hits=0,
+                   position_misses=0, row_hit_elements=0, boxed_reads=0, has_pair_prefix=0)
+        check_seed(case, row, True)
+        with self.assertRaisesRegex(ValueError, 'has_pair_prefix'):
+            check_seed(case, row, True, candidate=True)
+        del row['has_pair_prefix']
+        with self.assertRaisesRegex(ValueError, 'has_pair_prefix'):
+            check_seed(case, row, True, candidate=True)
+        del row['projected_rows']
+        with self.assertRaisesRegex(ValueError, 'projected_rows'):
+            check_seed(case, row, True, candidate=True)
+
+    def test_narrow_subset_still_requires_a_position_capable_candidate(self):
+        case = read_matrix(MATRIX)['h1_f1']
+        cases = {'h1_f1': case}
+        # One match per row cannot trigger promotion on a 365-element history.
+        row = dict(scenario='h1_f1', seed=0, output_positions=200, pair_calls=400,
+                   pair_positions=400, double_joins=200, integer_fast_path=200, general_calls=0,
+                   cache_hits=0, cache_misses=400, single_calls=0, triple_calls=0, primitive_reads=0,
+                   projected_rows=0, position_hits=0, position_misses=0, row_hit_elements=0,
+                   boxed_reads=0, has_pair_prefix=1, has_integer_path=1)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def write(version, **markers):
+                values = dict(row, **markers)
+                with (root / ('counts-' + version + '.csv')).open('w', newline='') as file:
+                    writer = csv.DictWriter(file, fieldnames=list(values))
+                    writer.writeheader()
+                    for seed in range(4):
+                        writer.writerow(dict(values, seed=seed))
+
+            write('base', has_position_path=0)
+            write('patch')
+            check_counts(root, cases, allow_historical=True)
+            with self.assertRaisesRegex(ValueError, 'has_position_path'):
+                check_counts(root, cases)
+            write('patch', has_position_path=0)
+            for historical in (False, True):
+                with self.assertRaisesRegex(ValueError, 'has_position_path'):
+                    check_counts(root, cases, allow_historical=historical)
+            write('patch', has_position_path=1)
+            check_counts(root, cases)
+
     def test_position_counts_distinguish_grouped_and_cyclic_work(self):
         cases = read_matrix(MATRIX)
         row = dict(scenario='h16_f1', seed=0, output_positions=3200, pair_calls=8,
                    pair_positions=128, double_joins=64, integer_fast_path=64, general_calls=0,
                    cache_hits=0, cache_misses=8, single_calls=0, triple_calls=0, primitive_reads=0,
                    projected_rows=392, position_hits=6272, position_misses=0, row_hit_elements=0,
-                   boxed_reads=0)
+                   boxed_reads=0, has_pair_prefix=1)
         check_seed(cases['h16_f1'], row, True, candidate=True)
         grouped = dict(row, pair_calls=2, pair_positions=32, cache_misses=2,
                        projected_rows=398, position_misses=96)
@@ -84,7 +135,7 @@ class CoverageTest(unittest.TestCase):
                    pair_positions=3280, double_joins=1640, integer_fast_path=1640, general_calls=0,
                    cache_hits=980, cache_misses=1180, single_calls=0, triple_calls=0, primitive_reads=0,
                    projected_rows=5840, position_hits=158720, position_misses=0, row_hit_elements=0,
-                   boxed_reads=0)
+                   boxed_reads=0, has_pair_prefix=1)
         check_seed(case, row, True, candidate=True)
         with self.assertRaisesRegex(ValueError, 'pair_positions'):
             check_seed(case, dict(row, seed=2), True, candidate=True)

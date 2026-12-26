@@ -160,7 +160,7 @@ def host_summary(forks):
 
 def main():
     cfg=read_matrix(root/'matrix.csv')
-    counts=check_counts(root, cfg)
+    counts=check_counts(root, cfg, allow_historical=True)
     fusion=fusion_mode(root)
     forks={p.stem:enrich(p) for p in sorted(raw.glob('p[0-9]*.csv'))}
     require(forks, 'Missing timing data')

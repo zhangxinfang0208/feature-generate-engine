@@ -27,7 +27,8 @@ insert('public ZipConcatOperator() {',
        'public static final long[] diagnosticCounts = new long[15];\n'
        f'    public static final int diagnosticIntegerPath = {int(pair_fast)};\n'
        f'    public static final int diagnosticMultiPath = {int(multi_fast)};\n'
-       f'    public static final int diagnosticPairPrefix = {int(pair_prefix)};')
+       f'    public static final int diagnosticPairPrefix = {int(pair_prefix)};\n'
+       f'    public static final int diagnosticPositionPath = {int(positions)};')
 insert('int size = left.size();', 'diagnosticCounts[0]++; diagnosticCounts[1] += size;', after=True)
 # A provisional short-table projection may also be stored in the map. Count only actual lookups.
 if positions:

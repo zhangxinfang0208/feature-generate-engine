@@ -97,6 +97,11 @@ def check_seed(case, row, integer_path, fusion=False, candidate=False):
     expected = dict(output_positions=matched * f, pair_positions=0 if fusion else joins,
                     double_joins=joins, integer_fast_path=joins if integer_path and ceil else 0)
     modern = 'projected_rows' in row
+    if candidate and not fusion:
+        if not modern:
+            raise ValueError('Candidate is missing projected_rows')
+        if int(row.get('has_pair_prefix', 0)) != 1:
+            raise ValueError('Candidate requires has_pair_prefix=1 for both ZIP layers')
     if modern:
         expected.update(projected_rows=0, position_hits=0, position_misses=0, row_hit_elements=0,
                         boxed_reads=0)
@@ -146,14 +151,20 @@ def fusion_mode(root):
     return mode == 'true'
 
 
-def check_counts(root, cases):
+def check_counts(root, cases, *, allow_historical=False):
     fusion = fusion_mode(root)
     counts = {}
     for version in ('base', 'patch'):
+        candidate = version == 'patch'
         with (root / ('counts-' + version + '.csv')).open(newline='') as file:
-            data = list(csv.DictReader(file))
+            reader = csv.DictReader(file)
+            fields = set(reader.fieldnames or ())
+            data = list(reader)
         if len(data) != 4 * len(cases):
             raise ValueError('Unexpected probe count for ' + version)
+        # Only re-analysis may read files that predate the capability marker.
+        historical = allow_historical and 'has_position_path' not in fields
+        legacy = historical and fields.isdisjoint({'projected_rows', 'has_pair_prefix'})
         counts[version] = {}
         for name, case in cases.items():
             group = [r for r in data if r['scenario'] == name]
@@ -161,13 +172,16 @@ def check_counts(root, cases):
                 raise ValueError('Expected four different inputs for ' + name)
             for row in group:
                 # Older logs predate the marker, when only the candidate had this branch.
-                fast = int(row.get('has_integer_path', version == 'patch'))
-                if version == 'patch' and not fast:
+                fast = int(row.get('has_integer_path', candidate))
+                if candidate and not fast:
                     raise ValueError('Candidate is missing the integer join path')
                 multi = int(row.get('has_multi_path', 0))
-                if fusion and version == 'patch' and not multi:
+                if fusion and candidate and not multi:
                     raise ValueError('Candidate is missing the multi-column delta path')
-                check_seed(case, row, multi if fusion else fast, fusion, version == 'patch')
+                # Even a zero-hit or narrow-only matrix must use a capable build.
+                if candidate and not historical and int(row.get('has_position_path', 0)) != 1:
+                    raise ValueError('Candidate requires has_position_path=1')
+                check_seed(case, row, multi if fusion else fast, fusion, candidate and not legacy)
             counts[version][name] = {key: sum(int(r[key]) for r in group) / len(group)
                                      for key in group[0] if key not in ('scenario', 'seed')}
     return counts

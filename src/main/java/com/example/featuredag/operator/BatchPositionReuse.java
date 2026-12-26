@@ -85,7 +85,10 @@ public final class BatchPositionReuse {
     private long directVisits;
     private long rowHits;
     private int probeRow = -1;
-    private boolean sparse;
+    private int groupStart = -1;
+    // -1 表示尚未进入稀疏模式。按下标总数限制缓存，包含已成功的探测行。
+    private int sparseRemaining = -1;
+    private int sparseMissRow = -1;
     private long lookups;
     private long misses;
     private int tables;
@@ -155,6 +158,13 @@ public final class BatchPositionReuse {
         int size = result.size();
         directVisits += size;
         if (cached) rowHits += size;
+        // 只在普通内核成功返回后登记。行号确保上一行失败不会误存下一行的结果。
+        if (row == sparseMissRow) {
+            SequenceList.Selection<?> input = (SequenceList.Selection<?>) args.get(port);
+            sparseRows.put(input.indexKey(), result);
+            sparseRemaining -= input.size();
+            return;
+        }
         if (probeRow != row) return;
         if (!appendProbe) {
             pendingArgs = binding(pendingArgs, args, port, columns);
@@ -172,7 +182,8 @@ public final class BatchPositionReuse {
             group = current;
             table = null;
             confirmed = false;
-            sparse = false;
+            groupStart = -1;
+            sparseRemaining = -1;
             forgetPending();
         }
         SequenceList.Selection<?> input = (SequenceList.Selection<?>) args.get(port);
@@ -192,13 +203,13 @@ public final class BatchPositionReuse {
         boolean matches = pending != null && pendingPort == port && pendingColumns == columns
                 && pending.input.base() == input.base() && sameParameters(pendingArgs, args, port, columns);
         // 每组最多做一次切片长度检查。低密度时只复用完全相同的成功切片。
-        if (sparse && length > SMALL_LENGTH) {
-            return matches ? repeatPending(input) : null;
+        if (sparseRemaining >= 0 && length > SMALL_LENGTH) {
+            return matches ? reuseSparse(row, input) : null;
         }
         if (matches && overlaps(input, length)) {
             if (length > SMALL_LENGTH && !worthTable(row, port, input, length)) {
-                sparse = true;
-                return repeatPending(input);
+                sparseRemaining = length - (int) pending.visits;
+                return reuseSparse(row, input);
             }
             Table promoted = new Table(port, input.base(), args, columns);
             // 将已成功的各行一起迁移，下游节点仍能识别统一的结果底表。
@@ -211,13 +222,9 @@ public final class BatchPositionReuse {
             forgetPending();
             return table.project(input, args);
         }
-        // 首次探测前先过滤访问量过低的绑定。已开始探测后不能因剩余行变少丢掉已有结果。
-        if (!matches) {
-            int offset = length / input.size();
-            if (offset >= layout.rowCount() - row || layout.groupIndexAt(row + offset) != group) {
-                forgetPending();
-                return null;
-            }
+        if (!matches && !canProbe(row, length, input.size())) {
+            forgetPending();
+            return null;
         }
         if (table == null && length <= SMALL_LENGTH) {
             table = new Table(port, input.base(), args, columns);
@@ -231,13 +238,27 @@ public final class BatchPositionReuse {
         return null;
     }
 
-    private List<?> repeatPending(SequenceList.Selection<?> input) {
+    private boolean canProbe(int row, int length, int width) {
+        int offset = length / width;
+        if (offset >= layout.rowCount()) return false;
+        // 长历史按整组估算，避免前置空行让相同的命中集中在组尾时无法复用。
+        // 缺失短路可能压缩了行号，不能用原候选下标反推组首。每组最多回看一次布局。
+        if (length > SMALL_LENGTH) {
+            if (groupStart < 0) {
+                groupStart = row;
+                while (groupStart > 0 && layout.groupIndexAt(groupStart - 1) == group) groupStart--;
+            }
+            row = groupStart;
+        }
+        return offset < layout.rowCount() - row && layout.groupIndexAt(row + offset) == group;
+    }
+
+    private List<?> reuseSparse(int row, SequenceList.Selection<?> input) {
         List<?> result;
         if (pending.input.sameIndices(input)) {
             result = pending.result;
         } else {
-            if (pending.previous == null) return null;
-            // 仅稀疏且有多个探测行时才索引更早的映射，避免每个候选扫描整条链。
+            // 只有一种切片时无需哈希表。第二种映射出现后，索引更早的探测行和后续成功行。
             if (sparseRows == null) {
                 sparseRows = new HashMap<SequenceList.IndexKey, List<?>>();
                 for (Probe probe = pending.previous; probe != null; probe = probe.previous) {
@@ -245,7 +266,10 @@ public final class BatchPositionReuse {
                 }
             }
             result = sparseRows.get(input.indexKey());
-            if (result == null) return null;
+            if (result == null) {
+                if (input.size() <= sparseRemaining) sparseMissRow = row;
+                return null;
+            }
         }
         directVisits += input.size();
         rowHits += input.size();

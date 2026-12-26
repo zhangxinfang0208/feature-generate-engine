@@ -101,6 +101,40 @@ public class PositionReuseBoundaryTest {
         @Override public double doubleValue() { calls++; return 1.0; }
     }
 
+    private static List<String> sparseKeys(int start, boolean earlyRepeat) {
+        List<String> keys = new ArrayList<String>(Collections.nCopies(200, "miss"));
+        for (int i = 0; i < 40; i++) keys.set(start + i, "k" + i % 4);
+        if (earlyRepeat) Collections.swap(keys, start + 1, start + 4);
+        return keys;
+    }
+
+    private static List<String> sparseTags() {
+        List<String> tags = new ArrayList<String>(Collections.nCopies(1000, "unused"));
+        for (int i = 0; i < 64; i++) tags.set(i, "k" + i / 16);
+        return tags;
+    }
+
+    @Test public void sparseDeltaReadsEachTagOnceEvenWhenTheFirstTwoKeysMatch() {
+        FeatureDagEngine engine = engine(source("xs", "USER", "DOUBLE", "SEQUENCE")
+                + source("tags", "USER", "STRING", "SEQUENCE") + source("key", "ITEM", "STRING", "SCALAR")
+                + output("out", "DOUBLE", "calc_delta_seq(slice_by_indices(xs,find_indices(tags,key)),10)", 0));
+        Map<String, List<?>> shared = new LinkedHashMap<String, List<?>>();
+        shared.put("tags", sparseTags());
+        for (int start : new int[]{0, 160}) {
+            for (boolean early : new boolean[]{false, true}) {
+                Meter meter = new Meter();
+                shared.put("xs", Collections.nCopies(1000, meter));
+                List<?> rows = engine.generateColumnarResult(request(shared, "key", sparseKeys(start, early)))
+                        .candidateFeatureColumns().get("out");
+                for (int i = 0; i < 200; i++) {
+                    int width = i >= start && i < start + 40 ? 16 : 0;
+                    assertEquals(Collections.nCopies(width, 9.0), rows.get(i));
+                }
+                assertEquals(64, meter.calls);
+            }
+        }
+    }
+
     @Test public void deltaKeepsFirstRowWhenAnotherShortBindingTakesOver() {
         FeatureDagEngine engine = engine(source("xs", "USER", "DOUBLE", "SEQUENCE")
                 + source("idx", "USER", "INT", "SEQUENCE") + source("anchor", "ITEM", "DOUBLE", "SCALAR")
@@ -184,6 +218,41 @@ public class PositionReuseBoundaryTest {
                 assertEquals(expected, rows.get(i));
             }
             assertEquals(31, meter.calls); // 32 个不同位置，其中位置 16 是普通 Double。
+            assertFalse(diagnostics.get().cacheStats().containsKey(CacheKind.STANDALONE_POSITION));
+        }
+    }
+
+    @Test public void sparseZipReusesFourDetachedListsAfterEarlyRepeat() {
+        String zip = "zip_concat(slice_by_indices(xs,find_indices(tags,key)),"
+                + "slice_by_indices(tags,find_indices(tags,key)))";
+        FeatureDagEngine engine = engine(source("xs", "USER", "STRING", "SEQUENCE")
+                + source("tags", "USER", "STRING", "SEQUENCE") + source("key", "ITEM", "STRING", "SCALAR")
+                + output("out", "STRING", zip, 0));
+        for (int start : new int[]{0, 160}) {
+            Map<String, List<?>> shared = new LinkedHashMap<String, List<?>>();
+            List<String> xs = new ArrayList<String>();
+            for (int i = 0; i < 1000; i++) xs.add("x" + i);
+            shared.put("xs", xs);
+            shared.put("tags", sparseTags());
+            List<String> keys = sparseKeys(start, true);
+            List<?> rows = engine.generateColumnarResult(request(shared, "key", keys))
+                    .candidateFeatureColumns().get("out");
+            xs.clear();
+            Map<String, List<?>> seen = new LinkedHashMap<String, List<?>>();
+            for (int i = 0; i < 200; i++) {
+                List<?> row = (List<?>) rows.get(i);
+                String key = keys.get(i);
+                if ("miss".equals(key)) {
+                    assertTrue(row.isEmpty());
+                    continue;
+                }
+                List<?> first = seen.putIfAbsent(key, row);
+                if (first != null) assertSame(first, row);
+                int offset = Integer.parseInt(key.substring(1)) * 16;
+                assertEquals(16, row.size());
+                for (int j = 0; j < 16; j++) assertEquals("x" + (offset + j) + "#" + key, row.get(j));
+            }
+            assertEquals(4, seen.size());
             assertFalse(diagnostics.get().cacheStats().containsKey(CacheKind.STANDALONE_POSITION));
         }
     }

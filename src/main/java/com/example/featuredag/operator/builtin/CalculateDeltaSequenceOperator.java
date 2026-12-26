@@ -1,19 +1,23 @@
 package com.example.featuredag.operator.builtin;
 
-import com.example.featuredag.operator.ArgumentRole;
-import com.example.featuredag.operator.OperatorSequence;
 import com.example.featuredag.definition.DataType;
-import com.example.featuredag.operator.OperatorSemantic;
-import com.example.featuredag.operator.SequenceMatchSemantic;
+import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.operator.ArgumentRole;
 import com.example.featuredag.operator.BatchOperatorCall;
 import com.example.featuredag.operator.BatchOperatorResult;
 import com.example.featuredag.operator.BatchOperatorResultBuilder;
-import com.example.featuredag.operator.OperatorInputMetadata;
-import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.operator.BatchPositionReuse;
 import com.example.featuredag.operator.OperatorInference;
-import com.example.featuredag.operator.RecoverableBatchOperatorKernel;
+import com.example.featuredag.operator.OperatorInputMetadata;
+import com.example.featuredag.operator.OperatorSemantic;
+import com.example.featuredag.operator.OperatorSequence;
+import com.example.featuredag.operator.PositionBatchKernel;
+import com.example.featuredag.operator.PositionBuffer;
+import com.example.featuredag.operator.SequenceList;
+import com.example.featuredag.operator.SequenceMatchSemantic;
 
 import java.math.BigDecimal;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -28,7 +32,7 @@ import java.util.Map;
  */
 public final class CalculateDeltaSequenceOperator
         extends AbstractElementWiseOperator<CalculateDeltaSequenceOperator.Parameters>
-        implements RecoverableBatchOperatorKernel {
+        implements PositionBatchKernel {
     private static final String DIRECTION_KEY = "direction";
     private static final String DIVISOR_KEY = "divisor";
     private static final String NEED_CEIL_KEY = "need_ceil";
@@ -87,8 +91,10 @@ public final class CalculateDeltaSequenceOperator
     }
 
     @Override
-    public BatchOperatorResult evaluateBatch(BatchOperatorCall call) {
+    public BatchOperatorResult evaluateBatch(BatchOperatorCall call, boolean reuseEnabled) {
         BatchOperatorResultBuilder result = new BatchOperatorResultBuilder(call.rowCount());
+        BatchPositionReuse reuse = BatchPositionReuse.forNative(call, result, reuseEnabled, new DeltaRows());
+        List<Object> row = reuse == null ? null : Arrays.asList(new Object[3]);
         // 同一请求组内若序列对象、base 与配置都相同，只计算一次；追加结果时仍严格保持 Batch 行顺序。
         Map<DeltaBatchKey, Object> values = new LinkedHashMap<DeltaBatchKey, Object>();
         // 配置列在一次批调用内只读。仅复用同组、同一引用且已成功解析的配置。
@@ -112,23 +118,55 @@ public final class CalculateDeltaSequenceOperator
                     options = cachedOptions;
                 } else {
                     options = DeltaOptions.from(rawOptions);
+                    if (cachedGroup == groupIndex && cachedOptions != null && options.sameAs(cachedOptions)) {
+                        options = cachedOptions;
+                    }
                     cachedConfig = rawOptions;
                     cachedGroup = groupIndex;
                     cachedOptions = options;
                 }
+                if (reuse != null && sequence instanceof SequenceList<?>) {
+                    row.set(0, sequence);
+                    row.set(1, base);
+                    row.set(2, options);
+                    List<?> projected = reuse.tryAligned(rowIndex, row, 1);
+                    if (projected != null) {
+                        if (reuse.isProvisional(projected)) {
+                            values.put(new DeltaBatchKey(groupIndex, sequence, base, options), projected);
+                        }
+                        result.addValue(projected);
+                        continue;
+                    }
+                }
                 DeltaBatchKey key = new DeltaBatchKey(
                         groupIndex, sequence, base, options);
                 Object value = values.get(key);
-                if (value == null) {
+                boolean cached = value != null;
+                if (!cached) {
                     value = calculateWithBase(sequence, base, options);
                     values.put(key, value);
                 }
+                if (reuse != null) reuse.recordNativeRow(rowIndex, row, 1, value, cached);
                 result.addValue(value);
             } catch (RuntimeException error) {
                 result.addFailure(error);
             }
         }
-        return result.build();
+        return BatchPositionReuse.finish(result, reuse);
+    }
+
+    /** 按原生路径的顺序先校验 base、配置，再按切片内下标报告读取或转换错误。 */
+    private final class DeltaRows implements BatchPositionReuse.Rows {
+        @Override public Object evaluate(List<Object> row) {
+            return calculateWithBase(row.get(0), (Double) row.get(1), (DeltaOptions) row.get(2));
+        }
+
+        @Override public PositionBuffer bindPositions(int size, int port, List<Object> row) {
+            double base = (Double) row.get(1);
+            DeltaOptions options = (DeltaOptions) row.get(2);
+            return PositionBuffer.doubles(size, (args, i) ->
+                    convertAt((OperatorSequence) args.get(0), base, options, i));
+        }
     }
 
     private double convertAt(OperatorSequence view, double base, DeltaOptions options, int index) {
@@ -284,6 +322,11 @@ public final class CalculateDeltaSequenceOperator
                         "calc_delta_seq result at index " + index + " must be finite");
             }
             return converted;
+        }
+
+        private boolean sameAs(DeltaOptions other) {
+            return direction == other.direction && needCeil == other.needCeil
+                    && Double.doubleToLongBits(divisor) == Double.doubleToLongBits(other.divisor);
         }
 
         private DeltaDirection direction() {

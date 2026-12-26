@@ -3,6 +3,8 @@ package com.example.featuredag.api;
 import com.example.featuredag.physical.ExecutionEnvironment;
 import com.example.featuredag.physical.PhysicalNode;
 import com.example.featuredag.physical.SequenceViewInputMode;
+import com.example.featuredag.runtime.CacheKind;
+import com.example.featuredag.runtime.ExecutionDiagnostics;
 import com.example.featuredag.runtime.FeatureEvaluationException;
 import org.junit.Test;
 
@@ -20,7 +22,7 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
-/** 视图的元素读取失败应由 calc_delta_seq 按候选隔离。 */
+/** 视图的元素读取失败应由 calc_delta_seq 按候选隔离，位置复用开关只影响缓存。 */
 public class DeltaSequenceViewRecoveryTest {
     private static final class History extends AbstractList<Integer> implements RandomAccess {
         final IllegalStateException failure = new IllegalStateException("unreadable history");
@@ -44,9 +46,9 @@ public class DeltaSequenceViewRecoveryTest {
                 + "\"expression\":\"calc_delta_seq(slice_by_indices(xs,idx),10)\"}]}";
     }
 
-    private static InitOptions.Builder options(ExecutionEnvironment environment) {
+    private static InitOptions.Builder options(ExecutionEnvironment environment, boolean reuse) {
         return InitOptions.builder().environment(environment).fusionEnabled(false)
-                .propagateMissingInputs(true)
+                .standalonePositionReuseEnabled(reuse).propagateMissingInputs(true)
                 .targetFeatures(Collections.singleton("out"));
     }
 
@@ -58,9 +60,9 @@ public class DeltaSequenceViewRecoveryTest {
                         Arrays.asList(Arrays.asList(0, 1), Arrays.asList(0, 2))));
     }
 
-    @Test public void offlineSingleAndBatchReadViewsDirectly() {
+    @Test public void offlineSingleAndBatchReadViewsDirectlyWithPositionReuseDisabled() {
         AtomicReference<Object> mode = new AtomicReference<Object>();
-        FeatureDagEngine engine = FeatureDagEngine.init(model(false), options(ExecutionEnvironment.OFFLINE)
+        FeatureDagEngine engine = FeatureDagEngine.init(model(false), options(ExecutionEnvironment.OFFLINE, false)
                 .runtimeTraceObserver((id, plan, result) -> {
                     for (PhysicalNode node : plan.nodes()) {
                         if ("calc_delta_seq".equals(node.executorConfig().get("operatorName"))) {
@@ -84,27 +86,34 @@ public class DeltaSequenceViewRecoveryTest {
         assertEquals(SequenceViewInputMode.DIRECT, mode.get());
     }
 
-    @Test public void readFailureOnlyDefaultsTheAffectedCandidate() {
-        FeatureDagEngine engine = FeatureDagEngine.init(model(true), options(ExecutionEnvironment.ONLINE).build());
-        List<?> out = engine.generateColumnarResult(request(new History())).candidateFeatureColumns().get("out");
-        assertEquals(Arrays.asList(Collections.singletonList(-9.0), Arrays.asList(9.0, 7.0)), out);
+    @Test public void readFailureOnlyDefaultsTheAffectedCandidateWithEitherReuseSetting() {
+        for (boolean reuse : new boolean[]{false, true}) {
+            AtomicReference<ExecutionDiagnostics> diagnostics = new AtomicReference<ExecutionDiagnostics>();
+            FeatureDagEngine engine = FeatureDagEngine.init(model(true), options(ExecutionEnvironment.ONLINE, reuse)
+                    .runtimeObserver(diagnostics::set).build());
+            List<?> out = engine.generateColumnarResult(request(new History())).candidateFeatureColumns().get("out");
+            assertEquals(Arrays.asList(Collections.singletonList(-9.0), Arrays.asList(9.0, 7.0)), out);
+            assertEquals(reuse, diagnostics.get().cacheStats().containsKey(CacheKind.STANDALONE_POSITION));
+        }
     }
 
     @Test public void withoutDefaultReadFailureKeepsCandidateIndexAndOriginalCause() {
-        History history = new History();
-        FeatureDagEngine engine = FeatureDagEngine.init(model(false),
-                options(ExecutionEnvironment.ONLINE).build());
-        FeatureGenerationException error = assertThrows(FeatureGenerationException.class,
-                () -> engine.generateColumnarResult(request(history)));
-        assertEquals("out", error.featureName());
-        assertTrue(error.getMessage(), error.getMessage().contains("sequence index 1"));
-        Throwable cause = error;
-        while (cause.getCause() != null && !(cause instanceof FeatureEvaluationException)) {
-            cause = cause.getCause();
+        for (boolean reuse : new boolean[]{false, true}) {
+            History history = new History();
+            FeatureDagEngine engine = FeatureDagEngine.init(model(false),
+                    options(ExecutionEnvironment.ONLINE, reuse).build());
+            FeatureGenerationException error = assertThrows(FeatureGenerationException.class,
+                    () -> engine.generateColumnarResult(request(history)));
+            assertEquals("out", error.featureName());
+            assertTrue(error.getMessage(), error.getMessage().contains("sequence index 1"));
+            Throwable cause = error;
+            while (cause.getCause() != null && !(cause instanceof FeatureEvaluationException)) {
+                cause = cause.getCause();
+            }
+            assertTrue(cause instanceof FeatureEvaluationException);
+            assertEquals("candidate 0", ((FeatureEvaluationException) cause).location());
+            while (cause.getCause() != null) cause = cause.getCause();
+            assertSame(history.failure, cause);
         }
-        assertTrue(cause instanceof FeatureEvaluationException);
-        assertEquals("candidate 0", ((FeatureEvaluationException) cause).location());
-        while (cause.getCause() != null) cause = cause.getCause();
-        assertSame(history.failure, cause);
     }
 }

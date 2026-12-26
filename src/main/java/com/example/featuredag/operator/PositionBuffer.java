@@ -9,6 +9,9 @@ import java.util.List;
  */
 public abstract class PositionBuffer {
     public interface ObjectAt { Object compute(List<Object> row, int index); }
+    public interface DoubleAt { double compute(List<Object> row, int index); }
+    public interface LongAt { long compute(List<Object> row, int index); }
+
     final SequenceList<?> results;
 
     private PositionBuffer(SequenceList<?> results) {
@@ -24,6 +27,26 @@ public abstract class PositionBuffer {
             @Override void seed(int position, Object value) { values[position] = value; }
             @Override void compute(int position, List<Object> row, int index) {
                 values[position] = kernel.compute(row, index);
+            }
+        };
+    }
+
+    public static PositionBuffer doubles(int size, DoubleAt kernel) {
+        SequenceList.DoubleBase base = new SequenceList.DoubleBase(size);
+        return new PositionBuffer(base) {
+            @Override void seed(int position, Object value) { base.values[position] = (Double) value; }
+            @Override void compute(int position, List<Object> row, int index) {
+                base.values[position] = kernel.compute(row, index);
+            }
+        };
+    }
+
+    public static PositionBuffer longs(int size, LongAt kernel) {
+        SequenceList.LongBase base = new SequenceList.LongBase(size);
+        return new PositionBuffer(base) {
+            @Override void seed(int position, Object value) { base.values[position] = (Long) value; }
+            @Override void compute(int position, List<Object> row, int index) {
+                base.values[position] = kernel.compute(row, index);
             }
         };
     }

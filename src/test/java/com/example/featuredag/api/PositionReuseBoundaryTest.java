@@ -60,6 +60,40 @@ public class PositionReuseBoundaryTest {
         @Override public double doubleValue() { calls++; return 1.0; }
     }
 
+    private static List<String> sparseKeys(int start, boolean earlyRepeat) {
+        List<String> keys = new ArrayList<String>(Collections.nCopies(200, "miss"));
+        for (int i = 0; i < 40; i++) keys.set(start + i, "k" + i % 4);
+        if (earlyRepeat) Collections.swap(keys, start + 1, start + 4);
+        return keys;
+    }
+
+    private static List<String> sparseTags() {
+        List<String> tags = new ArrayList<String>(Collections.nCopies(1000, "unused"));
+        for (int i = 0; i < 64; i++) tags.set(i, "k" + i / 16);
+        return tags;
+    }
+
+    @Test public void sparseDeltaReadsEachTagOnceEvenWhenTheFirstTwoKeysMatch() {
+        FeatureDagEngine engine = engine(source("xs", "USER", "DOUBLE", "SEQUENCE")
+                + source("tags", "USER", "STRING", "SEQUENCE") + source("key", "ITEM", "STRING", "SCALAR")
+                + output("out", "DOUBLE", "calc_delta_seq(slice_by_indices(xs,find_indices(tags,key)),10)", 0));
+        Map<String, List<?>> shared = new LinkedHashMap<String, List<?>>();
+        shared.put("tags", sparseTags());
+        for (int start : new int[]{0, 160}) {
+            for (boolean early : new boolean[]{false, true}) {
+                Meter meter = new Meter();
+                shared.put("xs", Collections.nCopies(1000, meter));
+                List<?> rows = engine.generateColumnarResult(request(shared, "key", sparseKeys(start, early)))
+                        .candidateFeatureColumns().get("out");
+                for (int i = 0; i < 200; i++) {
+                    int width = i >= start && i < start + 40 ? 16 : 0;
+                    assertEquals(Collections.nCopies(width, 9.0), rows.get(i));
+                }
+                assertEquals(64, meter.calls);
+            }
+        }
+    }
+
     @Test public void deltaKeepsFirstRowWhenAnotherShortBindingTakesOver() {
         FeatureDagEngine engine = engine(source("xs", "USER", "DOUBLE", "SEQUENCE")
                 + source("idx", "USER", "INT", "SEQUENCE") + source("anchor", "ITEM", "DOUBLE", "SCALAR")

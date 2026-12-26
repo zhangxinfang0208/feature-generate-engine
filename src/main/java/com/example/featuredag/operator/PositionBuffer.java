@@ -9,10 +9,11 @@ import java.util.List;
  */
 public abstract class PositionBuffer {
     public interface ObjectAt { Object compute(List<Object> row, int index); }
+    public interface StringAt { String compute(List<Object> row, int index); }
     public interface DoubleAt { double compute(List<Object> row, int index); }
     public interface LongAt { long compute(List<Object> row, int index); }
 
-    final SequenceList<?> results;
+    private final SequenceList<?> results;
 
     private PositionBuffer(SequenceList<?> results) {
         this.results = results;
@@ -20,6 +21,25 @@ public abstract class PositionBuffer {
 
     abstract void seed(int position, Object value);
     abstract void compute(int position, List<Object> row, int index);
+
+    SequenceList<?> project(SequenceList.Selection<?> input) {
+        return input.project(results);
+    }
+
+    /** 字符串按位置写入独占数组，投影可以在公共输出边界共享已截断的只读快照。 */
+    public static PositionBuffer strings(int size, StringAt kernel) {
+        String[] values = new String[size];
+        SequenceList<String> base = SequenceList.borrowed(Arrays.asList(values));
+        return new PositionBuffer(base) {
+            @Override void seed(int position, Object value) { values[position] = (String) value; }
+            @Override void compute(int position, List<Object> row, int index) {
+                values[position] = kernel.compute(row, index);
+            }
+            @Override SequenceList<?> project(SequenceList.Selection<?> input) {
+                return input.projectStrings(base);
+            }
+        };
+    }
 
     public static PositionBuffer objects(int size, ObjectAt kernel) {
         Object[] values = new Object[size];

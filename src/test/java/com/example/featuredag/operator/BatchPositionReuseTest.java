@@ -350,6 +350,46 @@ public class BatchPositionReuseTest {
         assertEquals(22, grouped.positionReuseStats().computed());
     }
 
+    @Test public void alternatingProbesIsolateGroupsParametersAndFailures() {
+        Object[] data = Collections.nCopies(100, (Object) 100).toArray();
+        data[99] = Double.NaN;
+        SequenceList<?> base = SequenceList.copyOf(Arrays.asList(data));
+        List<?> a = base.select(null, 16, i -> i);
+        List<?> b = base.select(null, 16, i -> i + 50);
+        Object[] rows = new Object[32];
+        Object[] caps = new Object[32];
+        for (int i = 0; i < rows.length; i++) {
+            rows[i] = i % 2 == 0 ? a : b;
+            caps[i] = i < 2 ? 5 : i < 16 ? 10 : 20;
+        }
+        rows[4] = base.select(null, 16, i -> 84 + i);
+        BatchOperatorResult result = batch("min", 16, column(rows), column(caps));
+        assertEquals(1, result.rowFailures().size());
+        assertTrue(result.rowFailures().get(4).getMessage().contains("index 15"));
+        for (int i = 0; i < rows.length; i++) {
+            if (i != 4) assertEquals(Collections.nCopies(16, caps[i]), result.values().valueAt(i));
+        }
+        // The two early rows with a different cap must not seed the first group's table.
+        assertEquals(2, result.positionReuseStats().tables());
+        assertEquals(6 * 16, result.positionReuseStats().computed());
+    }
+
+    @Test public void ninthDisjointProbeResetsTheWindowAndBitmap() {
+        SequenceList<?> base = SequenceList.copyOf(Collections.nCopies(100, 100));
+        Object[] rows = new Object[40];
+        for (int i = 0; i < rows.length; i++) {
+            final int start = (i % 9) * 10;
+            rows[i] = base.select(null, 10, j -> start + j);
+        }
+        BatchOperatorResult result = batch("min", rows.length, column(rows), repeat(80, rows.length));
+        assertFalse(result.hasFailures());
+        assertEquals(0, result.positionReuseStats().tables());
+        assertEquals(400, result.positionReuseStats().computed());
+        for (int row = 0; row < rows.length; row++) {
+            assertEquals(Collections.nCopies(10, 80), result.values().valueAt(row));
+        }
+    }
+
     @Test public void overlapAcrossBitmapWordsReusesOnlyMatchingIndices() {
         Object[] data = new Object[130];
         for (int i = 0; i < data.length; i++) data[i] = i;

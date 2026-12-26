@@ -56,6 +56,41 @@ class CoverageTest(unittest.TestCase):
                    False, fusion=True)
         check_seed(cases['h16_frac'], dict(row, integer_fast_path=0), True, fusion=True)
 
+    def test_position_counts_distinguish_grouped_and_cyclic_work(self):
+        cases = read_matrix(MATRIX)
+        row = dict(scenario='h16_f1', seed=0, output_positions=3200, pair_calls=8,
+                   pair_positions=128, double_joins=64, integer_fast_path=64, general_calls=0,
+                   cache_hits=0, cache_misses=8, single_calls=0, triple_calls=0, primitive_reads=0,
+                   projected_rows=392, position_hits=6272, position_misses=0, row_hit_elements=0,
+                   boxed_reads=0)
+        check_seed(cases['h16_f1'], row, True, candidate=True)
+        grouped = dict(row, pair_calls=2, pair_positions=32, cache_misses=2,
+                       projected_rows=398, position_misses=96)
+        check_seed(cases['h16_grouped'], grouped, True, candidate=True)
+        with self.assertRaises(ValueError):
+            check_seed(cases['h16_grouped'], row, True, candidate=True)
+        direct = dict(row, pair_calls=400, cache_misses=400, pair_positions=6400,
+                      double_joins=3200, integer_fast_path=3200, projected_rows=0, position_hits=0)
+        check_seed(cases['h16_f1'], direct, True)
+        with self.assertRaises(ValueError):
+            check_seed(cases['h16_f1'], direct, True, candidate=True)
+        for field in ('position_hits', 'position_misses', 'projected_rows', 'row_hit_elements'):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, field):
+                check_seed(cases['h16_f1'], dict(row, **{field: row[field] + 1}), True, candidate=True)
+
+    def test_fused_reads_must_account_for_every_delta(self):
+        case = read_matrix(MATRIX)['h16_f1']
+        row = dict(scenario='h16_f1', seed=0, output_positions=3200, pair_calls=0, pair_positions=0,
+                   double_joins=3200, integer_fast_path=0, general_calls=200, cache_hits=0,
+                   cache_misses=0, single_calls=200, triple_calls=200, primitive_reads=0,
+                   projected_rows=0, position_hits=0, position_misses=0, row_hit_elements=0,
+                   boxed_reads=3200)
+        check_seed(case, row, True, fusion=True)
+        with self.assertRaisesRegex(ValueError, 'boxed_reads'):
+            check_seed(case, dict(row, boxed_reads=3199), True, fusion=True)
+        with self.assertRaisesRegex(ValueError, 'integer_fast_path'):
+            check_seed(case, dict(row, integer_fast_path=3200), True, fusion=True)
+
     def test_tail_limits(self):
         self.assertEqual('max_only', tail_status(48, ('', ''), [-1, -1]))
         self.assertEqual('low_sample', tail_status(200, ('', ''), [-1, -1]))

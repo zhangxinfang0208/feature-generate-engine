@@ -11,20 +11,21 @@ public final class ZipCounts {
         long[] counts = (long[]) ZipConcatOperator.class.getField("diagnosticCounts").get(null);
         int fast = ZipConcatOperator.class.getField("diagnosticIntegerPath").getInt(null);
         int multi = ZipConcatOperator.class.getField("diagnosticMultiPath").getInt(null);
+        int prefix = ZipConcatOperator.class.getField("diagnosticPairPrefix").getInt(null);
         System.out.println("scenario,seed,output_positions,pair_calls,pair_positions,double_joins,"
                 + "integer_fast_path,general_calls,cache_hits,cache_misses,single_calls,triple_calls,"
-                + "primitive_reads,has_integer_path,has_multi_path");
+                + "primitive_reads,projected_rows,position_hits,position_misses,row_hit_elements,boxed_reads,"
+                + "has_integer_path,has_multi_path,has_pair_prefix");
         for (String line : Files.readAllLines(Paths.get(args[0]))) {
             if (line.startsWith("scenario,")) continue;
             String[] s = line.split(",");
-            ZipFanoutWorkload job = new ZipFanoutWorkload(Integer.parseInt(s[1]), Integer.parseInt(s[2]),
-                    Integer.parseInt(s[3]), s[4].equals("1"), s[5].equals("1"));
+            ZipFanoutWorkload job = ZipFanoutWorkload.fromRow(s);
             for (int seed = 0; seed < 4; seed++) {
                 Arrays.fill(counts, 0L);
                 long outputs = job.verify(seed);
                 StringBuilder result = new StringBuilder(s[0] + "," + seed + "," + outputs);
                 for (long value : counts) result.append(',').append(value);
-                System.out.println(result.append(',').append(fast).append(',').append(multi));
+                System.out.println(result.append(',').append(fast).append(',').append(multi).append(',').append(prefix));
             }
         }
     }

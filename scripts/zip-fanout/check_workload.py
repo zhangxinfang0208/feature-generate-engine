@@ -4,7 +4,7 @@ import csv
 import re
 from pathlib import Path
 
-COLUMNS = 'scenario hits outputs distinct missing50 ceil warm n burst block'.split()
+COLUMNS = 'scenario hits outputs distinct missing50 ceil warm n burst block grouped'.split()
 # Use the execution parameters, never the human-readable scenario names.
 REQUIRED = {(h, f, f, 0, 1) for h in (16, 64) for f in (1, 5, 10, 20)}
 REQUIRED.update((365, f, f, 0, 1) for f in (1, 5, 20))
@@ -13,25 +13,29 @@ REQUIRED.update({(16, 20, 1, 0, 1), (16, 20, 5, 0, 1), (16, 20, 20, 1, 1),
                  (1, 20, 20, 0, 1), (1, 1, 1, 0, 1)})
 
 
+REQUIRED = {params + (0,) for params in REQUIRED} | {(16, 1, 1, 0, 1, 1)}
+
+
 def parameters(case):
-    return tuple(int(case[k]) for k in COLUMNS[1:6])
+    return tuple(int(case[k]) for k in COLUMNS[1:6]) + (int(case.get('grouped', 0)),)
 
 
 def read_matrix(path, require_full=False):
     cases = {}
     with path.open(newline='') as file:
         reader = csv.DictReader(file)
-        if reader.fieldnames != COLUMNS:
+        if reader.fieldnames not in (COLUMNS, COLUMNS[:-1]):
             raise ValueError('Expected CSV header ' + ','.join(COLUMNS))
         for case in reader:
+            case.setdefault('grouped', '0')
             name = case['scenario']
             if not re.fullmatch(r'[A-Za-z0-9_-]{1,80}', name) or name in cases:
                 raise ValueError('Invalid or duplicate scenario ' + name)
             if None in case or None in case.values():
                 raise ValueError('Wrong field count in ' + name)
-            h, f, k, missing, ceil = parameters(case)
-            warm, n, burst, block = (int(case[x]) for x in COLUMNS[6:])
-            if not (-1 <= h <= 365 and 1 <= k <= f and missing in (0, 1) and ceil in (0, 1)):
+            h, f, k, missing, ceil, grouped = parameters(case)
+            warm, n, burst, block = (int(case[x]) for x in COLUMNS[6:10])
+            if not (-1 <= h <= 365 and 1 <= k <= f and missing in (0, 1) and ceil in (0, 1) and grouped in (0, 1)):
                 raise ValueError('Invalid workload in ' + name)
             if warm < 0 or min(n, burst, block) <= 0 or block % burst or n % block:
                 raise ValueError('Invalid warmup, burst or block size in ' + name)
@@ -40,25 +44,75 @@ def read_matrix(path, require_full=False):
         raise ValueError('Empty matrix')
     absent = REQUIRED.difference(map(parameters, cases.values()))
     if absent and require_full:
-        raise ValueError('Missing (hits, outputs, distinct, missing50, ceil) ' + str(sorted(absent)))
+        raise ValueError('Missing (hits, outputs, distinct, missing50, ceil, grouped) ' + str(sorted(absent)))
     return cases
 
 
-def check_seed(case, row, integer_path, fusion=False):
-    h, f, k, missing, ceil = parameters(case)
+def pair_counts(h, k, active, grouped, promote, fast):
+    # Compute per expression first. Each row runs two ZIP layers, only the outer
+    # layer joins doubles. A promoted table seeds every earlier successful slice.
+    if h > 0:
+        keys = min(4, 365 // h)
+        direct = (1 if grouped else keys) if promote else active
+        projected = 2 * (active - direct)
+        joins = (keys if promote else active) * h
+        hits = active * h - joins
+        misses = joins - direct * h
+        empty_hits = 0
+    else:
+        # Only the outer ZIP reuses an empty list. In the grouped mix the width-one
+        # rows cannot start a probe. The first width-16 row seeds the table, and
+        # the width-64 group adds 64 positions. Cycling through width one resets it.
+        empty = active if h == 0 else active // 4
+        empty_hits = empty - 1
+        projected = 2 * (2 * empty - 1) if promote else 0
+        total = 0 if h == 0 else empty * (1 + 16 + 64)
+        joins = empty + 16 + 64 if promote else total
+        hits = total - joins
+        misses = 64 if promote else 0
+    calls = 2 * active - projected - empty_hits
+    return dict(pair_calls=calls * k, pair_positions=2 * (joins - misses) * k,
+                double_joins=joins * k, integer_fast_path=joins * k if fast else 0,
+                projected_rows=projected * k, cache_hits=empty_hits * k, cache_misses=calls * k,
+                position_hits=2 * hits * k, position_misses=2 * misses * k,
+                single_calls=0, triple_calls=0, primitive_reads=0, general_calls=0)
+
+
+def check_seed(case, row, integer_path, fusion=False, candidate=False):
+    h, f, k, missing, ceil, grouped = parameters(case)
     active = 100 if missing else 200
     # Mixed inputs split the active rows evenly over 0, 1, 16 and 64 matches.
     matched = active * h if h != -1 else active // 4 * (0 + 1 + 16 + 64)
     joins = matched * k
     expected = dict(output_positions=matched * f, pair_positions=0 if fusion else joins,
                     double_joins=joins, integer_fast_path=joins if integer_path and ceil else 0)
+    modern = 'projected_rows' in row
+    if modern:
+        expected.update(projected_rows=0, position_hits=0, position_misses=0, row_hit_elements=0,
+                        boxed_reads=0)
     if fusion:
         # Flattened ZIP executes once per active candidate, including zero matches.
         # No inner result, zipPair or batch identity cache is involved.
         expected.update(pair_calls=0, general_calls=active * k, single_calls=active * k,
                         triple_calls=active * k, primitive_reads=joins if integer_path else 0,
                         cache_hits=0, cache_misses=0)
+        if modern:
+            # A fused element-wise selection provides boxed doubles. Other plans can use
+            # the primitive delta column. Every actual read must take exactly one path.
+            primitive = int(row['primitive_reads'])
+            if not 0 <= primitive <= joins:
+                raise ValueError('Invalid primitive_reads')
+            expected.update(primitive_reads=primitive, boxed_reads=joins - primitive,
+                            integer_fast_path=primitive if integer_path and ceil else 0)
+    elif modern and int(row.get('has_pair_prefix', 1)):
+        # Both layers use two columns. Candidate expectations come from the inputs,
+        # independent of the observed counters. Older baselines may lack promotion.
+        promote = active * h > 365 if h >= 0 else bool(grouped)
+        if not candidate:
+            promote = promote and int(row['projected_rows']) > 0
+        expected.update(pair_counts(h, k, active, grouped, promote, integer_path and ceil))
     else:
+        # Historical logs only counted the outer ZIP as a pair.
         # Empty inputs can share identity and can also change the inner zip route.
         if h > 0:
             expected.update(pair_calls=active * k, general_calls=active * k)
@@ -103,7 +157,7 @@ def check_counts(root, cases):
                 multi = int(row.get('has_multi_path', 0))
                 if fusion and version == 'patch' and not multi:
                     raise ValueError('Candidate is missing the multi-column delta path')
-                check_seed(case, row, multi if fusion else fast, fusion)
+                check_seed(case, row, multi if fusion else fast, fusion, version == 'patch')
             counts[version][name] = {key: sum(int(r[key]) for r in group) / len(group)
                                      for key in group[0] if key not in ('scenario', 'seed')}
     return counts

@@ -1,19 +1,21 @@
 package com.example.featuredag.operator.builtin;
 
 import com.example.featuredag.definition.DataType;
+import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.operator.ArgumentRole;
-import com.example.featuredag.operator.OperatorSemantic;
-import com.example.featuredag.operator.SequenceMatchSemantic;
 import com.example.featuredag.operator.BatchOperatorCall;
 import com.example.featuredag.operator.BatchOperatorResult;
 import com.example.featuredag.operator.BatchOperatorResultBuilder;
-import com.example.featuredag.operator.OperatorInputMetadata;
-import com.example.featuredag.operator.OperatorSequence;
-import com.example.featuredag.operator.SequenceList;
-import com.example.featuredag.operator.StringSequence;
-import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.operator.BatchPositionReuse;
 import com.example.featuredag.operator.OperatorInference;
-import com.example.featuredag.operator.RecoverableBatchOperatorKernel;
+import com.example.featuredag.operator.OperatorInputMetadata;
+import com.example.featuredag.operator.OperatorSemantic;
+import com.example.featuredag.operator.OperatorSequence;
+import com.example.featuredag.operator.PositionBatchKernel;
+import com.example.featuredag.operator.PositionBuffer;
+import com.example.featuredag.operator.SequenceList;
+import com.example.featuredag.operator.SequenceMatchSemantic;
+import com.example.featuredag.operator.StringSequence;
 
 import java.util.AbstractList;
 import java.util.Arrays;
@@ -24,7 +26,7 @@ import java.util.Map;
 
 /** 逐位置拼接两个或更多等长序列，可用末尾对象字面量覆盖分隔符。 */
 public final class ZipConcatOperator extends AbstractBuiltinOperator
-        implements RecoverableBatchOperatorKernel {
+        implements PositionBatchKernel {
     public ZipConcatOperator() {
         super("zip_concat", 2, Integer.MAX_VALUE, true, true,
                 Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.ZIP));
@@ -65,13 +67,17 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
     }
 
     @Override
-    public BatchOperatorResult evaluateBatch(BatchOperatorCall call) {
+    public BatchOperatorResult evaluateBatch(BatchOperatorCall call, boolean reuseEnabled) {
         BatchOperatorResultBuilder result = new BatchOperatorResultBuilder(call.rowCount());
+        BatchPositionReuse reuse = BatchPositionReuse.forNative(call, result, reuseEnabled, new ZipRows());
         // 同组、同序列身份、同分隔符的组合只拼接一次，随后按 Batch 原行序复用结果。
-        Map<ZipBatchKey, List<String>> values = new HashMap<ZipBatchKey, List<String>>();
+        Map<ZipBatchKey, List<?>> values = new HashMap<ZipBatchKey, List<?>>();
         // 临时行只在本次同步求值中借用。缓存键和输出都不能保留这个可变数组。
         Object[] rowArguments = new Object[call.arguments().size()];
         List<Object> arguments = Arrays.asList(rowArguments);
+        Object[] normalized = reuse == null ? null : new Object[rowArguments.length + 1];
+        List<Object> all = normalized == null ? null : Arrays.asList(normalized);
+        List<Object> configuredRow = all == null ? null : all.subList(0, rowArguments.length);
         for (int rowIndex = 0; rowIndex < call.rowCount(); rowIndex++) {
             for (int index = 0; index < rowArguments.length; index++) {
                 rowArguments[index] = call.arguments().get(index).valueAt(rowIndex);
@@ -90,18 +96,52 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
                     throw new IllegalArgumentException(
                             "zip_concat requires at least two sequences");
                 }
+                List<Object> row = sequenceCount == rowArguments.length ? all : configuredRow;
+                if (reuse != null && rowArguments[0] instanceof SequenceList<?>) {
+                    System.arraycopy(rowArguments, 0, normalized, 0, sequenceCount);
+                    normalized[sequenceCount] = delimiter;
+                    List<?> projected = reuse.tryAligned(rowIndex, row, sequenceCount);
+                    if (projected != null) {
+                        if (reuse.isProvisional(projected)) {
+                            values.put(new ZipBatchKey(groupIndex, rowArguments, sequenceCount, delimiter), projected);
+                        }
+                        result.addValue(projected);
+                        continue;
+                    }
+                }
                 ZipBatchKey key = new ZipBatchKey(groupIndex, rowArguments, sequenceCount, delimiter);
-                List<String> value = values.get(key);
-                if (value == null) {
+                List<?> value = values.get(key);
+                boolean cached = value != null;
+                if (!cached) {
                     value = zipSequences(arguments, sequenceCount, delimiter);
                     values.put(key, value);
                 }
+                if (reuse != null) reuse.recordNativeRow(rowIndex, row, sequenceCount, value, cached);
                 result.addValue(value);
             } catch (RuntimeException error) {
                 result.addFailure(error);
             }
         }
-        return result.build();
+        return BatchPositionReuse.finish(result, reuse);
+    }
+
+    /** 列顺序、各列底表和分隔符均参与绑定。每行各列的完整下标已由复用器核对。 */
+    private final class ZipRows implements BatchPositionReuse.Rows {
+        @Override public Object evaluate(List<Object> row) {
+            int count = row.size() - 1;
+            return zipSequences(row, count, (String) row.get(count));
+        }
+
+        @Override public PositionBuffer bindPositions(int size, int port, List<Object> row) {
+            int count = row.size() - 1;
+            String delimiter = (String) row.get(count);
+            if (count == 2) {
+                return PositionBuffer.strings(size, (args, i) ->
+                        joinPairAt((List<?>) args.get(0), (List<?>) args.get(1), delimiter, i));
+            }
+            StringBuilder joined = buffer(count, delimiter);
+            return PositionBuffer.strings(size, (args, i) -> joinAt(args, count, delimiter, joined, i));
+        }
     }
 
     // 内部切片的 elementAt 委托给 get，外部同时实现两种协议时仍优先使用 elementAt。
@@ -148,35 +188,49 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
             }
         }
         if (size == 0) return Collections.emptyList();
-        // 数值文本和分隔符合计估容；大列数或长分隔符不应触发过大的首次数组分配。
-        long estimatedLength = 20L * sequenceCount + (long) (sequenceCount - 1) * delimiter.length();
-        StringBuilder joined = new StringBuilder((int) Math.min(256L, estimatedLength));
-        // StringSequence 在构造期间同步生成独立字符串，不保留切片、参数或临时缓冲。
-        return new StringSequence(size, row -> {
-            joined.setLength(0);
-            for (int column = 0; column < columns.length; column++) {
-                if (column > 0) joined.append(delimiter);
-                List<?> source = columns[column];
-                if (source instanceof DoubleSequence) {
-                    appendDouble(joined, ((DoubleSequence) source).doubleAt(row));
-                    continue;
-                }
-                if (source instanceof NumericSequences.Longs) {
-                    joined.append(((NumericSequences.Longs) source).longAt(row));
-                    continue;
-                }
-                Object value = source.get(row);
-                // 短宽 Double 序列实测走 JDK 的 toString 格式化后再追加更省时。
-                if (value instanceof Double) joined.append(value.toString());
-                else if (value instanceof Long) joined.append(((Long) value).longValue());
-                else if (value instanceof Integer) joined.append(((Integer) value).intValue());
-                else if (value instanceof Float) joined.append(value.toString());
-                else if (value instanceof Map<?, ?>) {
-                    throw eventElement(column, row);
-                } else joined.append(value);
+        StringBuilder joined = buffer(sequenceCount, delimiter);
+        List<List<?>> inputs = Arrays.asList(columns);
+        // 构造期间同步逐项生成字符串，不保留输入、回调或缓冲。
+        return new StringSequence(size, row -> joinAt(inputs, sequenceCount, delimiter, joined, row));
+    }
+
+    private static StringBuilder buffer(int count, String delimiter) {
+        long estimate = 20L * count + (long) (count - 1) * delimiter.length();
+        return new StringBuilder((int) Math.min(256L, estimate));
+    }
+
+    private String joinAt(List<?> columns, int count, String delimiter, StringBuilder joined, int row) {
+        joined.setLength(0);
+        for (int column = 0; column < count; column++) {
+            if (column > 0) joined.append(delimiter);
+            List<?> source = (List<?>) columns.get(column);
+            if (source instanceof DoubleSequence) {
+                appendDouble(joined, ((DoubleSequence) source).doubleAt(row));
+                continue;
             }
-            return joined.toString();
-        });
+            if (source instanceof NumericSequences.Longs) {
+                joined.append(((NumericSequences.Longs) source).longAt(row));
+                continue;
+            }
+            if (SequenceList.hasLongs(source)) {
+                joined.append(SequenceList.longAt(source, row));
+                continue;
+            }
+            if (SequenceList.hasDoubles(source)) {
+                appendDouble(joined, SequenceList.doubleAt(source, row));
+                continue;
+            }
+            Object value = source.get(row);
+            // 短宽 Double 序列实测走 JDK 的 toString 格式化后再追加更省时。
+            if (value instanceof Double) joined.append(value.toString());
+            else if (value instanceof Long) joined.append(((Long) value).longValue());
+            else if (value instanceof Integer) joined.append(((Integer) value).intValue());
+            else if (value instanceof Float) joined.append(value.toString());
+            else if (value instanceof Map<?, ?>) {
+                throw eventElement(column, row);
+            } else joined.append(value);
+        }
+        return joined.toString();
     }
 
     // 两列是嵌套 zip 的常用形态，固定参数拼接可跳过列数组、内层循环及缓冲区拷贝。
@@ -205,19 +259,27 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
                 return joinDouble(String.valueOf(a), delimiter, numbers.doubleAt(row));
             });
         }
-        return new StringSequence(size, row -> {
-            Object a = left.get(row);
-            if (a instanceof Map<?, ?>) throw eventElement(0, row);
-            Object b = right.get(row);
-            if (b instanceof Map<?, ?>) throw eventElement(1, row);
-            if (a instanceof Long && b instanceof Long) {
-                return ((Long) a).longValue() + delimiter + ((Long) b).longValue();
-            }
-            if (a instanceof String && b instanceof Double) {
-                return joinDouble((String) a, delimiter, ((Double) b).doubleValue());
-            }
-            return String.valueOf(a) + delimiter + String.valueOf(b);
-        });
+        return new StringSequence(size, row -> joinPairAt(left, right, delimiter, row));
+    }
+
+    private String joinPairAt(List<?> left, List<?> right, String delimiter, int row) {
+        Object a = left.get(row);
+        if (a instanceof Map<?, ?>) throw eventElement(0, row);
+        if (SequenceList.hasLongs(right)) {
+            return String.valueOf(a) + delimiter + SequenceList.longAt(right, row);
+        }
+        if (SequenceList.hasDoubles(right)) {
+            return joinDouble(String.valueOf(a), delimiter, SequenceList.doubleAt(right, row));
+        }
+        Object b = right.get(row);
+        if (b instanceof Map<?, ?>) throw eventElement(1, row);
+        if (a instanceof Long && b instanceof Long) {
+            return ((Long) a).longValue() + delimiter + ((Long) b).longValue();
+        }
+        if (a instanceof String && b instanceof Double) {
+            return joinDouble((String) a, delimiter, ((Double) b).doubleValue());
+        }
+        return String.valueOf(a) + delimiter + String.valueOf(b);
     }
 
     private static String joinDouble(String prefix, String delimiter, double value) {

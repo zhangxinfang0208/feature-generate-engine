@@ -9,11 +9,13 @@ import com.example.featuredag.runtime.OperatorInvocationKind;
 import com.example.featuredag.runtime.RuntimeTracePrinter;
 import org.junit.Test;
 
+import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.RandomAccess;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.*;
@@ -117,6 +119,47 @@ public class PositionReuseReviewTest {
         assertEquals("时间基准交替时也要复用整行", before, deltaComputations(true, true));
     }
 
+    private static final class History extends AbstractList<String> implements RandomAccess {
+        int reads;
+        @Override public int size() { return 1000; }
+        @Override public String get(int i) { reads++; return "a" + i; }
+    }
+
+    private static int zipReads(boolean enabled) {
+        String json = model(source("xs", "USER", "STRING", "SEQUENCE")
+                + source("ys", "USER", "STRING", "SEQUENCE")
+                + source("idx", "USER", "INT", "SEQUENCE")
+                + source("cfg", "ITEM", "OBJECT", "SCALAR"), "STRING",
+                "zip_concat(slice_by_indices(xs,idx),slice_by_indices(ys,idx),cfg)");
+        AtomicReference<ExecutionDiagnostics> diag = new AtomicReference<ExecutionDiagnostics>();
+        FeatureDagEngine engine = FeatureDagEngine.init(json, options(enabled).runtimeObserver(diag::set).build());
+        History history = new History();
+        Map<String, List<?>> shared = new LinkedHashMap<String, List<?>>();
+        shared.put("xs", history);
+        shared.put("ys", Collections.nCopies(1000, "v"));
+        shared.put("idx", first(50));
+        List<Map<String, String>> configs = new ArrayList<Map<String, String>>();
+        for (int i = 0; i < ROWS; i++) {
+            configs.add(Collections.singletonMap("delimiter", i < 2 ? "|" : "#"));
+        }
+        List<?> out = run(engine, shared, Collections.<String, List<?>>singletonMap("cfg", configs));
+        for (int i = 0; i < ROWS; i++) {
+            List<?> row = (List<?>) out.get(i);
+            assertEquals(50, row.size());
+            for (int j = 0; j < 50; j++) {
+                assertEquals("a" + j + (i < 2 ? "|" : "#") + "v", row.get(j));
+            }
+        }
+        if (enabled) checkNativeCounts(diag.get(), 5000, history.reads);
+        return history.reads;
+    }
+
+    @Test public void zipKeepsWholeRowCacheWhenDelimiterChanges() {
+        int before = zipReads(false);
+        assertEquals(100, before);
+        assertEquals("同一对切片仅有两个分隔符", before, zipReads(true));
+    }
+
     private static void checkNativeCounts(ExecutionDiagnostics diag, int visited, int computed) {
         int matched = 0;
         for (NodeExecutionSnapshot node : diag.nodes()) {
@@ -145,6 +188,58 @@ public class PositionReuseReviewTest {
         }
         assertEquals(50 * 9 + 21, meter.count);
         checkNativeCounts(diag.get(), 50 * 9 + 50 * 21, meter.count);
+    }
+
+    @Test public void sparseAndDenseMatchesKeepValuesAndOnlyBuildUsefulTables() {
+        String indices = "find_indices(tags,key)";
+        String delta = "calc_delta_seq(slice_by_indices(xs," + indices + "),6000)";
+        String json = model(source("xs", "USER", "DOUBLE", "SEQUENCE")
+                + source("ids", "USER", "STRING", "SEQUENCE")
+                + source("tags", "USER", "STRING", "SEQUENCE")
+                + source("key", "ITEM", "STRING", "SCALAR"), "STRING",
+                "zip_concat(slice_by_indices(ids," + indices + "),to_bigint(log_base(add("
+                        + delta + ",1),2,10000)))");
+        AtomicReference<ExecutionDiagnostics> diag = new AtomicReference<ExecutionDiagnostics>();
+        FeatureDagEngine engine = FeatureDagEngine.init(json, options(true).runtimeObserver(diag::set).build());
+        for (int length : new int[]{1000, 4096}) {
+            int width = length / ROWS + 1;
+            Map<String, List<?>> shared = new LinkedHashMap<String, List<?>>();
+            List<String> tags = new ArrayList<String>();
+            List<String> ids = new ArrayList<String>();
+            List<String> expected = new ArrayList<String>();
+            for (int i = 0; i < length; i++) {
+                tags.add(i < width ? "hit" : "other");
+                ids.add("id" + i);
+                if (i < width) expected.add("id" + i + "#12");
+            }
+            shared.put("xs", Collections.nCopies(length, 1.0));
+            shared.put("tags", tags);
+            shared.put("ids", ids);
+            for (int active : new int[]{2, ROWS}) {
+                List<String> keys = new ArrayList<String>();
+                for (int i = 0; i < ROWS; i++) keys.add(i < active ? "hit" : "absent");
+                List<?> out = run(engine, shared, Collections.<String, List<?>>singletonMap("key", keys));
+                for (int i = 0; i < ROWS; i++) {
+                    assertEquals(i < active ? expected : Collections.emptyList(), out.get(i));
+                }
+                assertEquals(0, diag.get().fusedPhysicalNodeCount());
+                CacheStats tables = diag.get().cacheStats().get(CacheKind.STANDALONE_POSITION);
+                if (active == ROWS) {
+                    assertNotNull(tables);
+                    assertEquals(5, tables.puts());
+                } else {
+                    assertNull(tables);
+                }
+                int tracked = 0;
+                for (NodeExecutionSnapshot node : diag.get().nodes()) {
+                    if (node.inputCount() == 0) continue;
+                    assertEquals(active * width, node.inputCount());
+                    if (active == ROWS) assertEquals(width, node.uniqueInputCount());
+                    tracked++;
+                }
+                assertEquals(5, tracked);
+            }
+        }
     }
 
     @Test public void traceReportsNativePositionReuse() {

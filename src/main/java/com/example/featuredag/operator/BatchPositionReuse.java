@@ -45,6 +45,24 @@ public final class BatchPositionReuse {
     }
 
     private static final int MAX_LENGTH = 4096;
+    // 交替标签的相邻切片可能完全不相交。最多观察 8 个成功行，只保留引用，避免随候选数增长。
+    private static final int MAX_PROBE_ROWS = 8;
+    private static final class Probe {
+        final int row;
+        final SequenceList.Selection<?> input;
+        final List<?> result;
+        final Probe previous;
+        final int count;
+
+        Probe(int row, SequenceList.Selection<?> input, List<?> result, Probe previous) {
+            this.row = row;
+            this.input = input;
+            this.result = result;
+            this.previous = previous;
+            this.count = previous == null ? 1 : previous.count + 1;
+        }
+    }
+
     // 64 个位置以内用一个 long 表示已计算位置，可直接处理首行内的重复下标。
     private static final int SMALL_LENGTH = Long.SIZE;
     private final Rows operator;
@@ -55,11 +73,10 @@ public final class BatchPositionReuse {
     private Table table;
     private boolean confirmed;
     private Object[] pendingArgs;
-    private SequenceList.Selection<?> pending;
-    private List<?> pendingResult;
+    private Probe pending;
+    private boolean appendProbe;
     private int pendingPort;
     private int pendingColumns;
-    private int pendingRow;
     private long[] seen;
     private long directVisits;
     private long rowHits;
@@ -138,9 +155,8 @@ public final class BatchPositionReuse {
         pendingArgs = binding(pendingArgs, args, port, columns);
         pendingPort = port;
         pendingColumns = columns;
-        pendingRow = row;
-        pending = (SequenceList.Selection<?>) args.get(port);
-        pendingResult = result;
+        pending = new Probe(row, (SequenceList.Selection<?>) args.get(port), result,
+                appendProbe ? pending : null);
     }
 
     private List<?> tryProject(int row, List<Object> args, int port, int columns) {
@@ -167,7 +183,7 @@ public final class BatchPositionReuse {
         int length = input.base().size();
         if (length > MAX_LENGTH) return null;
         boolean matches = pending != null && pendingPort == port && pendingColumns == columns
-                && pending.base() == input.base() && sameParameters(pendingArgs, args, port, columns);
+                && pending.input.base() == input.base() && sameParameters(pendingArgs, args, port, columns);
         // 每组最多做一次切片长度检查。低密度时只复用完全相同的成功切片。
         if (sparse && length > SMALL_LENGTH) {
             return matches ? repeatPending(input) : null;
@@ -178,7 +194,14 @@ public final class BatchPositionReuse {
                 return repeatPending(input);
             }
             Table promoted = new Table(port, input.base(), args, columns);
-            output.projectPrevious(pendingRow, promoted.seed(pending, pendingResult));
+            // 仅成功、同绑定、位置互不相交的行进入探测链。迁移旧结果，不重新读取输入。
+            for (Probe probe = pending; probe != null; probe = probe.previous) {
+                SequenceList<?> projection = promoted.seed(probe.input, probe.result);
+                output.projectPrevious(probe.row, projection);
+                if (pending.count > 1 && projection instanceof SequenceList.StringProjection) {
+                    promoted.keepSeed((SequenceList.StringProjection) projection, probe.count, pending.count);
+                }
+            }
             table = promoted;
             tables++;
             confirmed = true;
@@ -197,20 +220,26 @@ public final class BatchPositionReuse {
             return table.project(input, args);
         }
         // 行号限定后续反馈，失败后下一行不会意外复用本行参数。
+        appendProbe = matches && length > SMALL_LENGTH && pending.count < MAX_PROBE_ROWS;
         probeRow = row;
         return null;
     }
 
     private List<?> repeatPending(SequenceList.Selection<?> input) {
-        if (!pending.sameIndices(input)) return null;
-        directVisits += input.size();
-        rowHits += input.size();
-        return pendingResult;
+        // 同一绑定的探测行最多 8 个。稀疏路径只接受完整下标一致的结果。
+        for (Probe probe = pending; probe != null; probe = probe.previous) {
+            if (probe.input.sameIndices(input)) {
+                directVisits += input.size();
+                rowHits += input.size();
+                return probe.result;
+            }
+        }
+        return null;
     }
 
     // 只读取已生成的同源切片长度，累计超过底表长度即可停止。绑定和对齐仍需逐行检查。
     private boolean worthTable(int row, int port, SequenceList.Selection<?> input, int length) {
-        long visits = (long) pending.size() + input.size();
+        long visits = (long) pending.input.size() + input.size();
         BatchColumn column = inputs.get(port);
         for (int i = row + 1; visits <= length && i < layout.rowCount()
                 && layout.groupIndexAt(i) == group; i++) {
@@ -222,17 +251,17 @@ public final class BatchPositionReuse {
     private void forgetPending() {
         pending = null;
         pendingArgs = null;
-        pendingResult = null;
     }
 
     private boolean overlaps(SequenceList.Selection<?> input, int length) {
-        if (pending.baseIndex(0) == input.baseIndex(0)) return true;
+        if (pending.input.baseIndex(0) == input.baseIndex(0)) return true;
         // 只查已校验的原位置，不读取底表。最多 4096 位，跨行复用临时位图。
         int words = (length + 63) >>> 6;
         if (seen == null || seen.length < words) seen = new long[words];
-        else Arrays.fill(seen, 0, words, 0L);
-        for (int i = 0; i < pending.size(); i++) {
-            int pos = pending.baseIndex(i);
+        // 前一轮已经写入了更早探测行的位置。换绑定或达到探测上限后从头标记。
+        else if (pending.previous == null) Arrays.fill(seen, 0, words, 0L);
+        for (int i = 0; i < pending.input.size(); i++) {
+            int pos = pending.input.baseIndex(i);
             seen[pos >>> 6] |= 1L << pos;
         }
         for (int i = 0; i < input.size(); i++) {
@@ -299,6 +328,13 @@ public final class BatchPositionReuse {
         final long[] present;
         SequenceList.Selection<?> last;
         SequenceList<?> lastResult;
+        // 只记建表时已经产出的 ZIP 投影。不持有探测行的输入、原结果或额外的下标副本。
+        SequenceList.StringProjection[] zipSeeds;
+
+        void keepSeed(SequenceList.StringProjection projection, int count, int total) {
+            if (zipSeeds == null) zipSeeds = new SequenceList.StringProjection[total];
+            zipSeeds[count - 1] = projection;
+        }
 
         Table(int port, SequenceList<?> source, List<Object> args, int columns) {
             this.port = port;
@@ -323,6 +359,17 @@ public final class BatchPositionReuse {
                 lookups += input.size();
                 return lastResult;
             }
+            if (zipSeeds != null) {
+                // 进入本表前已核对各列底表、完整对齐关系和分隔符。
+                for (SequenceList.StringProjection projection : zipSeeds) {
+                    if (projection.sameIndices(input)) {
+                        lookups += input.size();
+                        last = input;
+                        lastResult = projection;
+                        return projection;
+                    }
+                }
+            }
             for (int i = 0; i < input.size(); i++) {
                 int pos = input.baseIndex(i);
                 lookups++;
@@ -339,7 +386,7 @@ public final class BatchPositionReuse {
 
         private SequenceList<?> remember(SequenceList.Selection<?> input) {
             last = input;
-            lastResult = input.project(buffer.results);
+            lastResult = buffer.project(input);
             return lastResult;
         }
     }

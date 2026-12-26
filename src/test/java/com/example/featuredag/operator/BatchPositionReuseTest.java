@@ -284,7 +284,7 @@ public class BatchPositionReuseTest {
                 assertEquals(0, stats.lookups());
                 assertEquals(2 * width, stats.visits());
                 assertEquals(stats.visits(), stats.computed() + stats.rowHits());
-                if (first == 0) assertEquals(width, stats.rowHits());
+                assertEquals(width, stats.rowHits());
             }
         }
     }
@@ -424,6 +424,77 @@ public class BatchPositionReuseTest {
         assertEquals(1, result.positionReuseStats().tables());
         assertEquals(90, result.positionReuseStats().computed());
         assertEquals(20, result.positionReuseStats().hits());
+    }
+
+    @Test public void sparseRowsLearnMappingsAfterTheFirstRepeatAtEitherEndOfAGroup() {
+        Object[] data = new Object[1000];
+        for (int i = 0; i < data.length; i++) data[i] = i;
+        History history = new History(data);
+        SequenceList<?> source = SequenceList.borrowed(history);
+        Object[] rows = new Object[400];
+        Arrays.fill(rows, Collections.emptyList());
+        for (int start : new int[]{0, 360}) {
+            for (int i = 0; i < 40; i++) {
+                final int offset = (i == 1 ? 4 : i == 4 ? 1 : i) % 4 * 16;
+                rows[start + i] = source.select(null, 16, j -> offset + j);
+            }
+        }
+        BatchOperatorResult result = batch("min", 200, column(rows), repeat(1000, rows.length));
+        assertFalse(result.hasFailures());
+        assertEquals(128, history.reads);
+        assertEquals(0, result.positionReuseStats().tables());
+        assertEquals(2 * (640 - 64), result.positionReuseStats().rowHits());
+        for (int i = 0; i < rows.length; i++) assertEquals(rows[i], result.values().valueAt(i));
+    }
+
+    @Test public void sparseOverlapLearnsExactOrderButNeverCachesFailuresOrDifferentParameters() {
+        Object[] data = new Object[100];
+        for (int i = 0; i < data.length; i++) data[i] = i;
+        data[99] = Double.NaN;
+        SequenceList<?> source = SequenceList.copyOf(Arrays.asList(data));
+        Object[] rows = new Object[40];
+        Arrays.fill(rows, Collections.emptyList());
+        rows[0] = select(source, 0, 1, 2);
+        rows[1] = select(source, 0, 2, 1);
+        rows[2] = select(source, 0, 2, 1);
+        rows[3] = select(source, 0, 2, 1);
+        rows[4] = select(source, 0, 2, 2);
+        rows[5] = select(source, 0, 2, 2);
+        rows[6] = select(source, 0, 99, 1);
+        rows[7] = select(source, 0, 99, 1);
+        rows[8] = select(source, 0, 2, 1);
+        Object[] caps = new Object[40];
+        Arrays.fill(caps, 10);
+        caps[2] = 0;
+        BatchOperatorResult result = batch("min", 40, column(rows), column(caps));
+        assertEquals(2, result.rowFailures().size());
+        for (int i : new int[]{6, 7}) assertTrue(result.rowFailures().get(i).getMessage().contains("index 1"));
+        assertEquals(Arrays.asList(0, 0, 0), result.values().valueAt(2));
+        assertEquals(Arrays.asList(0, 2, 1), result.values().valueAt(3));
+        assertEquals(Arrays.asList(0, 2, 2), result.values().valueAt(5));
+        assertEquals(Arrays.asList(0, 2, 1), result.values().valueAt(8));
+        assertEquals(9, result.positionReuseStats().rowHits());
+        assertEquals(0, result.positionReuseStats().tables());
+    }
+
+    @Test public void sparseBudgetIncludesProbesAndKeepsEarlierHitsWhenFull() {
+        // 虚拟列无法预估后续访问量。每种映射占 16 项，80 项底表只允许记住前 5 种。
+        SequenceList<?> source = SequenceList.copyOf(Collections.nCopies(80, 5));
+        int[] offsets = {0, 0, 1, 2, 3, 4, 5, 5, 1, 0};
+        BatchColumn input = new BatchColumn() {
+            @Override public int size() { return offsets.length; }
+            @Override public Object valueAt(int row) {
+                return source.select(null, 16, i -> offsets[row] + i);
+            }
+        };
+        BatchOperatorResult result = batch("min", 10, input, repeat(4, 10));
+        assertFalse(result.hasFailures());
+        assertEquals(0, result.positionReuseStats().tables());
+        assertEquals(3 * 16, result.positionReuseStats().rowHits());
+        assertEquals(7 * 16, result.positionReuseStats().computed());
+        for (int i = 0; i < offsets.length; i++) {
+            assertEquals(Collections.nCopies(16, 4), result.values().valueAt(i));
+        }
     }
 
     @Test public void sparseRotationChecksCompleteIndicesAcrossManyProbes() {

@@ -117,13 +117,32 @@ Single 与 Native Batch Kernel 可以直接消费 operator 层的 `OperatorSeque
 - 逐行适配器遇到普通列表、空切片和多序列时沿用 Single。失败位置不写表，下一行按自身切片内下标报错。
   缺失传播和 `dft` 仍由运行时处理。
 
+#### 原生节点如何延续下标
+
+`calc_delta_seq → add → log_base → to_bigint` 可以连续传递 `SequenceList.Selection`。
+每层产出新的结果底表，沿用输入的不可变下标。下游按直接输入的底表身份绑定，
+所以两个不同的时间基准或分桶配置不会混用结果。已计算标记和绑定只由本次 Batch 持有，
+只读投影不持有计算回调。建表时搬运本轮已记录的所有成功结果，不再执行公式。
+
+- `calc_delta_seq` 先按 Native 路径校验时间基准和配置，再用基准的双精度值和解析后的选项绑定。
+  整行缓存和位置表都按 `direction`、`divisor`、`need_ceil` 的解析值比较配置。
+  例如同组候选按 A、A、B、A 使用两种除数，最后一行仍能命中已确认的 A 表，即使传入了新的配置对象。
+  `add` 的 double 列与小整数标量广播、固定底数的 `log_base` 以及 `to_bigint` 可在原语数组上读写。
+  其余允许复用但类型不固定的逐元素算子仍可使用对象数组。
+- 只要一个节点走普通列表回退，下游就不能假设仍有下标。不会根据值相等反推位置。
+  位置表只计算实际访问的元素，完整保留尾部校验和输出截断规则。
+
+用同组的三行 `[0,1,3]`、`[0,2,3]`、`[0,1,2,3]` 访问长度为 5 的历史。
+每层共访问 10 项，计算 4 项，未访问的位置 4 即使非法也不读取。示例与参数隔离测试见
+[ContinuousPositionReuseTest](../../src/test/java/com/example/featuredag/operator/ContinuousPositionReuseTest.java)。
+
 #### 如何验证位置复用
 
 直接调用算子时，`BatchOperatorResult` 保留 `values` 和 `rowFailures` 两个 record 组件，
 已有的双组件解构仍可使用。通过 `positionReuseStats()` 读取内置结果列附带的统计，未收集时返回 `null`。
 
 在 `RuntimeObserver` 的节点快照中查看 `inputCount()` 和 `uniqueInputCount()`，分别对应访问位置数和实际计算数。
-两者之差为省去的计算数。开启位置复用时，统计覆盖已接入的逐行适配器，
+两者之差为省去的计算数。开启位置复用时，统计覆盖已接入的原生 Batch 和逐行适配器，
 包括探测、普通列表和回退路径成功返回的序列元素。表内失败计至出错位置。
 普通路径抛错时没有逐元素进度，该失败行不计入两项。
 `CacheKind.STANDALONE_POSITION` 的 `puts` 为建表次数，`lookups`、`hits`、`misses` 只覆盖位置表查询。
@@ -131,17 +150,24 @@ Single 与 Native Batch Kernel 可以直接消费 operator 层的 `OperatorSeque
 
 调试追踪会打印 `standalonePositions`、`standaloneComputed`、`standaloneTables` 和 `standaloneRowHits`。
 最后一项表示未经位置表而整行复用所节省的**元素数**。位置表内复用完整投影仍按行宽计入位置命中。
+两者不会重复计数。例如两个时间基准交替使用同一份 50 项切片，100 行共访问 5000 项，
+原生缓存只需计算两行共 100 项，整行复用节省 4900 项，即使没有建表也会记录。
+
 例如，100 行各访问相同的 50 个位置，历史长度为 1000。若首行的阈值与后 99 行不同，
 会访问 5000 个位置，计算 100 个，命中 4900 个，建表一次。调换特殊行到末尾时计数相同。
 
 验证见 [BatchPositionReuseTest](../../src/test/java/com/example/featuredag/operator/BatchPositionReuseTest.java)、
-[StandalonePositionReuseTest](../../src/test/java/com/example/featuredag/api/StandalonePositionReuseTest.java)。
+[StandalonePositionReuseTest](../../src/test/java/com/example/featuredag/api/StandalonePositionReuseTest.java)
+和 [PositionReuseReviewTest](../../src/test/java/com/example/featuredag/api/PositionReuseReviewTest.java)。
 
 ### 4.2 原生 Batch
 
 `find_indices`、`find_indices_any`、`hit`、`intersection`、`count_distinct`、`zip_concat` 和
 `calc_delta_seq` 在 Kernel 内部按 `(group, sequence, 参数)` 身份键缓存。其中 `calc_delta_seq` 的参数键
 覆盖 `base`、`direction`、`divisor` 和 `need_ceil`。`zip_concat` 的键按顺序包含各列身份和分隔符。
+`calc_delta_seq` 在位置表未命中时仍走原生整行缓存，包括首次探测和已有位置表但参数不同的行。
+只有成功行能成为后续建表的输入。
+
 `find_indices_any`、`hit` 和 `intersection` 在同组连续至少 4 行引用同一个长度至少为 32 的序列时，可以建一次索引。短序列和独立行走扫描路径。每个 Batch 调用仅保留各输入列当前一段的索引，切换组或序列引用时丢弃。不同视图即使共享底层块也分别处理。
 
 前两个算子按源序列的逻辑位置建立索引。每行先清空位图，再合并目标命中的位置，从低到高输出，保留重复事件。`intersection` 记录归一化键首次出现的位置，详见 [交集规则](intersection.md)。三者都逐行捕获求值异常，后续行继续执行。参见 [性能数据与复测方法](../performance/shared-sequence-batch.md)。

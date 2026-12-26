@@ -121,7 +121,7 @@ export failure。应把 `AsyncObserverStats.dropped`、`pending` 和 `exportFail
 
 `REQUEST` 的逻辑去重和物理 slot 复用不会产生缓存查找。节点快照中 `inputCount() - uniqueInputCount()`
 在索引计数节点表示省去的候选 key 求值次数，在逐元素节点表示省去的元素计算次数。
-逐行适配器的追踪可以打印位置统计。对于已记录独立位置统计的节点，
+原生 Batch 和逐行适配器的追踪都打印位置统计。对于已记录独立位置统计的节点，
 `standalonePositions - standaloneComputed` 等于位置表的 `hits` 加上 `standaloneRowHits`。
 后者按节省的元素数累计无需查位置表的整行复用。仅命中整行时，`cacheHit` 为 true，
 来源为 `BATCH_ROW`，没有位置表也可命中整行。

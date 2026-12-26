@@ -164,6 +164,19 @@ public abstract class SequenceList<E> extends AbstractList<E> implements RandomA
         return ((LongBase) slice.source).values[slice.indices[index]];
     }
 
+    /** 由同一绑定内的切片构造。只比较不可变下标，不能触发 List 对历史元素的读取。 */
+    static final class IndexKey {
+        private final int[] indices;
+
+        private IndexKey(int[] indices) { this.indices = indices; }
+
+        @Override public int hashCode() { return Arrays.hashCode(indices); }
+
+        @Override public boolean equals(Object other) {
+            return other instanceof IndexKey && Arrays.equals(indices, ((IndexKey) other).indices);
+        }
+    }
+
     /** 多次切片只保留一层逻辑下标到原始底表的映射。 */
     static final class Selection<T> extends SequenceList<T> implements OperatorSequence {
         private final SequenceList<T> source;
@@ -183,6 +196,8 @@ public abstract class SequenceList<E> extends AbstractList<E> implements RandomA
         boolean sameIndices(Selection<?> other) {
             return Arrays.equals(indices, other.indices);
         }
+
+        IndexKey indexKey() { return new IndexKey(indices); }
 
         @Override SequenceList<T> base() { return source; }
         @Override int baseIndex(int index) { return indices[index]; }

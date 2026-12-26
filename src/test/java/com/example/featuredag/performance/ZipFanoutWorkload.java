@@ -31,6 +31,7 @@ public final class ZipFanoutWorkload implements Supplier<Object> {
     private final int distinct;
     private final boolean missing;
     private final boolean ceil;
+    private final boolean grouped;
     private int cursor;
 
     /** -1 selects a balanced 0/1/16/64 mix. Missing rows omit the key entirely. */
@@ -41,6 +42,19 @@ public final class ZipFanoutWorkload implements Supplier<Object> {
 
     public ZipFanoutWorkload(int hits, int outputs, int distinct, boolean missing, boolean ceil,
                              boolean fusion) throws Exception {
+        this(hits, outputs, distinct, missing, ceil, fusion, false);
+    }
+
+    /** Timed and diagnostic JVMs must construct exactly the same input order. */
+    public static ZipFanoutWorkload fromRow(String[] row) throws Exception {
+        return new ZipFanoutWorkload(Integer.parseInt(row[1]), Integer.parseInt(row[2]),
+                Integer.parseInt(row[3]), "1".equals(row[4]), "1".equals(row[5]),
+                Boolean.getBoolean("zip.fusion"), row.length > 10 && "1".equals(row[10]));
+    }
+
+    private ZipFanoutWorkload(int hits, int outputs, int distinct, boolean missing, boolean ceil,
+                              boolean fusion, boolean grouped) throws Exception {
+        this.grouped = grouped;
         if (hits < -1 || hits > HISTORY || distinct <= 0 || distinct > outputs) {
             throw new IllegalArgumentException("Bad hit count or fanout");
         }
@@ -146,6 +160,10 @@ public final class ZipFanoutWorkload implements Supplier<Object> {
                 item.put("item_tag", Collections.singletonList(Integer.toString(key)));
             }
             items.add(item);
+        }
+        if (grouped) {
+            // Only permute the rows. Match counts, missing cells and per-key frequencies stay fixed.
+            items.sort(java.util.Comparator.comparing(item -> String.valueOf(item.get("item_tag"))));
         }
         return OnlineGenerateRequest.borrowed("zip-" + seed, shared, items);
     }

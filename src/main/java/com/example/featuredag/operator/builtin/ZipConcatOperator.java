@@ -71,7 +71,7 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
         BatchOperatorResultBuilder result = new BatchOperatorResultBuilder(call.rowCount());
         BatchPositionReuse reuse = BatchPositionReuse.forNative(call, result, reuseEnabled, new ZipRows());
         // 同组、同序列身份、同分隔符的组合只拼接一次，随后按 Batch 原行序复用结果。
-        Map<ZipBatchKey, List<String>> values = new HashMap<ZipBatchKey, List<String>>();
+        Map<ZipBatchKey, List<?>> values = new HashMap<ZipBatchKey, List<?>>();
         // 临时行只在本次同步求值中借用。缓存键和输出都不能保留这个可变数组。
         Object[] rowArguments = new Object[call.arguments().size()];
         List<Object> arguments = Arrays.asList(rowArguments);
@@ -100,14 +100,17 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
                 if (reuse != null && rowArguments[0] instanceof SequenceList<?>) {
                     System.arraycopy(rowArguments, 0, normalized, 0, sequenceCount);
                     normalized[sequenceCount] = delimiter;
-                    Object projected = reuse.tryAligned(rowIndex, row, sequenceCount);
+                    List<?> projected = reuse.tryAligned(rowIndex, row, sequenceCount);
                     if (projected != null) {
+                        if (reuse.isProvisional(projected)) {
+                            values.put(new ZipBatchKey(groupIndex, rowArguments, sequenceCount, delimiter), projected);
+                        }
                         result.addValue(projected);
                         continue;
                     }
                 }
                 ZipBatchKey key = new ZipBatchKey(groupIndex, rowArguments, sequenceCount, delimiter);
-                List<String> value = values.get(key);
+                List<?> value = values.get(key);
                 boolean cached = value != null;
                 if (!cached) {
                     value = zipSequences(arguments, sequenceCount, delimiter);
@@ -133,11 +136,11 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
             int count = row.size() - 1;
             String delimiter = (String) row.get(count);
             if (count == 2) {
-                return PositionBuffer.objects(size, (args, i) ->
+                return PositionBuffer.strings(size, (args, i) ->
                         joinPairAt((List<?>) args.get(0), (List<?>) args.get(1), delimiter, i));
             }
             StringBuilder joined = buffer(count, delimiter);
-            return PositionBuffer.objects(size, (args, i) -> joinAt(args, count, delimiter, joined, i));
+            return PositionBuffer.strings(size, (args, i) -> joinAt(args, count, delimiter, joined, i));
         }
     }
 

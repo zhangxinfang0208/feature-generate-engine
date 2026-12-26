@@ -129,8 +129,11 @@ public final class CalculateDeltaSequenceOperator
                     row.set(0, sequence);
                     row.set(1, base);
                     row.set(2, options);
-                    Object projected = reuse.tryAligned(rowIndex, row, 1);
+                    List<?> projected = reuse.tryAligned(rowIndex, row, 1);
                     if (projected != null) {
+                        if (reuse.isProvisional(projected)) {
+                            values.put(new DeltaBatchKey(groupIndex, sequence, base, options), projected);
+                        }
                         result.addValue(projected);
                         continue;
                     }

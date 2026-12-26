@@ -118,9 +118,6 @@ public final class CalculateDeltaSequenceOperator
                     options = cachedOptions;
                 } else {
                     options = DeltaOptions.from(rawOptions);
-                    if (cachedGroup == groupIndex && cachedOptions != null && options.sameAs(cachedOptions)) {
-                        options = cachedOptions;
-                    }
                     cachedConfig = rawOptions;
                     cachedGroup = groupIndex;
                     cachedOptions = options;
@@ -223,7 +220,7 @@ public final class CalculateDeltaSequenceOperator
         }
     }
 
-    static final class DeltaOptions {
+    static final class DeltaOptions implements BatchPositionReuse.ValueParameter {
         private static final DeltaOptions DEFAULTS = new DeltaOptions(
                 DeltaDirection.BASE_MINUS_ELEMENT, 1.0, false);
 
@@ -324,21 +321,18 @@ public final class CalculateDeltaSequenceOperator
             return converted;
         }
 
-        private boolean sameAs(DeltaOptions other) {
+        // 位置表和原生整行缓存共用相同的配置键，切回早先配置时仍能命中。
+        @Override public boolean equals(Object value) {
+            if (this == value) return true;
+            if (!(value instanceof DeltaOptions)) return false;
+            DeltaOptions other = (DeltaOptions) value;
             return direction == other.direction && needCeil == other.needCeil
                     && Double.doubleToLongBits(divisor) == Double.doubleToLongBits(other.divisor);
         }
 
-        private DeltaDirection direction() {
-            return direction;
-        }
-
-        private double divisor() {
-            return divisor;
-        }
-
-        private boolean needCeil() {
-            return needCeil;
+        @Override public int hashCode() {
+            int hash = 31 * direction.hashCode() + Double.hashCode(divisor);
+            return 31 * hash + (needCeil ? 1 : 0);
         }
     }
 
@@ -346,9 +340,7 @@ public final class CalculateDeltaSequenceOperator
         private final int groupIndex;
         private final Object sequence;
         private final long baseBits;
-        private final DeltaDirection direction;
-        private final long divisorBits;
-        private final boolean needCeil;
+        private final DeltaOptions options;
 
         private DeltaBatchKey(
                 int groupIndex,
@@ -359,9 +351,7 @@ public final class CalculateDeltaSequenceOperator
             // 序列按对象身份比较，避免对长序列做深比较，也防止不同视图因内容相同而误复用。
             this.sequence = sequence;
             this.baseBits = Double.doubleToLongBits(base);
-            this.direction = options.direction();
-            this.divisorBits = Double.doubleToLongBits(options.divisor());
-            this.needCeil = options.needCeil();
+            this.options = options;
         }
 
         @Override
@@ -372,18 +362,14 @@ public final class CalculateDeltaSequenceOperator
             return groupIndex == other.groupIndex
                     && sequence == other.sequence
                     && baseBits == other.baseBits
-                    && direction == other.direction
-                    && divisorBits == other.divisorBits
-                    && needCeil == other.needCeil;
+                    && options.equals(other.options);
         }
 
         @Override
         public int hashCode() {
             int hash = 31 * groupIndex + System.identityHashCode(sequence);
             hash = 31 * hash + Long.hashCode(baseBits);
-            hash = 31 * hash + direction.hashCode();
-            hash = 31 * hash + Long.hashCode(divisorBits);
-            return 31 * hash + (needCeil ? 1 : 0);
+            return 31 * hash + options.hashCode();
         }
     }
 }

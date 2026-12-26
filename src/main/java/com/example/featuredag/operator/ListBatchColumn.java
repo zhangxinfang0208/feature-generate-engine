@@ -8,14 +8,15 @@ import java.util.Objects;
 /** 支持 null 元素的不可变对象列。 */
 public final class ListBatchColumn implements BatchColumn {
     private final List<Object> values;
+    private final PositionReuseStats positionReuseStats;
 
     public ListBatchColumn(List<?> values) {
-        Objects.requireNonNull(values, "values");
-        this.values = Collections.unmodifiableList(new ArrayList<>(values));
+        this(new ArrayList<Object>(Objects.requireNonNull(values, "values")), null);
     }
 
-    private ListBatchColumn(List<Object> ownedValues, boolean trusted) {
+    private ListBatchColumn(List<Object> ownedValues, PositionReuseStats stats) {
         this.values = Collections.unmodifiableList(ownedValues);
+        this.positionReuseStats = stats;
     }
 
     /**
@@ -23,7 +24,15 @@ public final class ListBatchColumn implements BatchColumn {
      * 可变引用的独占列表；公开构造器仍保留拷贝语义，对外不可变契约不变。
      */
     public static ListBatchColumn owned(List<Object> values) {
-        return new ListBatchColumn(Objects.requireNonNull(values, "values"), true);
+        return owned(values, null);
+    }
+
+    static ListBatchColumn owned(List<Object> values, PositionReuseStats stats) {
+        return new ListBatchColumn(Objects.requireNonNull(values, "values"), stats);
+    }
+
+    PositionReuseStats positionReuseStats() {
+        return positionReuseStats;
     }
 
     public List<Object> values() {

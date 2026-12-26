@@ -269,8 +269,11 @@ slot 自然复用，不产生真实缓存 lookup，因此不计入 `RuntimeCache
 ### 7.2 候选批内复用
 
 原生 Batch 可以按输入对象身份复用。接入位置复用的原生内核实现 `PositionBatchKernel`，
-由注册表传递开关，在一次调用内创建 `BatchPositionReuse`。将已校验的序列端口排在前面，
+只有开启开关且内核声明确定、无副作用并支持序列视图时，注册表才向原生内核传入 `reuseEnabled=true`。
+在一次调用内创建 `BatchPositionReuse`，将已校验的序列端口排在前面，
 稳定参数放在后面。实现 `BatchPositionReuse.Rows` 提供整行回退和 `bindPositions`。
+原生内核可用实现 `BatchPositionReuse.ValueParameter` 的不可变配置键按值匹配。
+`equals` 和 `hashCode` 须覆盖全部影响结果的配置。原始配置 Map 和普通列表仍按引用匹配。
 按位置计算必须读取回调传入的当前行，不能捕获首行或复用的参数数组。
 `tryAligned` 返回 null 时仍由原生内核执行原有逻辑。逐行适配器中，支持借用参数和视图的纯逐元素算子可显式实现
 `PositionReusableOperator`，在同一节点内按历史位置复用成功结果。扩展需要保证普通列表结果可稳定按下标读取，

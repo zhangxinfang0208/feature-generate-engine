@@ -7,6 +7,9 @@ import java.util.Map;
 
 /** 只属于一个节点的一次 Batch 调用。仅持有当前组的候选绑定和位置表。 */
 public final class BatchPositionReuse {
+    /** 原生内核显式声明的不可变参数键。equals 必须覆盖所有影响结果的配置。 */
+    public interface ValueParameter {}
+
     /** 单行路径和位置路径必须等价。仅允许确定、无副作用且与逻辑下标无关的计算。 */
     public interface Rows {
         Object evaluate(List<Object> row);
@@ -93,11 +96,14 @@ public final class BatchPositionReuse {
     private long misses;
     private int tables;
 
+    static boolean supportsReuse(OperatorDefinition operator) {
+        return operator.deterministic() && operator.sideEffectFree() && operator.supportsSequenceView();
+    }
+
     static PositionReusableOperator eligible(SingleOperatorKernel kernel) {
         if (!(kernel instanceof PositionReusableOperator)) return null;
         PositionReusableOperator op = (PositionReusableOperator) kernel;
-        return op.granularity() == ComputationGranularity.ELEMENT_WISE
-                && op.deterministic() && op.sideEffectFree() && op.supportsSequenceView() ? op : null;
+        return op.granularity() == ComputationGranularity.ELEMENT_WISE && supportsReuse(op) ? op : null;
     }
 
     // 标量和普通列表无需分配位置表上下文或查询分组。
@@ -331,7 +337,7 @@ public final class BatchPositionReuse {
                 continue;
             }
             if (a == b) continue;
-            if (columns > 0 && a instanceof String && a.equals(b)) continue;
+            if (columns > 0 && (a instanceof String || a instanceof ValueParameter) && a.equals(b)) continue;
             // 只有不可变的同类型装箱数值可按值匹配。保留有符号零及 NaN 的原始位。
             if (a instanceof Double && b instanceof Double) {
                 if (Double.doubleToRawLongBits((Double) a) != Double.doubleToRawLongBits((Double) b)) return false;

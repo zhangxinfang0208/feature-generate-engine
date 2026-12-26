@@ -125,6 +125,8 @@ Single 与 Native Batch Kernel 可以直接消费 operator 层的 `OperatorSeque
 只读投影不持有计算回调。建表时搬运本轮已记录的所有成功结果，不再执行公式。
 
 - `calc_delta_seq` 先按 Native 路径校验时间基准和配置，再用基准的双精度值和解析后的选项绑定。
+  整行缓存和位置表都按 `direction`、`divisor`、`need_ceil` 的解析值比较配置。
+  例如同组候选按 A、A、B、A 使用两种除数，最后一行仍能命中已确认的 A 表，即使传入了新的配置对象。
   `add` 的 double 列与小整数标量广播、固定底数的 `log_base` 以及 `to_bigint` 可在原语数组上读写。
   其余允许复用但类型不固定的逐元素算子仍可使用对象数组。
 - `zip_concat` 逐行核对各列的完整下标，包括重复与顺序。每列底表按端口匹配，分隔符按文本匹配。
@@ -141,6 +143,9 @@ Single 与 Native Batch Kernel 可以直接消费 operator 层的 `OperatorSeque
 [ContinuousPositionReuseTest](../../src/test/java/com/example/featuredag/operator/ContinuousPositionReuseTest.java)。
 
 #### 如何验证位置复用
+
+直接调用算子时，`BatchOperatorResult` 保留 `values` 和 `rowFailures` 两个 record 组件，
+已有的双组件解构仍可使用。通过 `positionReuseStats()` 读取内置结果列附带的统计，未收集时返回 `null`。
 
 在 `RuntimeObserver` 的节点快照中查看 `inputCount()` 和 `uniqueInputCount()`，分别对应访问位置数和实际计算数。
 两者之差为省去的计算数。开启位置复用时，统计覆盖已接入的原生 Batch 和逐行适配器，

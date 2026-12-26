@@ -55,8 +55,8 @@ public final class BatchOperatorResultBuilder {
             throw new IllegalStateException(
                     "Batch result has " + values.size() + " rows, expected " + expectedRows);
         }
-        return new BatchOperatorResult(ListBatchColumn.owned(values),
-                rowFailures == null ? Collections.<Integer, RuntimeException>emptyMap() : rowFailures, stats);
+        return new BatchOperatorResult(ListBatchColumn.owned(values, stats),
+                rowFailures == null ? Collections.<Integer, RuntimeException>emptyMap() : rowFailures);
     }
 
     private void requireRemainingRow() {

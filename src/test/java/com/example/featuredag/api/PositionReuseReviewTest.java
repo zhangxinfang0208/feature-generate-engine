@@ -78,6 +78,40 @@ public class PositionReuseReviewTest {
         @Override public String toString() { return "1"; }
     }
 
+    @Test public void returningToEquivalentDeltaOptionsReusesShortDenseAndSparseResults() {
+        String json = model(source("xs", "USER", "DOUBLE", "SEQUENCE")
+                + source("idx", "ITEM", "INT", "SEQUENCE")
+                + source("cfg", "ITEM", "OBJECT", "SCALAR"), "DOUBLE",
+                "calc_delta_seq(slice_by_indices(xs,idx),10,cfg)");
+        AtomicReference<ExecutionDiagnostics> diag = new AtomicReference<ExecutionDiagnostics>();
+        FeatureDagEngine engine = FeatureDagEngine.init(json, options(true).runtimeObserver(diag::set).build());
+        for (int length : new int[]{32, 365, 1000}) {
+            int active = length == 1000 ? 40 : ROWS;
+            Meter meter = new Meter();
+            List<List<Integer>> indices = new ArrayList<List<Integer>>();
+            List<Map<String, Object>> configs = new ArrayList<Map<String, Object>>();
+            for (int i = 0; i < ROWS; i++) {
+                indices.add(first(i < active ? 16 : 0));
+                // 前两行绑定 A，第三行使用 B，后续 A 使用新的配置对象和等价的数值载体。
+                Map<String, Object> config = new LinkedHashMap<String, Object>();
+                if (i > 2) config.put("divisor", 2.0);
+                else config.put("divisor", i == 2 ? 3 : 2);
+                configs.add(config);
+            }
+            Map<String, List<?>> columns = new LinkedHashMap<String, List<?>>();
+            columns.put("idx", indices);
+            columns.put("cfg", configs);
+            List<?> out = run(engine, Collections.<String, List<?>>singletonMap(
+                    "xs", Collections.nCopies(length, meter)), columns);
+            for (int row = 0; row < ROWS; row++) {
+                assertEquals(Collections.nCopies(row < active ? 16 : 0, row == 2 ? 3.0 : 4.5), out.get(row));
+            }
+            assertEquals("history length " + length, 32, meter.count);
+            checkNativeCounts(diag.get(), active * 16, 32);
+            assertEquals(length != 1000, diag.get().cacheStats().containsKey(CacheKind.STANDALONE_POSITION));
+        }
+    }
+
     private static int deltaComputations(boolean enabled, boolean alternating) {
         AtomicReference<String> trace = new AtomicReference<String>();
         FeatureDagEngine engine = FeatureDagEngine.init(deltaModel("USER"), options(enabled)

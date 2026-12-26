@@ -8,7 +8,13 @@ import java.util.Objects;
 /** Batch 算子的逐行结果；结果行数必须与调用行数一致。 */
 public record BatchOperatorResult(
         BatchColumn values,
-        Map<Integer, RuntimeException> rowFailures) {
+        Map<Integer, RuntimeException> rowFailures,
+        PositionReuseStats positionReuseStats) {
+
+    public BatchOperatorResult(BatchColumn values, Map<Integer, RuntimeException> rowFailures) {
+        this(values, rowFailures, null);
+    }
+
     public BatchOperatorResult {
         Objects.requireNonNull(values, "values");
         Objects.requireNonNull(rowFailures, "rowFailures");

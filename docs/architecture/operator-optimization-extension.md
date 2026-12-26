@@ -268,8 +268,11 @@ slot 自然复用，不产生真实缓存 lookup，因此不计入 `RuntimeCache
 
 ### 7.2 候选批内复用
 
-通用候选批去重路径（`CANDIDATE_KEY`）已移除：批内重复计算由原生 Batch 的 identity 键复用消除，
-未提供原生 Batch 的算子逐行计算。`CachePolicy.CANDIDATE_KEY`/`ExecutionMode.CANDIDATE_KEY`
+原生 Batch 可以按输入对象身份复用。逐行适配器中，支持借用参数和视图的纯逐元素算子可显式实现
+`PositionReusableOperator`，在同一节点内按历史位置复用成功结果。扩展需要保证普通列表结果可稳定按下标读取，
+同类型同值的基础数值包装参数可互换。用 `standalonePositionReuseEnabled` 独立控制。接入条件和回退规则见
+[独立逐元素算子](operator-single-batch-execution.md#41-独立逐元素算子)。跨节点复用见 7.5 节。
+`CachePolicy.CANDIDATE_KEY`/`ExecutionMode.CANDIDATE_KEY`
 仅保留供融合改写（`CountAfterKeyedSequenceFilterRule`，默认不注册）标注融合执行器节点，不再由
 Planner 授予普通算子。非确定性或有副作用算子仍必须使用 `CachePolicy.NONE`。
 
@@ -298,8 +301,7 @@ keyDomain + concrete SequenceValue + normalizedKey
 - 不允许跨请求持有 `SequenceValue`；
 - `USER_GROUP` 需要单独的离线批上下文和明确清理边界，未实现前不得声称具有跨行缓存能力。
 
-真实缓存访问必须通过 `ExecutionContext.runtimeCache()` 完成，以统一记录 lookup/hit/miss/put；运行时观测
-契约见 `runtime-observability.md`。
+请求级缓存通过 `ExecutionContext.runtimeCache()` 记录 lookup/hit/miss/put。独立位置表在批次结束时一次性汇总到 `STANDALONE_POSITION`。运行时观测契约见 `runtime-observability.md`。
 
 ### 7.5 在线逐元素复用
 

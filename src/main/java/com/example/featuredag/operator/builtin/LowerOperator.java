@@ -4,12 +4,14 @@ import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.OperatorInputMetadata;
+import com.example.featuredag.operator.PositionReusableOperator;
 
 import java.util.List;
 import java.util.Locale;
 
 /** 字符串标量或序列逐元素转小写；使用固定语言规则，Batch 由逐行适配器执行。 */
-public final class LowerOperator extends AbstractElementWiseOperator<Void> {
+public final class LowerOperator extends AbstractElementWiseOperator<Void>
+        implements PositionReusableOperator {
     public LowerOperator() {
         super("lower", 1);
     }

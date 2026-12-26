@@ -36,6 +36,11 @@ public final class ListBatchColumn implements BatchColumn {
     }
 
     @Override
+    public int selectionSizeAt(int rowIndex, Object reference) {
+        return SequenceList.sharedSelectionSize(values.get(rowIndex), reference);
+    }
+
+    @Override
     public Object valueAt(int rowIndex) {
         return values.get(rowIndex);
     }

@@ -124,14 +124,31 @@ public abstract class SequenceList<E> extends AbstractList<E> implements RandomA
         return index;
     }
 
+    /** 只比较切片底表身份并读取下标数组长度，不访问任何历史元素。 */
+    public static int sharedSelectionSize(Object value, Object reference) {
+        if (!(value instanceof Selection<?>) || !(reference instanceof Selection<?>)) return 0;
+        Selection<?> slice = (Selection<?>) value;
+        return slice.source == ((Selection<?>) reference).source ? slice.size() : 0;
+    }
+
     /** 多次切片只保留一层逻辑下标到原始底表的映射。 */
-    private static final class Selection<T> extends SequenceList<T> implements OperatorSequence {
+    static final class Selection<T> extends SequenceList<T> implements OperatorSequence {
         private final SequenceList<T> source;
         private final int[] indices;
 
-        Selection(SequenceList<T> source, int[] indices) {
+        private Selection(SequenceList<T> source, int[] indices) {
             this.source = source;
             this.indices = indices;
+        }
+
+        /** 逐元素结果沿用已校验的下标，不复制下标，也不保留原始借用列。 */
+        <R> SequenceList<R> project(SequenceList<R> results) {
+            return new Selection<R>(results, indices);
+        }
+
+        /** 调用方已校验底表身份。只有逻辑顺序、长度和重复次数均一致才能共享整行。 */
+        boolean sameIndices(Selection<?> other) {
+            return Arrays.equals(indices, other.indices);
         }
 
         @Override SequenceList<T> base() { return source; }

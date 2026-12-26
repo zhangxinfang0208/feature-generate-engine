@@ -5,6 +5,7 @@ import com.example.featuredag.operator.OperatorInputMetadata;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.operator.ArgumentRole;
 import com.example.featuredag.operator.OperatorInference;
+import com.example.featuredag.operator.PositionReusableOperator;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -14,11 +15,10 @@ import java.util.List;
  * discrete：数值标量或序列分桶，序列元素共享同一组边界。
  *
  * <p>序列输入按逻辑下标逐元素分桶，边界只解析一次；标量调用保持原有行为。
- * 不提供原生 BatchOperatorKernel：批内可复用的只有边界→BigDecimal 转换，
- * 每行仍需 bucket 比较，复用收益不足以覆盖批开销（实测 batch 劣化），
- * 由 SingleLoopBatchOperatorKernel 逐行适配，结果与 Single 完全一致。
+ * 在线候选批的逐行适配器可按底表位置复用分桶值，只有边界参数相同时才共享。
  */
-public final class DiscreteOperator extends AbstractElementWiseOperator<List<BigDecimal>> {
+public final class DiscreteOperator extends AbstractElementWiseOperator<List<BigDecimal>>
+        implements PositionReusableOperator {
     public DiscreteOperator() {
         super("discrete", 2);
     }

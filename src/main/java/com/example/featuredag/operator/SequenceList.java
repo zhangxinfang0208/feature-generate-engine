@@ -164,6 +164,28 @@ public abstract class SequenceList<E> extends AbstractList<E> implements RandomA
         return ((LongBase) slice.source).values[slice.indices[index]];
     }
 
+    /**
+     * 只由字符串结果缓冲区创建。已发布位置不再改写，所有候选共用同一投影时只复制一次。
+     * 快照仅保留所需前缀，不向调用方泄漏底表、下标或借用视图。
+     */
+    public static final class StringProjection extends Selection<String> {
+        private volatile StringSequence snapshot;
+
+        private StringProjection(SequenceList<String> source, int[] indices) {
+            super(source, indices);
+        }
+
+        public StringSequence snapshot(int limit) {
+            int length = Math.min(limit, size());
+            StringSequence result = snapshot;
+            if (result == null || result.size() != length) {
+                result = new StringSequence(length, this::get);
+                snapshot = result;
+            }
+            return result;
+        }
+    }
+
     /** 由同一绑定内的切片构造。只比较不可变下标，不能触发 List 对历史元素的读取。 */
     static final class IndexKey {
         private final int[] indices;
@@ -178,7 +200,7 @@ public abstract class SequenceList<E> extends AbstractList<E> implements RandomA
     }
 
     /** 多次切片只保留一层逻辑下标到原始底表的映射。 */
-    static final class Selection<T> extends SequenceList<T> implements OperatorSequence {
+    static class Selection<T> extends SequenceList<T> implements OperatorSequence {
         private final SequenceList<T> source;
         private final int[] indices;
 
@@ -190,6 +212,10 @@ public abstract class SequenceList<E> extends AbstractList<E> implements RandomA
         /** 逐元素结果沿用已校验的下标，不复制下标，也不保留原始借用列。 */
         <R> SequenceList<R> project(SequenceList<R> results) {
             return new Selection<R>(results, indices);
+        }
+
+        StringProjection projectStrings(SequenceList<String> results) {
+            return new StringProjection(results, indices);
         }
 
         /** 调用方已校验底表身份。只有逻辑顺序、长度和重复次数均一致才能共享整行。 */

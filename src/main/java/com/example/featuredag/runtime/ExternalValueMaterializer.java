@@ -84,6 +84,9 @@ public final class ExternalValueMaterializer {
 
     private List<?> materializeList(List<?> values, int maxLength) {
         int size = Math.min(values.size(), maxLength);
+        if (values instanceof SequenceList.StringProjection) {
+            return ((SequenceList.StringProjection) values).snapshot(size);
+        }
         // 只复用持有独立数组、元素不可变的完整结果。借用视图、截断和嵌套值仍走物化。
         if ((values instanceof SequenceList.Positions || values instanceof StringSequence)
                 && size == values.size()) return values;

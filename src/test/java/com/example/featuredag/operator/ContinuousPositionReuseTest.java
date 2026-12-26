@@ -93,6 +93,74 @@ public class ContinuousPositionReuseTest {
             assertTrue(SequenceList.hasDoubles(stage.valueAt(0)));
         }
         assertTrue(SequenceList.hasLongs(buckets.valueAt(0)));
+        BatchColumn ids = selected("A", "B", "C", "D", "E");
+        BatchColumn tags = selected(10L, 20L, 30L, 40L, 50L);
+        BatchColumn inner = four(check("zip_concat", 3, ids, tags));
+        BatchColumn joined = four(check("zip_concat", 3, inner, buckets));
+        BatchColumn wide = four(check("zip_concat", 3, ids, tags, buckets));
+        assertEquals(Arrays.asList("A#10#2", "C#30#2", "D#40#1"), joined.valueAt(1));
+        for (int i = 0; i < 3; i++) assertEquals(joined.valueAt(i), wide.valueAt(i));
+        assertThrows(UnsupportedOperationException.class, () -> ((List<?>) joined.valueAt(0)).clear());
+    }
+
+    @Test public void zipRequiresEverySourceAndItsExactMappingAndDelimiter() {
+        SequenceList<?> a = SequenceList.copyOf(Arrays.asList("a", "b", "c"));
+        SequenceList<?> b = SequenceList.copyOf(Arrays.asList("A", "B", "C"));
+        SequenceList<?> other = SequenceList.copyOf(Arrays.asList("x", "y", "z"));
+        BatchColumn first = repeat(slice(a, 2, 0, 2), 6);
+        Object aligned = slice(b, 2, 0, 2);
+        BatchColumn second = column(aligned, slice(b, 0, 2, 0), slice(other, 2, 0, 2),
+                aligned, slice(b, 1), aligned);
+        Object config = Collections.singletonMap("delimiter", "_");
+        BatchOperatorResult result = check("zip_concat", 6, first, second,
+                column(config, config, config, Collections.singletonMap("delimiter", "-"), config, config));
+        assertEquals(Collections.singleton(4), result.rowFailures().keySet());
+        assertEquals(Arrays.asList("c_A", "a_C", "c_A"), result.values().valueAt(1));
+        assertEquals(Arrays.asList("c_z", "a_x", "c_z"), result.values().valueAt(2));
+        assertEquals(Arrays.asList("c-C", "a-A", "c-C"), result.values().valueAt(3));
+        assertTrue(result.positionReuseStats().hits() > 0);
+    }
+
+    @Test public void zipIndexHashCollisionStillChecksEveryPosition() {
+        int[] a = {0, 31};
+        int[] b = {1, 0};
+        assertEquals(Arrays.hashCode(a), Arrays.hashCode(b));
+        List<Integer> values = new ArrayList<Integer>();
+        for (int i = 0; i < 32; i++) values.add(i);
+        SequenceList<?> xs = SequenceList.copyOf(values);
+        SequenceList<?> ys = SequenceList.copyOf(Collections.nCopies(32, "y"));
+        Object[] left = new Object[20];
+        Object[] right = new Object[20];
+        // 插入足够多的映射触发小数组迁移，再查询两个哈希相同的下标。
+        for (int i = 0; i < left.length; i++) {
+            int[] indices = i % 2 == 0 ? a : b;
+            if (i >= 2 && i < 16) indices = new int[]{i, i + 1};
+            left[i] = slice(xs, indices);
+            right[i] = slice(ys, indices);
+        }
+        BatchColumn out = check("zip_concat", 20, column(left), column(right)).values();
+        assertNotSame(out.valueAt(0), out.valueAt(1));
+        assertSame(out.valueAt(0), out.valueAt(18));
+        assertSame(out.valueAt(1), out.valueAt(19));
+    }
+
+    @Test public void lateZipMappingsKeepOrderDuplicatesAndGroupBoundaries() {
+        SequenceList<?> xs = SequenceList.copyOf(Arrays.asList(1, 2, 3, 4));
+        SequenceList<?> ys = SequenceList.copyOf(Arrays.asList("a", "b", "c", "d"));
+        int[][] indices = {{0, 1, 2}, {0, 1, 2}, {0, 2, 1}, {0, 1, 1}, {0, 2, 1}, {0, 1, 1}};
+        Object[] left = new Object[12];
+        Object[] right = new Object[12];
+        for (int i = 0; i < left.length; i++) {
+            left[i] = slice(xs, indices[i % 6]);
+            right[i] = slice(ys, indices[i % 6]);
+        }
+        BatchColumn out = check("zip_concat", 6, column(left), column(right)).values();
+        for (int start : new int[]{0, 6}) {
+            assertSame(out.valueAt(start + 2), out.valueAt(start + 4));
+            assertSame(out.valueAt(start + 3), out.valueAt(start + 5));
+            assertNotSame(out.valueAt(start + 2), out.valueAt(start + 3));
+        }
+        assertNotSame(out.valueAt(2), out.valueAt(8));
     }
 
     @Test public void baseOptionsSourceAndGroupsCannotLeak() {
@@ -137,15 +205,18 @@ public class ContinuousPositionReuseTest {
             assertTrue(result.rowFailures().get(2).getMessage().contains("index 0"));
             assertTrue(result.positionReuseStats().hits() > 0);
         }
+        SequenceList<?> events = SequenceList.copyOf(Arrays.asList("x", Collections.emptyMap(), "z"));
+        check("zip_concat", 4, data, column(slice(events, 2, 2, 0), slice(events, 0, 1),
+                slice(events, 1, 0), slice(events, 0, 2)));
     }
 
     @Test public void switchAndOfflineDomainKeepNativeFallback() {
         BatchColumn data = selected(1, 2, 3, 4, 5);
         for (BatchDomain domain : BatchDomain.values()) {
             OperatorRegistry operators = OperatorRegistry.standard(domain != BatchDomain.ONLINE_CANDIDATE);
-            for (String name : Arrays.asList("calc_delta_seq", "to_bigint")) {
+            for (String name : Arrays.asList("calc_delta_seq", "to_bigint", "zip_concat")) {
                 BatchColumn[] columns = "to_bigint".equals(name) ? new BatchColumn[]{data} :
-                        new BatchColumn[]{data, repeat(8, 3)};
+                        new BatchColumn[]{data, "zip_concat".equals(name) ? data : repeat(8, 3)};
                 assertEquals(BatchKernelKind.NATIVE, operators.batchKernelKind(name));
                 BatchOperatorResult result = operators.evaluateBatch(name, call(domain, 3, columns));
                 assertNull(result.positionReuseStats());

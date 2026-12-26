@@ -347,7 +347,7 @@ public final class MaxOperator extends AbstractElementWiseOperator<Void> {
 |---|---|---|
 | `ELEMENT` | 序列按位置取值，标量广播 | 仅一条由 ITEM 下标筛选的数据序列可变化，其余值须是共享标量 |
 | `SHARED` | 整个参数传给算子，可为序列、对象或标量 | 须在组内稳定，完整输入槽参与缓存键 |
-| `ALIGNED_SEQUENCE` | 例如 `zip_concat` 的多列序列需要相互对齐 | 保留专用路径，不进入单历史位置复用 |
+| `ALIGNED_SEQUENCE` | 例如 `zip_concat` 的多列序列需要相互对齐 | 融合规则保留专用路径。独立 ZIP 在所有列下标一致时可用多列位置表 |
 
 - `discrete(slice_by_indices(xs,a), boundaries)` 的边界列是共享序列。`prepare` 一次校验排序并解析精确分桶边界，边界个数无需等于切片长度。`list_concat` 的后缀序列也作为整体输入，取第一个元素及分隔符。两者的共享序列若依赖 ITEM 则不做这一级改写。
 - `calc_delta_seq` 绑定配置和基准时间，普通序列执行保留 `double[]` 存储。`log_base` 提前校验上限，固定底数在首个元素求值时才校验和计算对数，序列底数仍逐元素处理。这样空切片不会额外触发底数错误。

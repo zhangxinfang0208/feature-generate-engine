@@ -1,6 +1,7 @@
 package com.example.featuredag.operator.builtin;
 
 import com.example.featuredag.operator.OperatorSemantic;
+import com.example.featuredag.operator.PositionReusableOperator;
 import com.example.featuredag.operator.SequenceMatchSemantic;
 
 import java.math.BigDecimal;
@@ -17,7 +18,8 @@ import java.util.List;
  *
  * <p>广播整数在每次序列调用前绑定。小数、非有限值及越界值保留标量校验与十进制语义。
  */
-public final class AddOperator extends AbstractElementWiseOperator<Void> {
+public final class AddOperator extends AbstractElementWiseOperator<Void>
+        implements PositionReusableOperator {
     private static final List<String> PARAMETER_NAMES = Collections.unmodifiableList(
             Arrays.asList("value", "addend"));
 

@@ -1,5 +1,7 @@
 package com.example.featuredag.operator.builtin;
 
+import com.example.featuredag.operator.PositionReusableOperator;
+
 import java.util.List;
 
 /**
@@ -9,11 +11,10 @@ import java.util.List;
  * 相等时保留最左输入，并返回胜出参数的原数值载体。输出类型推断：
  * 按 DOUBLE &gt; BIGINT &gt; INT 取宽度上界。
  *
- * <p>不提供原生 BatchOperatorKernel：每行只做 O(n) 次轻量比较，批内没有可复用的
- * 中间量，key 分配与查找开销反噬，由 SingleLoopBatchOperatorKernel 逐行适配，
- * 结果与 Single 完全一致。
+ * <p>由逐行适配器执行，在线批内可复用共享底表同一位置的计算结果。
  */
-public final class MaxOperator extends AbstractElementWiseOperator<Void> {
+public final class MaxOperator extends AbstractElementWiseOperator<Void>
+        implements PositionReusableOperator {
     public MaxOperator() {
         super("max", 2, Integer.MAX_VALUE);
     }

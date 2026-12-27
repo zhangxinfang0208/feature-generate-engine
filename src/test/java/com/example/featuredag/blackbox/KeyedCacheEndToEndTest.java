@@ -139,6 +139,23 @@ public class KeyedCacheEndToEndTest {
                 .environment(ExecutionEnvironment.ONLINE).fusionEnabled(true)
                 .propagateMissingInputs(true).runtimeTraceObserver(trace).build()));
         cases.verifyOnline(engine(ExecutionEnvironment.ONLINE, true, trace));
+        // 独立位置表与融合缓存是两条路径，使用真实切片触发未融合的 min。
+        String model = "{\"feature_set_name\":\"positions\",\"version\":\"1\",\"features\":["
+                + "{\"definition_type\":\"BASE\",\"name\":\"xs\",\"entity_scopes\":[\"USER\"],"
+                + "\"type\":\"INT\",\"value_shape\":\"SEQUENCE\"},"
+                + "{\"definition_type\":\"BASE\",\"name\":\"idx\",\"entity_scopes\":[\"ITEM\"],"
+                + "\"type\":\"INT\",\"value_shape\":\"SEQUENCE\"},"
+                + "{\"definition_type\":\"DERIVED\",\"name\":\"limited\",\"type\":\"INT\","
+                + "\"value_shape\":\"SEQUENCE\",\"expression\":\"min(slice_by_indices(xs,idx),5)\"}]}";
+        FeatureDagEngine standalone = FeatureDagEngine.init(model, InitOptions.builder()
+                .environment(ExecutionEnvironment.ONLINE).fusionEnabled(false)
+                .standalonePositionReuseEnabled(true).runtimeTraceObserver(trace).build());
+        Map<String, List<?>> row = singletonMap("idx", Arrays.asList(1, 0));
+        GenerateResult limited = standalone.generate(new OnlineGenerateRequest("positions",
+                singletonMap("xs", Arrays.asList(1, 8)), Arrays.asList(row, row)));
+        assertEquals(Arrays.asList(5, 1), limited.candidateFeatureValues().get(1).get("limited"));
+        trace.assertCache(CacheKind.STANDALONE_POSITION, 2, 2, 1);
+        trace.assertWork(CacheKind.STANDALONE_POSITION, 4, 2);
         EndToEndTrace.assertCoverage("cache hits", EnumSet.allOf(CacheKind.class), trace.cacheHits);
     }
 

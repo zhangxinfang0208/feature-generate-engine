@@ -1,5 +1,7 @@
 package com.example.featuredag.runtime;
 
+import com.example.featuredag.operator.PositionReuseStats;
+
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
@@ -43,6 +45,12 @@ public final class RuntimeCache {
         values.put(key, value);
         mutableStats(kind).recordPut();
         nodeState.recordCachePut(kind);
+    }
+
+    /** 仅汇总批内统计，位置表始终留在算子调用内。 */
+    void recordPositions(PositionReuseStats counts, RuntimeNodeState state) {
+        if (counts.tables() > 0) mutableStats(CacheKind.STANDALONE_POSITION).addPositions(counts);
+        state.recordPositions(counts);
     }
 
     public int size() {

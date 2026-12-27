@@ -9,6 +9,7 @@ import java.util.Objects;
 public record BatchOperatorResult(
         BatchColumn values,
         Map<Integer, RuntimeException> rowFailures) {
+
     public BatchOperatorResult {
         Objects.requireNonNull(values, "values");
         Objects.requireNonNull(rowFailures, "rowFailures");
@@ -36,5 +37,10 @@ public record BatchOperatorResult(
 
     public boolean hasFailures() {
         return !rowFailures.isEmpty();
+    }
+
+    /** 统计随内置结果列交付，保留原有的双组件 record 解构契约。 */
+    public PositionReuseStats positionReuseStats() {
+        return values instanceof ListBatchColumn ? ((ListBatchColumn) values).positionReuseStats() : null;
     }
 }

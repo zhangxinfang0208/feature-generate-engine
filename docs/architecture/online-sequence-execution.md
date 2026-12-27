@@ -8,11 +8,14 @@
 InitOptions options = InitOptions.builder()
         .environment(ExecutionEnvironment.ONLINE)
         .fusionEnabled(true)
+        .standalonePositionReuseEnabled(true)
         .build();
 FeatureDagEngine engine = FeatureDagEngine.init(json, options);
 ```
 
-已有服务应在原有 builder 上设置该选项，沿用目标特征、缺失传播和观测配置。通过 `engine.describePhysicalPlan()` 检查是否出现 `SPECIALIZED/sequence-match`、`SPECIALIZED/sequence-first-match` 或 `SPECIALIZED/sequence-transform`。设置 `.fusionEnabled(false)` 并重建引擎即可回退全部融合，包含业务扩展。总开关不影响批内索引和预绑定。显式扩展清单和旧开关的兼容规则见[融合扩展入口](operator-optimization-extension.md#融合扩展入口)。
+独立逐元素算子的位置复用默认关闭。设置 `.standalonePositionReuseEnabled(true)` 并重建引擎，可启用独立节点的位置复用。已融合节点和原生整行缓存仍按各自的规则执行。
+
+已有服务应在原有 builder 上设置选项，沿用目标特征、缺失传播和观测配置。通过 `engine.describePhysicalPlan()` 检查是否出现 `SPECIALIZED/sequence-match`、`SPECIALIZED/sequence-first-match` 或 `SPECIALIZED/sequence-transform`。设置 `.fusionEnabled(false)` 并重建引擎即可回退全部融合，包含业务扩展。总开关不影响批内索引和预绑定。显式扩展清单和旧开关的兼容规则见[融合扩展入口](operator-optimization-extension.md#融合扩展入口)。
 
 ## 同步在线请求借用共享序列和 ITEM 序列
 
@@ -108,12 +111,13 @@ first_element(slice_by_indices(times, find_indices(tags, key)))
 
 ## 关闭融合时的独立算子
 
-当 `fusionEnabled(false)` 时，每个逻辑算子仍独立求值。通用逐元素模板先绑定序列参数的位置，按原参数顺序读取等长序列。广播标量无需逐项判断。内部数值列实现只读 List，独占结果数组，不跨请求保存输入。
+当 `fusionEnabled(false)` 时，每个逻辑算子仍独立求值。通用逐元素模板先绑定序列参数的位置，按原参数顺序读取等长序列。广播标量无需逐项判断。内部数值列实现只读 List。同组候选可按下标读取同一节点的结果数组，不跨请求保存输入。
 
-- `calc_delta_seq` 在原生 Batch 中按请求组和配置对象引用复用最近一次成功解析的配置。不同基准时间仍分别计算。输出为原生 double 列。
+- 多个候选的切片访问同一历史位置时，`min`、`max`、`discrete` 等算子可在各自的 Batch 调用内复用该位置的成功值。详见[独立逐元素算子](operator-single-batch-execution.md#41-独立逐元素算子)。
+- `calc_delta_seq` 在 Single 和原生 Batch 中直接读取数值序列视图，省去逐行列表复制。在原生 Batch 中按请求组和配置对象引用复用最近一次成功解析的配置。不同基准时间仍分别计算。输出为原生 double 列。
 - `add` 对原生 double 列与整数标量的正反向广播逐项判断精确范围。两个操作数都是绝对值不超过 2 的 52 次方的整数时，先用 long 求和再返回 Double。整数值的 `1.0` 也符合条件。遇到小数、非有限值和范围外的值仍走原有十进制计算与校验。
 - `log_base` 对原生 double 列和固定底数缓存分母，非空序列先按原顺序校验首项和底数。空序列不触发底数校验。`to_bigint` 在安全区间内直接向零截断，保留大数的十进制语义和溢出检查。
-- `zip_concat` 可直接读取内部切片和原生 long 列。外部对象同时实现 List 和 OperatorSequence 时仍优先调用 `elementAt`。嵌套拼接仍会分别生成中间结果，输出长度限制仅在最终编码时生效。
+- `zip_concat` 可直接读取内部切片和原生 long 列。外部对象同时实现 List 和 OperatorSequence 时仍优先调用 `elementAt`。对齐切片可按底表位置复用字符串。嵌套拼接仍会分别生成中间结果，输出长度限制仅在最终编码时生效。
 
 验证用例见 [StandaloneSequenceOperatorTest](../../src/test/java/com/example/featuredag/operator/builtin/StandaloneSequenceOperatorTest.java)。
 

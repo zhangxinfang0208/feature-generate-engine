@@ -10,6 +10,11 @@ import java.util.Collections;
 public interface ElementKernel {
     Object apply(Object value, int index);
 
+    /** 按切片内下标读取一个元素。需要为读取异常补充位置的算子可沿用 Single 的包装方式。 */
+    default Object applyAt(OperatorSequence input, int index) {
+        return apply(input.elementAt(index), index);
+    }
+
     /** 共享参数已在绑定时校验。需要额外空序列语义的扩展可覆盖。 */
     default Object empty() { return Collections.emptyList(); }
 }

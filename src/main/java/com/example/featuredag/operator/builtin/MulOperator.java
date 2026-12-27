@@ -1,5 +1,7 @@
 package com.example.featuredag.operator.builtin;
 
+import com.example.featuredag.operator.PositionReusableOperator;
+
 import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.Collections;
@@ -12,11 +14,10 @@ import java.util.List;
  * 不回绕，与 to_bigint 的失败语义一致），任一浮点载体产出 Double。
  * 类型推断按 DOUBLE &gt; BIGINT &gt; INT 取宽度上界。
  *
- * <p>不提供原生 BatchOperatorKernel：每行只做一次轻量数值乘法，批内没有可复用的
- * 中间量，key 分配与查找开销反噬（成本模型见 AGENTS.md），
- * 由 SingleLoopBatchOperatorKernel 逐行适配，结果与 Single 完全一致。
+ * <p>由逐行适配器执行，在线批内可复用共享底表同一位置的计算结果。
  */
-public final class MulOperator extends AbstractElementWiseOperator<Void> {
+public final class MulOperator extends AbstractElementWiseOperator<Void>
+        implements PositionReusableOperator {
     private static final List<String> PARAMETER_NAMES = Collections.unmodifiableList(
             Arrays.asList("value", "multiplier"));
 

@@ -124,15 +124,47 @@ public abstract class SequenceList<E> extends AbstractList<E> implements RandomA
         return index;
     }
 
+    /** 只比较切片底表身份并读取下标数组长度，不访问任何历史元素。 */
+    public static int sharedSelectionSize(Object value, Object reference) {
+        if (!(value instanceof Selection<?>) || !(reference instanceof Selection<?>)) return 0;
+        Selection<?> slice = (Selection<?>) value;
+        return slice.source == ((Selection<?>) reference).source ? slice.size() : 0;
+    }
+
+    /** 由同一绑定内的切片构造。只比较不可变下标，不能触发 List 对历史元素的读取。 */
+    static final class IndexKey {
+        private final int[] indices;
+
+        private IndexKey(int[] indices) { this.indices = indices; }
+
+        @Override public int hashCode() { return Arrays.hashCode(indices); }
+
+        @Override public boolean equals(Object other) {
+            return other instanceof IndexKey && Arrays.equals(indices, ((IndexKey) other).indices);
+        }
+    }
+
     /** 多次切片只保留一层逻辑下标到原始底表的映射。 */
-    private static final class Selection<T> extends SequenceList<T> implements OperatorSequence {
+    static final class Selection<T> extends SequenceList<T> implements OperatorSequence {
         private final SequenceList<T> source;
         private final int[] indices;
 
-        Selection(SequenceList<T> source, int[] indices) {
+        private Selection(SequenceList<T> source, int[] indices) {
             this.source = source;
             this.indices = indices;
         }
+
+        /** 逐元素结果沿用已校验的下标，不复制下标，也不保留原始借用列。 */
+        <R> SequenceList<R> project(SequenceList<R> results) {
+            return new Selection<R>(results, indices);
+        }
+
+        /** 调用方已校验底表身份。只有逻辑顺序、长度和重复次数均一致才能共享整行。 */
+        boolean sameIndices(Selection<?> other) {
+            return Arrays.equals(indices, other.indices);
+        }
+
+        IndexKey indexKey() { return new IndexKey(indices); }
 
         @Override SequenceList<T> base() { return source; }
         @Override int baseIndex(int index) { return indices[index]; }

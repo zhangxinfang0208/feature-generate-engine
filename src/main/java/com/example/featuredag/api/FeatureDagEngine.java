@@ -777,7 +777,7 @@ public final class FeatureDagEngine {
                     ? mapped.featureSetName() + "-" + mapped.version() + "-"
                             + options.environment().name().toLowerCase(Locale.ROOT)
                     : configuredPlanId;
-            OperatorRegistry operators = OperatorRegistry.standard();
+            OperatorRegistry operators = OperatorRegistry.standard(options.standalonePositionReuseEnabled());
             for (OperatorDefinition extension : options.operatorExtensions()) {
                 operators.register(extension);
             }

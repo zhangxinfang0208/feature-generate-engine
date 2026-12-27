@@ -1,5 +1,7 @@
 package com.example.featuredag.runtime;
 
+import com.example.featuredag.operator.PositionReuseStats;
+
 /** Package-private mutable accumulator shared by request and node cache diagnostics. */
 final class MutableCacheStats {
     private long lookups;
@@ -18,6 +20,13 @@ final class MutableCacheStats {
 
     void recordPut() {
         puts++;
+    }
+
+    void addPositions(PositionReuseStats stats) {
+        lookups += stats.lookups();
+        hits += stats.hits();
+        misses += stats.lookups() - stats.hits();
+        puts += stats.tables();
     }
 
     CacheStats snapshot() {

@@ -265,13 +265,16 @@ public final class BatchPositionReuse {
 
     private List<?> reuseSparse(int row, SequenceList.Selection<?> input) {
         List<?> result;
-        if (sparseRows != null) {
+        // 优先比对探测链头部，命中直接复用（不触发建表或查表）；未命中再查哈希或扫描剩余链。
+        if (pending.input.sameIndices(input)) {
+            result = pending.result;
+        } else if (sparseRows != null) {
             result = sparseRows.get(input.indexKey());
         } else if (pending.count > SPARSE_INLINE) {
             sparseRows = indexProbes();
             result = sparseRows.get(input.indexKey());
         } else {
-            result = findPending(input);
+            result = findPending(pending.previous, input);
         }
         if (result == null) {
             if (input.size() <= sparseRemaining) sparseMissRow = row;
@@ -282,8 +285,8 @@ public final class BatchPositionReuse {
         return result;
     }
 
-    private List<?> findPending(SequenceList.Selection<?> input) {
-        for (Probe probe = pending; probe != null; probe = probe.previous) {
+    private static List<?> findPending(Probe probe, SequenceList.Selection<?> input) {
+        for (; probe != null; probe = probe.previous) {
             if (probe.input.sameIndices(input)) return probe.result;
         }
         return null;

@@ -37,36 +37,9 @@ import java.util.stream.Collectors;
 
 /** Dependency-free self test. Run with java -ea. */
 public final class DagEngineSelfTest {
-    private static final Set<String> INITIAL_OPERATOR_NAMES = Set.of(
-            "discrete",
-            "log_base",
-            "slice_by_indices",
-            "find_indices",
-            "get_seq_length",
-            "count_distinct",
-            "zip_concat",
-            "concat",
-            "list_concat",
-            "hit",
-            "group_count_concat",
-            "calc_delta_seq",
-            "to_int",
-            "to_bigint",
-            "min",
-            "max",
-            "add",
-            "sub",
-            "mul",
-            "div");
-
-    /**
-     * 提供原生 BatchOperatorKernel 的算子：批内按 (group, sequence, 参数) 身份键复用
-     * 收益显著；其余 16 个（包括 concat / list_concat / hit / group_count_concat）
-     * 实测批开销反噬或
-     * 无可复用中间量，不提供原生 Batch，由 SingleLoopBatchOperatorKernel 逐行适配。
-     */
-    private static final Set<String> NATIVE_BATCH_OPERATORS = Set.of(
-            "find_indices", "count_distinct", "zip_concat", "calc_delta_seq");
+    private static final Set<String> NATIVE_BATCH_OPERATORS = new LinkedHashSet<>(Arrays.asList(
+            "find_indices", "find_indices_any", "count_distinct", "zip_concat", "intersection",
+            "hit", "calc_delta_seq", "to_int", "to_bigint"));
 
     private DagEngineSelfTest() {}
 
@@ -93,38 +66,52 @@ public final class DagEngineSelfTest {
                 .map(OperatorDefinition::name)
                 .collect(Collectors.toSet());
 
-        assert definitions.size() == 20 : "Expected 20 operators, got " + definitions.size();
-        assert names.equals(INITIAL_OPERATOR_NAMES) : names;
+        Map<String, List<Integer>> arities = new LinkedHashMap<>();
+        arities.put("discrete", Arrays.asList(2, 2));
+        arities.put("log_base", Arrays.asList(3, 3));
+        arities.put("slice_by_indices", Arrays.asList(2, 2));
+        arities.put("find_indices", Arrays.asList(2, 2));
+        arities.put("find_indices_any", Arrays.asList(2, 2));
+        arities.put("compare_smaller", Arrays.asList(2, 2));
+        arities.put("compare_greater", Arrays.asList(2, 2));
+        arities.put("concat_seq", Arrays.asList(2, 2));
+        arities.put("calc_seq_sub", Arrays.asList(1, 1));
+        arities.put("mean", Arrays.asList(1, 1));
+        arities.put("get_seq_length", Arrays.asList(1, 1));
+        arities.put("first_element", Arrays.asList(1, 1));
+        arities.put("count_distinct", Arrays.asList(1, 1));
+        arities.put("zip_concat", Arrays.asList(2, Integer.MAX_VALUE));
+        arities.put("concat", Arrays.asList(2, Integer.MAX_VALUE));
+        arities.put("lower", Arrays.asList(1, 1));
+        arities.put("append", Arrays.asList(2, 2));
+        arities.put("intersection", Arrays.asList(2, 2));
+        arities.put("join", Arrays.asList(1, 2));
+        arities.put("list_concat", Arrays.asList(2, 3));
+        arities.put("hit", Arrays.asList(2, 2));
+        arities.put("group_count_concat", Arrays.asList(1, 2));
+        arities.put("calc_delta_seq", Arrays.asList(2, 3));
+        arities.put("to_int", Arrays.asList(1, 1));
+        arities.put("to_bigint", Arrays.asList(1, 1));
+        arities.put("date_format", Arrays.asList(2, 3));
+        arities.put("min", Arrays.asList(2, Integer.MAX_VALUE));
+        arities.put("max", Arrays.asList(2, Integer.MAX_VALUE));
+        arities.put("add", Arrays.asList(2, 2));
+        arities.put("sub", Arrays.asList(2, 2));
+        arities.put("mul", Arrays.asList(2, 2));
+        arities.put("div", Arrays.asList(2, 2));
+
+        assert definitions.size() == arities.size()
+                : "Expected " + arities.size() + " operators, got " + definitions.size();
+        assert names.equals(arities.keySet()) : names;
+        assert names.containsAll(NATIVE_BATCH_OPERATORS) : NATIVE_BATCH_OPERATORS;
         assert definitions.stream()
                 .map(OperatorDefinition::getClass)
                 .collect(Collectors.toSet())
                 .size() == definitions.size()
                 : "Each operator must have its own implementation class";
 
-        Map<String, List<Integer>> arities = Map.ofEntries(
-                Map.entry("discrete", List.of(2, 2)),
-                Map.entry("log_base", List.of(3, 3)),
-                Map.entry("slice_by_indices", List.of(2, 2)),
-                Map.entry("find_indices", List.of(2, 2)),
-                Map.entry("get_seq_length", List.of(1, 1)),
-                Map.entry("count_distinct", List.of(1, 1)),
-                Map.entry("zip_concat", List.of(2, Integer.MAX_VALUE)),
-                Map.entry("concat", List.of(2, Integer.MAX_VALUE)),
-                Map.entry("list_concat", List.of(2, 3)),
-                Map.entry("hit", List.of(2, 2)),
-                Map.entry("group_count_concat", List.of(1, 2)),
-                Map.entry("calc_delta_seq", List.of(2, 3)),
-                Map.entry("to_int", List.of(1, 1)),
-                Map.entry("to_bigint", List.of(1, 1)),
-                Map.entry("min", List.of(2, Integer.MAX_VALUE)),
-                Map.entry("max", List.of(2, Integer.MAX_VALUE)),
-                Map.entry("add", List.of(2, 2)),
-                Map.entry("sub", List.of(2, 2)),
-                Map.entry("mul", List.of(2, 2)),
-                Map.entry("div", List.of(2, 2)));
-
         OperatorRegistry registry = OperatorRegistry.standard();
-        for (String name : INITIAL_OPERATOR_NAMES) {
+        for (String name : arities.keySet()) {
             OperatorDefinition definition = registry.require(name);
             assert definition.minArguments() == arities.get(name).get(0)
                     : name + " min arity=" + definition.minArguments();

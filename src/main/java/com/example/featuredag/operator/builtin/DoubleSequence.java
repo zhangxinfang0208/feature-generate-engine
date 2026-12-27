@@ -1,6 +1,7 @@
 package com.example.featuredag.operator.builtin;
 
 import com.example.featuredag.operator.OperatorSequence;
+import com.example.featuredag.operator.SequenceList;
 
 import java.util.List;
 
@@ -10,6 +11,12 @@ interface DoubleSequence extends List<Double> {
 
     static boolean canRead(Object value) {
         // 与通用读取协议一致，外部视图仍按 elementAt 访问。
-        return value instanceof DoubleSequence && !(value instanceof OperatorSequence);
+        return (value instanceof DoubleSequence && !(value instanceof OperatorSequence))
+                || SequenceList.hasDoubles(value);
+    }
+
+    static double read(List<?> column, int index) {
+        return column instanceof DoubleSequence ? ((DoubleSequence) column).doubleAt(index)
+                : SequenceList.doubleAt(column, index);
     }
 }

@@ -42,6 +42,11 @@ public final class OperatorRegistry {
         scalarBatchAdapters.put(definition.name(), scalarAdapter);
         BatchOperatorKernel batch = definition instanceof BatchOperatorKernel
                 ? (BatchOperatorKernel) definition : scalarAdapter;
+        if (standalonePositionReuseEnabled && batch instanceof PositionBatchKernel
+                && batch.batchKernelKind() == BatchKernelKind.NATIVE && BatchPositionReuse.supportsReuse(definition)) {
+            PositionBatchKernel nativeKernel = (PositionBatchKernel) batch;
+            batch = (RecoverableBatchOperatorKernel) call -> nativeKernel.evaluateBatch(call, true);
+        }
         batchKernels.put(definition.name(), batch);
         return this;
     }

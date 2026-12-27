@@ -153,7 +153,7 @@ public final class InitOptions {
         }
 
         /**
-         * 控制在线候选批中独立节点的位置复用，默认关闭。
+         * 控制在线候选批中独立节点的位置复用，含原生时间差和类型转换，默认关闭。
          * 关闭后不改变序列视图输入策略。calc_delta_seq 在线和离线仍直接读取数值视图。
          */
         public Builder standalonePositionReuseEnabled(boolean enabled) {

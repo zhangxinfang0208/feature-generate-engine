@@ -13,7 +13,7 @@ InitOptions options = InitOptions.builder()
 FeatureDagEngine engine = FeatureDagEngine.init(json, options);
 ```
 
-独立逐元素算子的位置复用默认关闭。设置 `.standalonePositionReuseEnabled(true)` 并重建引擎，可启用独立节点的位置复用。已融合节点和原生整行缓存仍按各自的规则执行。
+独立逐元素算子的位置复用默认关闭。设置 `.standalonePositionReuseEnabled(true)` 并重建引擎，可启用独立节点的位置复用，包括原生 Batch 中的时间差和转 bigint。已融合节点和原生整行缓存仍按各自的规则执行。
 
 已有服务应在原有 builder 上设置选项，沿用目标特征、缺失传播和观测配置。通过 `engine.describePhysicalPlan()` 检查是否出现 `SPECIALIZED/sequence-match`、`SPECIALIZED/sequence-first-match` 或 `SPECIALIZED/sequence-transform`。设置 `.fusionEnabled(false)` 并重建引擎即可回退全部融合，包含业务扩展。总开关不影响批内索引和预绑定。显式扩展清单和旧开关的兼容规则见[融合扩展入口](operator-optimization-extension.md#融合扩展入口)。
 

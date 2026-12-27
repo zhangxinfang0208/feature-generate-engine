@@ -124,11 +124,44 @@ public abstract class SequenceList<E> extends AbstractList<E> implements RandomA
         return index;
     }
 
+    /** 原语结果底表的已发布位置只写一次，未计算位置不能通过投影访问。 */
+    static final class DoubleBase extends SequenceList<Double> {
+        final double[] values;
+        DoubleBase(int size) { values = new double[size]; }
+        @Override public int size() { return values.length; }
+        @Override public Double get(int index) { return values[index]; }
+    }
+
+    static final class LongBase extends SequenceList<Long> {
+        final long[] values;
+        LongBase(int size) { values = new long[size]; }
+        @Override public int size() { return values.length; }
+        @Override public Long get(int index) { return values[index]; }
+    }
+
     /** 只比较切片底表身份并读取下标数组长度，不访问任何历史元素。 */
     public static int sharedSelectionSize(Object value, Object reference) {
         if (!(value instanceof Selection<?>) || !(reference instanceof Selection<?>)) return 0;
         Selection<?> slice = (Selection<?>) value;
         return slice.source == ((Selection<?>) reference).source ? slice.size() : 0;
+    }
+
+    public static boolean hasDoubles(Object input) {
+        return input instanceof Selection<?> && ((Selection<?>) input).source instanceof DoubleBase;
+    }
+
+    public static boolean hasLongs(Object input) {
+        return input instanceof Selection<?> && ((Selection<?>) input).source instanceof LongBase;
+    }
+
+    public static double doubleAt(Object input, int index) {
+        Selection<?> slice = (Selection<?>) input;
+        return ((DoubleBase) slice.source).values[slice.indices[index]];
+    }
+
+    public static long longAt(Object input, int index) {
+        Selection<?> slice = (Selection<?>) input;
+        return ((LongBase) slice.source).values[slice.indices[index]];
     }
 
     /** 由同一绑定内的切片构造。只比较不可变下标，不能触发 List 对历史元素的读取。 */

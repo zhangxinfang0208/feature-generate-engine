@@ -7,7 +7,7 @@
 适配，内置算子通过 `OperatorSequence` 统一读取逻辑视图。当前直接支持视图的算子为
 `slice_by_indices`、`find_indices`、`get_seq_length`、`count_distinct`、`zip_concat`、
 `list_concat`、`hit`、`to_int`、`to_bigint`；
-`calc_delta_seq` 保持物化模式，并拒绝事件元素（不做隐式数值投影，见第 2.4 节）。
+`calc_delta_seq` 直接读取数值视图，对双协议输入优先调用 `elementAt`，仍拒绝事件 Map 元素。
 
 事件模型已泛化（2026-08-13）：固定 5 字段的 `SequenceEvent` record 已删除，事件统一为不可变
 `Map<String, Object>`；`SequenceBlock` 改为行式存储；`OperatorSequence.filterByColumn(column,
@@ -304,7 +304,7 @@ static Object sequenceElementAt(
 | `list_concat` | `true` | 两个序列参数均通过统一序列访问函数读取；事件 Map 元素保持拒绝 |
 | `hit` | `true` | 事件序列和查询 key 序列均通过统一序列访问函数读取 |
 | `group_count_concat` | `true` | 通过统一序列访问函数分组计数；事件 Map 元素保持拒绝 |
-| `calc_delta_seq` | `false` | 元素必须是数值；事件 Map 元素保持拒绝并明确报错，不做隐式 value 投影 |
+| `calc_delta_seq` | `true` | 元素必须是数值；事件 Map 元素保持拒绝并明确报错，不做隐式 value 投影 |
 
 后续增量算子中，`list_concat` 与 `hit` 按同一契约直接消费视图；
 `to_int` 与 `to_bigint` 对数值序列逐元素转换，推断结果保持 `SEQUENCE`
@@ -430,7 +430,7 @@ view2 = [C, D]
 4. 在 `OperatorSupport` 增加统一序列访问函数；
 5. 依次改造 `slice_by_indices`、`find_indices`、`zip_concat`，修正
    `get_seq_length`、`count_distinct` 声明；
-6. 将 `calc_delta_seq` 暂时修正为 `false`，另行设计事件到数值的显式投影；
+6. 为 `calc_delta_seq` 启用直接读取数值视图，保留事件元素拒绝和按位置报错的约定。
 7. 补齐视图 selection、Batch 等价、缓存隔离和异常定位测试；
 8. 更新 `operator-single-batch-execution.md` 与 `operator-optimization-extension.md` 中的能力说明；
 9. 显式运行 `./scripts/run-self-test.sh`；

@@ -1,6 +1,7 @@
 package com.example.featuredag.operator.builtin;
 
 import com.example.featuredag.operator.ArgumentRole;
+import com.example.featuredag.operator.OperatorSequence;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.operator.OperatorSemantic;
 import com.example.featuredag.operator.SequenceMatchSemantic;
@@ -33,7 +34,7 @@ public final class CalculateDeltaSequenceOperator
     private static final String NEED_CEIL_KEY = "need_ceil";
 
     public CalculateDeltaSequenceOperator() {
-        super("calc_delta_seq", 2, 3, false,
+        super("calc_delta_seq", 2, 3, true,
                 Collections.<OperatorSemantic>singletonList(SequenceMatchSemantic.DELTA));
     }
 
@@ -130,18 +131,37 @@ public final class CalculateDeltaSequenceOperator
         return result.build();
     }
 
+    private double convertAt(OperatorSequence view, double base, DeltaOptions options, int index) {
+        Object element;
+        try {
+            element = view.elementAt(index);
+        } catch (RuntimeException error) {
+            throw OperatorSupport.elementFailure(name(), index, error);
+        }
+        return options.convert(element, base, index);
+    }
+
     private List<Double> calculateWithBase(
             Object rawSequence,
             double base,
             DeltaOptions options) {
+        // 双协议输入优先读取逻辑视图。普通 List 沿用原有的类型检查与循环。
+        if (rawSequence instanceof OperatorSequence) {
+            OperatorSequence view = (OperatorSequence) rawSequence;
+            int size = view.size();
+            if (size == 0) return Collections.emptyList();
+            double[] result = new double[size];
+            for (int index = 0; index < size; index++) {
+                result[index] = convertAt(view, base, options, index);
+            }
+            return new NumericSequences.Doubles(result);
+        }
         List<?> sequence = OperatorSupport.asList(rawSequence, name(), "sequence");
         int size = sequence.size();
         if (size == 0) return Collections.emptyList();
         double[] result = new double[size];
-        // 每个元素都要求是有限数，防止 NaN/Infinity 悄悄传播到后续特征。
         for (int index = 0; index < size; index++) {
-            Object element = sequence.get(index);
-            result[index] = options.convert(element, base, index);
+            result[index] = options.convert(sequence.get(index), base, index);
         }
         return new NumericSequences.Doubles(result);
     }

@@ -30,7 +30,7 @@ public final class SequenceViewOperatorSupportTest {
                 Map.entry("zip_concat", true),
                 Map.entry("list_concat", true),
                 Map.entry("hit", true),
-                Map.entry("calc_delta_seq", false),
+                Map.entry("calc_delta_seq", true),
                 Map.entry("to_int", true),
                 Map.entry("to_bigint", true));
         for (Map.Entry<String, Boolean> entry : expected.entrySet()) {

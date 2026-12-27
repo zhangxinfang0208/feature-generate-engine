@@ -101,6 +101,9 @@ public final class CalculateDeltaSequenceOperator
         int cachedGroup = -1;
         Object cachedConfig = null;
         DeltaOptions cachedOptions = null;
+        // 复用路径保留最近一次成功的原生键与结果，连续重复命中时跳过新建键与哈希查找。
+        DeltaBatchKey lastKey = null;
+        Object lastValue = null;
         for (int rowIndex = 0; rowIndex < call.rowCount(); rowIndex++) {
             Object sequence = call.arguments().get(0).valueAt(rowIndex);
             Object rawBase = call.arguments().get(1).valueAt(rowIndex);
@@ -109,8 +112,6 @@ public final class CalculateDeltaSequenceOperator
                     : null;
             int groupIndex = call.layout().groupIndexAt(rowIndex);
             try {
-                double base = OperatorSupport.finiteDouble(
-                        rawBase, "calc_delta_seq base");
                 DeltaOptions options;
                 if (call.arguments().size() == 2) {
                     options = DeltaOptions.defaults();
@@ -122,9 +123,11 @@ public final class CalculateDeltaSequenceOperator
                     cachedGroup = groupIndex;
                     cachedOptions = options;
                 }
+                double base = OperatorSupport.finiteDouble(
+                        rawBase, "calc_delta_seq base");
                 if (reuse != null && sequence instanceof SequenceList<?>) {
                     row.set(0, sequence);
-                    row.set(1, base);
+                    row.set(1, rawBase instanceof Double ? rawBase : Double.valueOf(base));
                     row.set(2, options);
                     List<?> projected = reuse.tryAligned(rowIndex, row, 1);
                     if (projected != null) {
@@ -135,15 +138,27 @@ public final class CalculateDeltaSequenceOperator
                         continue;
                     }
                 }
-                DeltaBatchKey key = new DeltaBatchKey(
-                        groupIndex, sequence, base, options);
-                Object value = values.get(key);
+                DeltaBatchKey key = null;
+                Object value;
+                if (reuse != null && lastKey != null
+                        && lastKey.matches(groupIndex, sequence, base, options)) {
+                    value = lastValue;
+                } else {
+                    key = new DeltaBatchKey(groupIndex, sequence, base, options);
+                    value = values.get(key);
+                }
                 boolean cached = value != null;
                 if (!cached) {
                     value = calculateWithBase(sequence, base, options);
                     values.put(key, value);
                 }
-                if (reuse != null) reuse.recordNativeRow(rowIndex, row, 1, value, cached);
+                if (reuse != null) {
+                    if (key != null) {
+                        lastKey = key;
+                        lastValue = value;
+                    }
+                    reuse.recordNativeRow(rowIndex, row, 1, value, cached);
+                }
                 result.addValue(value);
             } catch (RuntimeException error) {
                 result.addFailure(error);
@@ -152,7 +167,7 @@ public final class CalculateDeltaSequenceOperator
         return BatchPositionReuse.finish(result, reuse);
     }
 
-    /** 按原生路径的顺序先校验 base、配置，再按切片内下标报告读取或转换错误。 */
+    /** 按 Single 顺序先解析配置再校验 base，再按切片内下标报告读取或转换错误。 */
     private final class DeltaRows implements BatchPositionReuse.Rows {
         @Override public Object evaluate(List<Object> row) {
             return calculateWithBase(row.get(0), (Double) row.get(1), (DeltaOptions) row.get(2));
@@ -354,15 +369,23 @@ public final class CalculateDeltaSequenceOperator
             this.options = options;
         }
 
+        private boolean matches(int groupIndex, Object sequence, double base, DeltaOptions options) {
+            return matches(groupIndex, sequence, Double.doubleToLongBits(base), options);
+        }
+
+        private boolean matches(int groupIndex, Object sequence, long baseBits, DeltaOptions options) {
+            return this.groupIndex == groupIndex
+                    && this.sequence == sequence
+                    && this.baseBits == baseBits
+                    && this.options.equals(options);
+        }
+
         @Override
         public boolean equals(Object value) {
             if (this == value) return true;
             if (!(value instanceof DeltaBatchKey)) return false;
             DeltaBatchKey other = (DeltaBatchKey) value;
-            return groupIndex == other.groupIndex
-                    && sequence == other.sequence
-                    && baseBits == other.baseBits
-                    && options.equals(other.options);
+            return matches(other.groupIndex, other.sequence, other.baseBits, other.options);
         }
 
         @Override

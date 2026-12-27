@@ -565,4 +565,113 @@ public class BatchPositionReuseTest {
         assertTrue(result.rowFailures().get(2).getMessage().contains("index 0"));
         assertEquals(5, result.positionReuseStats().computed());
     }
+
+    @Test public void sparseHashCollisionsAndMultiMappingSpilloverKeepExactOrder() {
+        Object[] data = new Object[120];
+        for (int i = 0; i < data.length; i++) data[i] = i;
+
+        // 路径 A：提前重复进入稀疏模式，随后学习超过小容量上限的 23 种映射（含 10 组哈希冲突、乱序、重复下标和更长切片），触发扩容及换组隔离。
+        History growHistory = new History(data);
+        SequenceList<?> growSource = SequenceList.borrowed(growHistory);
+        int[][] distinct = new int[23][];
+        for (int i = 0; i < 10; i++) {
+            int[] first = {i * 2, 31};
+            int[] second = {i * 2 + 1, 0};
+            assertEquals(Arrays.hashCode(first), Arrays.hashCode(second));
+            distinct[i * 2] = first;
+            distinct[i * 2 + 1] = second;
+        }
+        distinct[20] = new int[]{31, 0};
+        distinct[21] = new int[]{0, 0};
+        distinct[22] = new int[]{0, 31, 1};
+
+        Object[] rows = new Object[160];
+        Arrays.fill(rows, Collections.emptyList());
+        rows[0] = growSource.select(null, distinct[0].length, j -> distinct[0][j]);
+        rows[1] = growSource.select(null, distinct[0].length, j -> distinct[0][j]);
+        for (int i = 1; i < distinct.length; i++) {
+            final int[] indices = distinct[i];
+            rows[i + 1] = growSource.select(null, indices.length, j -> indices[j]);
+        }
+        for (int i = 0; i < distinct.length; i++) {
+            final int[] indices = distinct[i];
+            rows[24 + i] = growSource.select(null, indices.length, j -> indices[j]);
+        }
+        rows[47] = growSource.select(null, distinct[22].length, j -> distinct[22][j]);
+        // 第二组使用相同冲突下标，必须重新读取且不复用第一组索引。
+        rows[80] = growSource.select(null, 2, j -> distinct[0][j]);
+        rows[81] = growSource.select(null, 2, j -> distinct[1][j]);
+        rows[82] = growSource.select(null, 2, j -> distinct[0][j]);
+        rows[83] = growSource.select(null, 2, j -> distinct[1][j]);
+
+        BatchOperatorResult grown = batch("min", 80, column(rows), repeat(1000, rows.length));
+        assertFalse(grown.hasFailures());
+        assertEquals(51, growHistory.reads);
+        assertEquals(0, grown.positionReuseStats().tables());
+        assertEquals(0, grown.positionReuseStats().lookups());
+        assertEquals(107, grown.positionReuseStats().visits());
+        assertEquals(51, grown.positionReuseStats().computed());
+        assertEquals(56, grown.positionReuseStats().rowHits());
+        for (int i = 0; i < rows.length; i++) assertEquals("row " + i, rows[i], grown.values().valueAt(i));
+
+        // 路径 B：首次重复前已积累 10 个互不相交探测行，进入稀疏模式时直接建哈希表索引，再核对哈希冲突与重排。
+        History probeHistory = new History(data);
+        SequenceList<?> probeSource = SequenceList.borrowed(probeHistory);
+        Object[] probeRows = new Object[80];
+        Arrays.fill(probeRows, Collections.emptyList());
+        for (int i = 0; i < 10; i++) {
+            final int a = i * 2;
+            final int b = 31 + i * 2;
+            probeRows[i] = probeSource.select(null, 2, j -> j == 0 ? a : b);
+        }
+        probeRows[10] = probeSource.select(null, 2, j -> j == 0 ? 0 : 31);
+        probeRows[11] = probeSource.select(null, 2, j -> j == 0 ? 1 : 0);
+        probeRows[12] = probeSource.select(null, 2, j -> j == 0 ? 1 : 0);
+        probeRows[13] = probeSource.select(null, 2, j -> j == 0 ? 0 : 31);
+        probeRows[14] = probeSource.select(null, 2, j -> j == 0 ? 18 : 49);
+        probeRows[15] = probeSource.select(null, 2, j -> j == 0 ? 31 : 0);
+        probeRows[16] = probeSource.select(null, 2, j -> j == 0 ? 31 : 0);
+
+        BatchOperatorResult probed = batch("min", 80, column(probeRows), repeat(1000, probeRows.length));
+        assertFalse(probed.hasFailures());
+        assertEquals(24, probeHistory.reads);
+        assertEquals(0, probed.positionReuseStats().tables());
+        assertEquals(0, probed.positionReuseStats().lookups());
+        assertEquals(34, probed.positionReuseStats().visits());
+        assertEquals(24, probed.positionReuseStats().computed());
+        assertEquals(10, probed.positionReuseStats().rowHits());
+        for (int i = 0; i < probeRows.length; i++) assertEquals("probe row " + i, probeRows[i], probed.values().valueAt(i));
+    }
+
+    @Test public void sparseBudgetEnforcedAfterSpillingToSparseIndexAndFailuresDoNotSpendBudget() {
+        Object[] data = new Object[70];
+        for (int i = 0; i < data.length; i++) data[i] = i;
+        data[69] = Double.NaN;
+        SequenceList<?> source = SequenceList.copyOf(Arrays.asList(data));
+        // 70 项底表、每行 7 项最多记住 10 种映射；第 9 种起迁入哈希表索引，失败行不占预算，第 11 种超预算。
+        final int[] offsets = {0, 0, 1, 2, 3, 4, 5, 6, 7, 8, -1, 9, 10, 10, 9, 0, 8, -1};
+        BatchColumn input = new BatchColumn() {
+            @Override public int size() { return offsets.length; }
+            @Override public Object valueAt(int row) {
+                int offset = offsets[row];
+                if (offset < 0) return source.select(null, 7, i -> i == 6 ? 69 : i);
+                return source.select(null, 7, i -> offset + i);
+            }
+        };
+        BatchOperatorResult result = batch("min", offsets.length, input, repeat(100, offsets.length));
+        assertEquals(2, result.rowFailures().size());
+        assertTrue(result.rowFailures().get(10).getMessage().contains("index 6"));
+        assertTrue(result.rowFailures().get(17).getMessage().contains("index 6"));
+        for (int row = 0; row < offsets.length; row++) {
+            if (offsets[row] < 0) continue;
+            List<Integer> expected = new ArrayList<Integer>(7);
+            for (int j = 0; j < 7; j++) expected.add(offsets[row] + j);
+            assertEquals("row " + row, expected, result.values().valueAt(row));
+        }
+        assertEquals(0, result.positionReuseStats().tables());
+        assertEquals(0, result.positionReuseStats().lookups());
+        assertEquals(16 * 7, result.positionReuseStats().visits());
+        assertEquals(12 * 7, result.positionReuseStats().computed());
+        assertEquals(4 * 7, result.positionReuseStats().rowHits());
+    }
 }

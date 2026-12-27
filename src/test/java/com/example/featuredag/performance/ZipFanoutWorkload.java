@@ -31,6 +31,7 @@ public final class ZipFanoutWorkload implements Supplier<Object> {
     private final int distinct;
     private final boolean missing;
     private final boolean ceil;
+    private final boolean grouped;
     private int cursor;
 
     /** -1 selects a balanced 0/1/16/64 mix. Missing rows omit the key entirely. */
@@ -41,6 +42,19 @@ public final class ZipFanoutWorkload implements Supplier<Object> {
 
     public ZipFanoutWorkload(int hits, int outputs, int distinct, boolean missing, boolean ceil,
                              boolean fusion) throws Exception {
+        this(hits, outputs, distinct, missing, ceil, fusion, false);
+    }
+
+    /** Timed and diagnostic JVMs must construct exactly the same input order. */
+    public static ZipFanoutWorkload fromRow(String[] row) throws Exception {
+        return new ZipFanoutWorkload(Integer.parseInt(row[1]), Integer.parseInt(row[2]),
+                Integer.parseInt(row[3]), "1".equals(row[4]), "1".equals(row[5]),
+                Boolean.getBoolean("zip.fusion"), row.length > 10 && "1".equals(row[10]));
+    }
+
+    private ZipFanoutWorkload(int hits, int outputs, int distinct, boolean missing, boolean ceil,
+                              boolean fusion, boolean grouped) throws Exception {
+        this.grouped = grouped;
         if (hits < -1 || hits > HISTORY || distinct <= 0 || distinct > outputs) {
             throw new IllegalArgumentException("Bad hit count or fanout");
         }
@@ -51,9 +65,17 @@ public final class ZipFanoutWorkload implements Supplier<Object> {
         this.ceil = ceil;
         Set<String> targets = new LinkedHashSet<String>();
         String config = config(targets);
-        engine = FeatureDagEngine.init(config, InitOptions.builder()
+        InitOptions.Builder options = InitOptions.builder()
                 .environment(ExecutionEnvironment.ONLINE).propagateMissingInputs(true)
-                .fusionEnabled(fusion).targetFeatures(targets).build());
+                .fusionEnabled(fusion).targetFeatures(targets);
+        // 同一份压测代码也会在尚无该开关的旧版引擎上运行。只在初始化时探测一次。
+        try {
+            InitOptions.Builder.class.getMethod("standalonePositionReuseEnabled", boolean.class)
+                    .invoke(options, true);
+        } catch (NoSuchMethodException legacy) {
+            // 旧版使用其原生执行路径。
+        }
+        engine = FeatureDagEngine.init(config, options.build());
         // Verify the actual rewrite outside the timed request, including in the timing JVM.
         String plan = engine.describePhysicalPlan();
         int zipNodes = 0;
@@ -146,6 +168,10 @@ public final class ZipFanoutWorkload implements Supplier<Object> {
                 item.put("item_tag", Collections.singletonList(Integer.toString(key)));
             }
             items.add(item);
+        }
+        if (grouped) {
+            // Only permute the rows. Match counts, missing cells and per-key frequencies stay fixed.
+            items.sort(java.util.Comparator.comparing(item -> String.valueOf(item.get("item_tag"))));
         }
         return OnlineGenerateRequest.borrowed("zip-" + seed, shared, items);
     }

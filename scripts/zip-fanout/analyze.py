@@ -160,7 +160,7 @@ def host_summary(forks):
 
 def main():
     cfg=read_matrix(root/'matrix.csv')
-    counts=check_counts(root, cfg)
+    counts=check_counts(root, cfg, allow_historical=True)
     fusion=fusion_mode(root)
     forks={p.stem:enrich(p) for p in sorted(raw.glob('p[0-9]*.csv'))}
     require(forks, 'Missing timing data')
@@ -203,12 +203,19 @@ def main():
         line=dict(scenario=name,fusion=fusion,hits=case['hits'],outputs=case['outputs'],distinct=case['distinct'],
                   missing50=case['missing50'],ceil=case['ceil'],n_per_version=n,
                   output_positions=int(counts['base'][name]['output_positions']),
-                  double_joins=int(counts['base'][name]['double_joins']),
+                  grouped=case.get('grouped', 0),
+                  base_double_joins=int(counts['base'][name]['double_joins']),
+                  double_joins=int(counts['patch'][name]['double_joins']),
+                  position_hits=counts['patch'][name].get('position_hits',0),
+                  position_misses=counts['patch'][name].get('position_misses',0),
+                  projected_rows=counts['patch'][name].get('projected_rows',0),
+                  boxed_reads=counts['patch'][name].get('boxed_reads',0),
                   base_fast_joins=int(counts['base'][name]['integer_fast_path']),
                   fast_joins=int(counts['patch'][name]['integer_fast_path']),
                   triple_calls=counts['patch'][name].get('triple_calls',0),
                   primitive_reads=counts['patch'][name].get('primitive_reads',0),
-                  pair_calls=counts['base'][name]['pair_calls'],cache_hits=counts['base'][name]['cache_hits'],
+                  base_pair_calls=counts['base'][name]['pair_calls'],base_cache_hits=counts['base'][name]['cache_hits'],
+                  pair_calls=counts['patch'][name]['pair_calls'],cache_hits=counts['patch'][name]['cache_hits'],
                   approx_tail_n=int(math.ceil(.01*n)))
         for key in ('p50_ms','p95_ms','p99_ms','p100_ms','avg_cpu_ms','avg_mib','avg_bytes','over_50ms'):
             a,b=[r[key] for r in stats]

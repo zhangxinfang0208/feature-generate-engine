@@ -31,9 +31,7 @@ public final class ZipFanoutBenchmark {
 
     private static Supplier<?> load(ClassLoader loader, String[] row) throws Exception {
         Class<?> type = loader.loadClass("com.example.featuredag.performance.ZipFanoutWorkload");
-        return (Supplier<?>) type.getConstructor(int.class, int.class, int.class, boolean.class, boolean.class)
-                .newInstance(Integer.parseInt(row[1]), Integer.parseInt(row[2]), Integer.parseInt(row[3]),
-                        Integer.parseInt(row[4]) == 1, Integer.parseInt(row[5]) == 1);
+        return (Supplier<?>) type.getMethod("fromRow", String[].class).invoke(null, (Object) row);
     }
 
     private static final class Samples {

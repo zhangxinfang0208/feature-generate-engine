@@ -365,6 +365,42 @@ public final class BatchPositionReuse {
         return selected;
     }
 
+    /** 同一绑定内只保存成功投影。少量映射直接比较下标，超过小数组容量时迁入哈希表。 */
+    private static final class ZipProjections {
+        private static final int INLINE = 4;
+        private final int limit;
+        private SequenceList.StringProjection[] small;
+        private int count;
+        private Map<SequenceList.IndexKey, SequenceList.StringProjection> index;
+
+        ZipProjections(int limit, SequenceList.StringProjection first) {
+            this.limit = limit;
+            small = new SequenceList.StringProjection[Math.min(INLINE, limit)];
+            small[count++] = first;
+        }
+
+        SequenceList.StringProjection find(SequenceList.Selection<?> input) {
+            if (index != null) return index.get(input.indexKey());
+            for (int i = 0; i < count; i++) {
+                if (small[i].sameIndices(input)) return small[i];
+            }
+            return null;
+        }
+
+        void add(SequenceList.StringProjection result) {
+            // 限制乱序、重复下标的组合数量。索引满后仍可复用位置表中的字符串。
+            if (count >= limit) return;
+            if (index == null && count == small.length) {
+                index = new HashMap<SequenceList.IndexKey, SequenceList.StringProjection>();
+                for (SequenceList.StringProjection row : small) index.put(row.indexKey(), row);
+                small = null;
+            }
+            if (index == null) small[count] = result;
+            else index.put(result.indexKey(), result);
+            count++;
+        }
+    }
+
     private final class Table {
         final int port;
         final int columns;
@@ -374,6 +410,8 @@ public final class BatchPositionReuse {
         final long[] present;
         SequenceList.Selection<?> last;
         SequenceList<?> lastResult;
+        // 索引只属于当前绑定。键仅持有不可变下标，值仅持有已计算的字符串投影。
+        ZipProjections zipRows;
 
         Table(int port, SequenceList<?> source, List<Object> args, int columns) {
             this.port = port;
@@ -398,6 +436,15 @@ public final class BatchPositionReuse {
                 lookups += input.size();
                 return lastResult;
             }
+            if (zipRows != null) {
+                SequenceList.StringProjection projection = zipRows.find(input);
+                if (projection != null) {
+                    lookups += input.size();
+                    last = input;
+                    lastResult = projection;
+                    return projection;
+                }
+            }
             for (int i = 0; i < input.size(); i++) {
                 int pos = input.baseIndex(i);
                 lookups++;
@@ -413,9 +460,17 @@ public final class BatchPositionReuse {
         }
 
         private SequenceList<?> remember(SequenceList.Selection<?> input) {
+            SequenceList<?> result = buffer.project(input);
+            // 首次出现第二种映射时才分配索引。建表前后都走这里，失败行不会进入索引。
+            if (result instanceof SequenceList.StringProjection && lastResult != null) {
+                if (zipRows == null) {
+                    zipRows = new ZipProjections(source.size(), (SequenceList.StringProjection) lastResult);
+                }
+                zipRows.add((SequenceList.StringProjection) result);
+            }
             last = input;
-            lastResult = input.project(buffer.results);
-            return lastResult;
+            lastResult = result;
+            return result;
         }
     }
 }

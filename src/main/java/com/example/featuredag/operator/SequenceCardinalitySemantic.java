@@ -17,6 +17,8 @@ public final class SequenceCardinalitySemantic implements OperatorSemantic {
         return sequenceInputIndex;
     }
 
+    public int getSequenceInputIndex() { return sequenceInputIndex; }
+
     @Override
     public boolean equals(Object other) {
         if (this == other) {

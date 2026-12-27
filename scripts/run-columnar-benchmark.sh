@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-mvn -q -DskipTests test-compile dependency:build-classpath -Dmdep.outputFile=target/benchmark-classpath.txt
+mvn -q -DskipTests -Pjdk21-benchmarks test-compile dependency:build-classpath -Dmdep.outputFile=target/benchmark-classpath.txt
 BENCH_CP="target/test-classes:target/classes:$(cat target/benchmark-classpath.txt)"
 mkdir -p target/columnar-baseline
 for round in 1 2 3; do

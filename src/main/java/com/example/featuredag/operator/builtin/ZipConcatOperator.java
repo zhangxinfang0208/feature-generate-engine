@@ -7,6 +7,7 @@ import com.example.featuredag.operator.BatchOperatorCall;
 import com.example.featuredag.operator.BatchOperatorResult;
 import com.example.featuredag.operator.BatchOperatorResultBuilder;
 import com.example.featuredag.operator.BatchPositionReuse;
+import com.example.featuredag.operator.FloatingDecimalText;
 import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.OperatorInputMetadata;
 import com.example.featuredag.operator.OperatorSemantic;
@@ -237,11 +238,11 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
                 continue;
             }
             Object value = source.get(row);
-            // 短宽 Double 序列实测走 JDK 的 toString 格式化后再追加更省时。
-            if (value instanceof Double) joined.append(value.toString());
+            // 统一使用跨 JDK 一致的浮点十进制格式；JDK 21 上直接内联到 Double/Float.toString。
+            if (value instanceof Double) joined.append(FloatingDecimalText.formatDouble(((Double) value).doubleValue()));
             else if (value instanceof Long) joined.append(((Long) value).longValue());
             else if (value instanceof Integer) joined.append(((Integer) value).intValue());
-            else if (value instanceof Float) joined.append(value.toString());
+            else if (value instanceof Float) joined.append(FloatingDecimalText.formatFloat(((Float) value).floatValue()));
             else if (value instanceof Map<?, ?>) {
                 throw eventElement(column, row);
             } else joined.append(value);
@@ -264,7 +265,7 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
             return new StringSequence(size, row -> {
                 Object a = left.get(row);
                 if (a instanceof Map<?, ?>) throw eventElement(0, row);
-                return String.valueOf(a) + delimiter + numbers.longAt(row);
+                return FloatingDecimalText.formatObject(a) + delimiter + numbers.longAt(row);
             });
         }
         if (right instanceof DoubleSequence) {
@@ -272,7 +273,7 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
             return new StringSequence(size, row -> {
                 Object a = left.get(row);
                 if (a instanceof Map<?, ?>) throw eventElement(0, row);
-                return joinDouble(String.valueOf(a), delimiter, numbers.doubleAt(row));
+                return joinDouble(FloatingDecimalText.formatObject(a), delimiter, numbers.doubleAt(row));
             });
         }
         return new StringSequence(size, row -> joinPairAt(left, right, delimiter, row));
@@ -282,10 +283,10 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
         Object a = left.get(row);
         if (a instanceof Map<?, ?>) throw eventElement(0, row);
         if (SequenceList.hasLongs(right)) {
-            return String.valueOf(a) + delimiter + SequenceList.longAt(right, row);
+            return FloatingDecimalText.formatObject(a) + delimiter + SequenceList.longAt(right, row);
         }
         if (SequenceList.hasDoubles(right)) {
-            return joinDouble(String.valueOf(a), delimiter, SequenceList.doubleAt(right, row));
+            return joinDouble(FloatingDecimalText.formatObject(a), delimiter, SequenceList.doubleAt(right, row));
         }
         Object b = right.get(row);
         if (b instanceof Map<?, ?>) throw eventElement(1, row);
@@ -295,7 +296,7 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
         if (a instanceof String && b instanceof Double) {
             return joinDouble((String) a, delimiter, ((Double) b).doubleValue());
         }
-        return String.valueOf(a) + delimiter + String.valueOf(b);
+        return FloatingDecimalText.formatObject(a) + delimiter + FloatingDecimalText.formatObject(b);
     }
 
     private static String joinDouble(String prefix, String delimiter, double value) {
@@ -303,7 +304,7 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
         if (isPlainInteger(value, whole)) {
             return prefix + delimiter + whole + ".0";
         }
-        return prefix + delimiter + value;
+        return prefix + delimiter + FloatingDecimalText.formatDouble(value);
     }
 
     private static void appendDouble(StringBuilder joined, double value) {
@@ -311,7 +312,7 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
         if (isPlainInteger(value, whole)) {
             joined.append(whole).append(".0");
         } else {
-            joined.append(Double.toString(value));
+            joined.append(FloatingDecimalText.formatDouble(value));
         }
     }
 

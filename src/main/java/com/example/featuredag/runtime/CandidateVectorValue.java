@@ -43,6 +43,7 @@ public final class CandidateVectorValue implements ValueHandle {
     }
 
     public List<Object> values() { return values; }
+    public List<Object> getValues() { return values; }
     @Override public ValueShape shape() { return ValueShape.CANDIDATE_VECTOR; }
     @Override public Object raw() { return values; }
     public int size() { return values.size(); }

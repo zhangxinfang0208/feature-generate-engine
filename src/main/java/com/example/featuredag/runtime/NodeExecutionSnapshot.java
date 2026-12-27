@@ -149,6 +149,24 @@ public final class NodeExecutionSnapshot {
     public int fallbackCount() { return fallbackCount; }
     public String errorType() { return errorType; }
 
+    // JavaBean getters preserve default Jackson serialization parity with the original Java record.
+    public String getPhysicalNodeId() { return physicalNodeId; }
+    public String getExecutorId() { return executorId; }
+    public OperatorInvocationKind getOperatorInvocationKind() { return operatorInvocationKind; }
+    public BatchDomain getBatchDomain() { return batchDomain; }
+    public int getBatchRowCount() { return batchRowCount; }
+    public ExecutionStage getExecutionStage() { return executionStage; }
+    public CachePolicy getCachePolicy() { return cachePolicy; }
+    public ExecutionStatus getStatus() { return status; }
+    public long getDurationNanos() { return durationNanos; }
+    public Map<CacheKind, CacheStats> getCacheStats() { return cacheStats; }
+    public int getInputCount() { return inputCount; }
+    public int getUniqueInputCount() { return uniqueInputCount; }
+    public boolean isFallbackUsed() { return fallbackUsed; }
+    public int getOperatorFailureCount() { return operatorFailureCount; }
+    public int getFallbackCount() { return fallbackCount; }
+    public String getErrorType() { return errorType; }
+
     @Override
     public boolean equals(Object obj) {
         if (this == obj) return true;

@@ -58,6 +58,12 @@ public final class FeatureOutputDescriptor {
         return sequenceMaxLength;
     }
 
+    public String getFeatureName() { return featureName; }
+    public String getStoreName() { return storeName; }
+    public int getOrder() { return order; }
+    public int getDeclarationIndex() { return declarationIndex; }
+    public Integer getSequenceMaxLength() { return sequenceMaxLength; }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;

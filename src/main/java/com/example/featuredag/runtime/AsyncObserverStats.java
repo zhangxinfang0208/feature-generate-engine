@@ -46,6 +46,13 @@ public final class AsyncObserverStats {
         return pending;
     }
 
+    // JavaBean getters preserve default Jackson serialization parity with the original Java record.
+    public long getAccepted() { return accepted; }
+    public long getDropped() { return dropped; }
+    public long getExported() { return exported; }
+    public long getExportFailures() { return exportFailures; }
+    public int getPending() { return pending; }
+
     @Override
     public boolean equals(Object obj) {
         if (this == obj) return true;

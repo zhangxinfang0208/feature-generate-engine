@@ -57,7 +57,7 @@ public final class ZipConcatDoubleTest {
     private void checkAgainstJdk(List<Double> values, String prefix, String delimiter) {
         List<String> expected = new ArrayList<String>();
         for (Double value : values) {
-            expected.add(prefix + delimiter + Double.toString(value));
+            expected.add(prefix + delimiter + FloatingDecimalText.formatDouble(value.doubleValue()));
         }
         assertEquals(expected, zip.evaluate(Arrays.<Object>asList(
                 Collections.nCopies(values.size(), prefix), values,

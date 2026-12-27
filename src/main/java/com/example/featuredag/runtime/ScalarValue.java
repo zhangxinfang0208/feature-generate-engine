@@ -13,6 +13,7 @@ public final class ScalarValue implements ValueHandle {
     }
 
     public Object value() { return value; }
+    public Object getValue() { return value; }
     @Override public ValueShape shape() { return ValueShape.SCALAR; }
     @Override public Object raw() { return value; }
 

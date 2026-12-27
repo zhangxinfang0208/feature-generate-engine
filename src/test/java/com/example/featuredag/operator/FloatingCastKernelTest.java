@@ -1,5 +1,6 @@
 package com.example.featuredag.operator;
 
+import com.example.featuredag.internal.CanonicalFloatingDecimal;
 import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.operator.builtin.ToBigintOperator;
 import com.example.featuredag.operator.builtin.ToIntOperator;
@@ -21,7 +22,7 @@ public class FloatingCastKernelTest {
             assertThrows(IllegalArgumentException.class, () -> toLong.evaluate(Jdk8Compat.<Object>listOf(n)));
             return;
         }
-        BigDecimal truncated = new BigDecimal(n.toString()).setScale(0, RoundingMode.DOWN);
+        BigDecimal truncated = new BigDecimal(CanonicalFloatingDecimal.formatObject(n)).setScale(0, RoundingMode.DOWN);
         if (truncated.compareTo(BigDecimal.valueOf(Long.MIN_VALUE)) >= 0
                 && truncated.compareTo(BigDecimal.valueOf(Long.MAX_VALUE)) <= 0) {
             assertEquals(truncated.longValueExact(), toLong.evaluate(Jdk8Compat.<Object>listOf(n)));

@@ -1,6 +1,7 @@
 package com.example.featuredag.api;
 
 import com.example.featuredag.config.FeatureConfig;
+import com.example.featuredag.internal.CanonicalFloatingDecimal;
 import com.example.featuredag.internal.Jdk8Compat;
 
 import java.io.Serializable;
@@ -109,7 +110,7 @@ public final class BaseInputAdapter implements Serializable {
     private boolean absent(Object value) {
         return value == null || "".equals(value)
                 || (marker != null && (value instanceof CharSequence || value instanceof Number)
-                        && marker.equals(value.toString()));
+                        && marker.equals(CanonicalFloatingDecimal.formatObject(value)));
     }
 
     private Object typed(Object value) {
@@ -139,6 +140,6 @@ public final class BaseInputAdapter implements Serializable {
     }
 
     private static BigDecimal decimal(Object value) {
-        return new BigDecimal(String.valueOf(value));
+        return new BigDecimal(CanonicalFloatingDecimal.formatObject(value));
     }
 }

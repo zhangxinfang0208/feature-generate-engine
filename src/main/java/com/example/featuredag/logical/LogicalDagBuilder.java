@@ -12,6 +12,7 @@ import com.example.featuredag.expression.AstLiteral;
 import com.example.featuredag.expression.AstNode;
 import com.example.featuredag.expression.AstObjectLiteral;
 import com.example.featuredag.expression.ExpressionParser;
+import com.example.featuredag.internal.CanonicalFloatingDecimal;
 import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.operator.OperatorDefinition;
 import com.example.featuredag.operator.OperatorInference;
@@ -586,7 +587,7 @@ public final class LogicalDagBuilder {
             return frame("M", payload.toString());
         }
         String atom = frame("T", value.getClass().getName())
-                + frame("V", String.valueOf(value));
+                + frame("V", CanonicalFloatingDecimal.formatObject(value));
         return frame("A", atom);
     }
 

@@ -39,6 +39,10 @@ public final class KeyedSequenceFilterSemantic implements OperatorSemantic {
         return keyDomain;
     }
 
+    public int getSequenceInputIndex() { return sequenceInputIndex; }
+    public int getKeyInputIndex() { return keyInputIndex; }
+    public SequenceKeyDomain getKeyDomain() { return keyDomain; }
+
     @Override
     public boolean equals(Object other) {
         if (this == other) {

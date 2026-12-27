@@ -3,6 +3,7 @@ package com.example.featuredag.operator.builtin;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.operator.BorrowedArgumentsKernel;
+import com.example.featuredag.operator.FloatingDecimalText;
 import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.OperatorInputMetadata;
 
@@ -66,7 +67,7 @@ public final class JoinOperator extends AbstractBuiltinOperator implements Borro
                         "join does not support object element at index " + index);
             }
             if (index > 0) result.append(delimiter);
-            result.append(String.valueOf(element));
+            result.append(FloatingDecimalText.formatObject(element));
         }
         return result.toString();
     }

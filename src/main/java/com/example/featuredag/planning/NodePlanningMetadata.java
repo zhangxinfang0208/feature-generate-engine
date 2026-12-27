@@ -35,6 +35,12 @@ public final class NodePlanningMetadata {
     public long estimatedSizeBytes() { return estimatedSizeBytes; }
     public boolean failureRecoveryRequired() { return failureRecoveryRequired; }
 
+    public int getReferenceCount() { return referenceCount; }
+    public Set<String> getReachableRootNodeIds() { return reachableRootNodeIds; }
+    public boolean isCacheEligible() { return cacheEligible; }
+    public long getEstimatedSizeBytes() { return estimatedSizeBytes; }
+    public boolean isFailureRecoveryRequired() { return failureRecoveryRequired; }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;

@@ -12,6 +12,7 @@ import com.example.featuredag.expression.AstFeatureRef;
 import com.example.featuredag.expression.AstNode;
 import com.example.featuredag.expression.AstObjectLiteral;
 import com.example.featuredag.expression.ExpressionParser;
+import com.example.featuredag.internal.CanonicalFloatingDecimal;
 import com.example.featuredag.internal.Jdk8Compat;
 
 import java.math.BigDecimal;
@@ -427,7 +428,7 @@ public final class FeatureConfigMapper {
                 Number number = (Number) value;
                 try {
                     // 配置默认值必须是 long 范围内的精确整数，禁止小数截断或溢出回绕。
-                    return Long.valueOf(new BigDecimal(number.toString()).longValueExact());
+                    return Long.valueOf(new BigDecimal(CanonicalFloatingDecimal.formatObject(number)).longValueExact());
                 } catch (ArithmeticException | NumberFormatException error) {
                     throw invalidDefault(featureName, type, value);
                 }

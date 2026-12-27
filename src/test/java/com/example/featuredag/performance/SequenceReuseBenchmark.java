@@ -3,7 +3,6 @@ package com.example.featuredag.performance;
 import com.example.featuredag.api.FeatureDagEngine;
 import com.example.featuredag.api.InitOptions;
 import com.example.featuredag.api.OnlineGenerateRequest;
-import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.operator.BatchColumn;
 import com.example.featuredag.operator.BatchDomain;
 import com.example.featuredag.operator.BatchLayout;
@@ -18,6 +17,8 @@ import com.sun.management.ThreadMXBean;
 import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -63,7 +64,7 @@ public final class SequenceReuseBenchmark {
 
         Task(String name, List<?> left, List<?> right) {
             this(name, new BatchOperatorCall(LAYOUT,
-                    Jdk8Compat.<BatchColumn>listOf(new ListBatchColumn(left), new ListBatchColumn(right))));
+                    Arrays.<BatchColumn>asList(new ListBatchColumn(left), new ListBatchColumn(right))));
         }
 
         String name() {
@@ -77,7 +78,7 @@ public final class SequenceReuseBenchmark {
         void verify() {
             BatchOperatorResult result = REGISTRY.evaluateBatch(name, call);
             for (int row = 0; row < ROWS; row++) {
-                Object expected = REGISTRY.evaluate(name, Jdk8Compat.<Object>listOf(
+                Object expected = REGISTRY.evaluate(name, Arrays.<Object>asList(
                         call.arguments().get(0).valueAt(row), call.arguments().get(1).valueAt(row)));
                 if (!expected.equals(result.values().valueAt(row))) throw new AssertionError(name + " row " + row);
             }
@@ -93,7 +94,7 @@ public final class SequenceReuseBenchmark {
         for (int i = 0; i < distinct; i++) {
             String key = Integer.toString(80000000 + i);
             keys.add(key);
-            pool.add(Jdk8Compat.<String, Object>mapOf("key", key, "id", Integer.valueOf(i)));
+            pool.add(mapOf2("key", (Object) key, "id", Integer.valueOf(i)));
         }
         for (int row = 0; row < ROWS; row++) {
             if (row % reuse == 0) {
@@ -114,19 +115,19 @@ public final class SequenceReuseBenchmark {
             for (int i = 0; i < 5; i++) targets.add(new String(keys.get((row * 13 + i * 29) % distinct)));
             queries.add(targets);
         }
-        return Jdk8Compat.listOf(new Task("find_indices_any", sources, queries), new Task("hit", events, queries),
+        return Arrays.asList(new Task("find_indices_any", sources, queries), new Task("hit", events, queries),
                 new Task("intersection", sources, queries), new Task("intersection", queries, sources));
     }
 
     private static Supplier<?> online(List<Task> tasks) {
         FeatureDagEngine engine = FeatureDagEngine.init(CONFIG,
                 InitOptions.builder().environment(ExecutionEnvironment.ONLINE).build());
-        Map<String, List<?>> shared = Jdk8Compat.<String, List<?>>mapOf(
+        Map<String, List<?>> shared = mapOf2(
                 "history", (List<?>) tasks.get(0).call().arguments().get(0).valueAt(0),
                 "events", (List<?>) tasks.get(1).call().arguments().get(0).valueAt(0));
         List<Map<String, List<?>>> candidates = new ArrayList<>();
         for (int row = 0; row < ROWS; row++) {
-            candidates.add(Jdk8Compat.<String, List<?>>mapOf(
+            candidates.add(Collections.<String, List<?>>singletonMap(
                     "keys", (List<?>) tasks.get(0).call().arguments().get(1).valueAt(row)));
         }
         OnlineGenerateRequest request = new OnlineGenerateRequest("bench", shared, candidates);
@@ -224,10 +225,17 @@ public final class SequenceReuseBenchmark {
         } else if (threads == 1) {
             for (int i = 0; i < tasks.size(); i++) {
                 String name = i == 3 ? "intersection_right" : tasks.get(i).name();
-                measure(Jdk8Compat.listOf(tasks.get(i)), null, 1, warm, seconds, label + name);
+                measure(Collections.singletonList(tasks.get(i)), null, 1, warm, seconds, label + name);
             }
         } else {
             measure(tasks.subList(0, 3), null, threads, warm, seconds, label + "combined");
         }
+    }
+
+    private static <K, V> Map<K, V> mapOf2(K k1, V v1, K k2, V v2) {
+        Map<K, V> map = new LinkedHashMap<K, V>(4);
+        map.put(k1, v1);
+        map.put(k2, v2);
+        return Collections.unmodifiableMap(map);
     }
 }

@@ -5,7 +5,6 @@ import com.example.featuredag.api.InitOptions;
 import com.example.featuredag.api.OnlineBatchGenerateRequest;
 import com.example.featuredag.api.OnlineBatchGenerateResult;
 import com.example.featuredag.api.OnlineRequestGroup;
-import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.physical.ExecutionEnvironment;
 import com.sun.management.ThreadMXBean;
 
@@ -96,9 +95,9 @@ public final class OnlineSequenceHotspotBenchmark {
         List<List<String>> expected = new ArrayList<>();
         for (int g = 0; g < GROUPS; g++) {
             long now = NOW + g * 3600L;
-            Map<String, List<?>> shared = Jdk8Compat.<String, List<?>>mapOf(
+            Map<String, List<?>> shared = mapOf4(
                     "tags", tags, "ids", ids, "times", times,
-                    "now_ms", Jdk8Compat.listOf(Long.valueOf(now * 1000)));
+                    "now_ms", Collections.singletonList(Long.valueOf(now * 1000)));
             List<Map<String, List<?>>> items = new ArrayList<>();
             for (int j = 0; j < ITEMS; j++) {
                 int row = g * ITEMS + j;
@@ -107,8 +106,8 @@ public final class OnlineSequenceHotspotBenchmark {
                 if (bad && scenario == Scenario.MISSING50) {
                     items.add(Collections.<String, List<?>>emptyMap());
                 } else {
-                    items.add(Jdk8Compat.<String, List<?>>mapOf(
-                            "item_tag", Jdk8Compat.listOf(bad ? "bad-ts" : Integer.toString(tag))));
+                    items.add(Collections.<String, List<?>>singletonMap(
+                            "item_tag", Collections.singletonList(bad ? "bad-ts" : Integer.toString(tag))));
                 }
                 List<String> values = new ArrayList<>();
                 if (bad) {
@@ -164,12 +163,12 @@ public final class OnlineSequenceHotspotBenchmark {
                     first.add(Double.toString(value));
                     second.add(Double.toString(-value));
                     inputs.put("v" + column, row % 2 == 0
-                            ? Jdk8Compat.listOf(Double.valueOf(value))
-                            : Jdk8Compat.listOf(Double.valueOf(value), Double.valueOf(-value)));
+                            ? Collections.singletonList(Double.valueOf(value))
+                            : Arrays.asList(Double.valueOf(value), Double.valueOf(-value)));
                 }
                 items.add(inputs);
-                expected.add(row % 2 == 0 ? Jdk8Compat.listOf(first.toString())
-                        : Jdk8Compat.listOf(first.toString(), second.toString()));
+                expected.add(row % 2 == 0 ? Collections.singletonList(first.toString())
+                        : Arrays.asList(first.toString(), second.toString()));
             }
             groups.add(new OnlineRequestGroup("task-" + group, Collections.<String, List<?>>emptyMap(), items));
         }
@@ -188,16 +187,16 @@ public final class OnlineSequenceHotspotBenchmark {
                 int a = row % 270;
                 int b = (row * 17) % 270;
                 if (missing && row % 2 == 0) {
-                    items.add(Jdk8Compat.<String, List<?>>mapOf("b", Jdk8Compat.listOf(Integer.valueOf(b))));
-                    expected.add(Jdk8Compat.listOf("fallback"));
+                    items.add(Collections.<String, List<?>>singletonMap("b", Collections.singletonList(Integer.valueOf(b))));
+                    expected.add(Collections.singletonList("fallback"));
                 } else {
-                    items.add(Jdk8Compat.<String, List<?>>mapOf(
-                            "a", Jdk8Compat.listOf(Integer.valueOf(a)),
-                            "b", Jdk8Compat.listOf(Integer.valueOf(b))));
-                    expected.add(Jdk8Compat.listOf((tags.contains(a) ? "1" : "0") + "_" + (tags.contains(b) ? "1" : "0")));
+                    items.add(mapOf2(
+                            "a", Collections.singletonList(Integer.valueOf(a)),
+                            "b", Collections.singletonList(Integer.valueOf(b))));
+                    expected.add(Collections.singletonList((tags.contains(a) ? "1" : "0") + "_" + (tags.contains(b) ? "1" : "0")));
                 }
             }
-            groups.add(new OnlineRequestGroup("task-" + g, Jdk8Compat.<String, List<?>>mapOf("tags", tags), items));
+            groups.add(new OnlineRequestGroup("task-" + g, Collections.<String, List<?>>singletonMap("tags", tags), items));
         }
         return new Fixture(new OnlineBatchGenerateRequest("hit-" + seed, groups), expected);
     }
@@ -228,7 +227,7 @@ public final class OnlineSequenceHotspotBenchmark {
         if (scenario == Scenario.WIDE_ZIP) config = wideZipConfig();
         FeatureDagEngine engine = FeatureDagEngine.init(config,
                 InitOptions.builder().environment(ExecutionEnvironment.ONLINE)
-                .propagateMissingInputs(true).targetFeatures(Jdk8Compat.setOf("out")).build());
+                .propagateMissingInputs(true).targetFeatures(Collections.singleton("out")).build());
         List<Fixture> pool = new ArrayList<Fixture>();
         for (int seed = 0; seed < 4; seed++) {
             Fixture fixture;
@@ -271,5 +270,21 @@ public final class OnlineSequenceHotspotBenchmark {
             System.out.printf(Locale.ROOT, "gc=%s count=%d collector_ms=%d%n",
                     collectors.get(i).getName(), gcCounts[i], gcTimes[i]);
         }
+    }
+
+    private static <K, V> Map<K, V> mapOf2(K k1, V v1, K k2, V v2) {
+        Map<K, V> map = new LinkedHashMap<K, V>(4);
+        map.put(k1, v1);
+        map.put(k2, v2);
+        return Collections.unmodifiableMap(map);
+    }
+
+    private static <K, V> Map<K, V> mapOf4(K k1, V v1, K k2, V v2, K k3, V v3, K k4, V v4) {
+        Map<K, V> map = new LinkedHashMap<K, V>(8);
+        map.put(k1, v1);
+        map.put(k2, v2);
+        map.put(k3, v3);
+        map.put(k4, v4);
+        return Collections.unmodifiableMap(map);
     }
 }

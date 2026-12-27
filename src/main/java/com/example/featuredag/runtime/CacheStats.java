@@ -42,6 +42,12 @@ public final class CacheStats {
         return puts;
     }
 
+    // JavaBean getters preserve default Jackson serialization parity with the original Java record.
+    public long getLookups() { return lookups; }
+    public long getHits() { return hits; }
+    public long getMisses() { return misses; }
+    public long getPuts() { return puts; }
+
     public double hitRate() {
         return lookups == 0 ? 0.0 : (double) hits / lookups;
     }

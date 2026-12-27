@@ -20,6 +20,8 @@ public final class SequenceKeyDomain {
         return value;
     }
 
+    public String getValue() { return value; }
+
     @Override
     public boolean equals(Object other) {
         if (this == other) {

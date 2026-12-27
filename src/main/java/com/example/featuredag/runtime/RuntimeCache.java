@@ -94,6 +94,9 @@ public final class RuntimeCache {
             return value;
         }
 
+        public boolean isHit() { return hit; }
+        public Object getValue() { return value; }
+
         @Override
         public boolean equals(Object obj) {
             if (this == obj) return true;

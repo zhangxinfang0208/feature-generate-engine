@@ -38,6 +38,9 @@ public final class PhysicalPlan {
         public String slot() { return slot; }
         public String physicalNodeId() { return physicalNodeId; }
 
+        public String getSlot() { return slot; }
+        public String getPhysicalNodeId() { return physicalNodeId; }
+
         @Override
         public boolean equals(Object o) {
             if (this == o) return true;

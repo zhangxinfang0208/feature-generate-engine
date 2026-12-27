@@ -52,6 +52,12 @@ public final class MappedFeatureSet {
         return outputs;
     }
 
+    public String getFeatureSetName() { return featureSetName; }
+    public String getVersion() { return version; }
+    public List<FeatureDefinition> getDefinitions() { return definitions; }
+    public Set<String> getTargetFeatures() { return targetFeatures; }
+    public List<FeatureOutputDescriptor> getOutputs() { return outputs; }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;

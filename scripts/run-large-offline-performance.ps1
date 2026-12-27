@@ -13,7 +13,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
-    & mvn -q -DskipTests test-compile dependency:build-classpath '-Dmdep.outputFile=target/test-classpath.txt'
+    & mvn -q -DskipTests -Pjdk21-benchmarks test-compile dependency:build-classpath '-Dmdep.outputFile=target/test-classpath.txt'
     if ($LASTEXITCODE -ne 0) { throw 'Compilation failed; JDK 21 and Maven are required' }
     $cp = "target/test-classes;target/classes;$((Get-Content target/test-classpath.txt -Raw).Trim())"
     $sample = $Profile.IsPresent.ToString().ToLowerInvariant()

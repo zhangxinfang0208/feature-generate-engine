@@ -35,6 +35,10 @@ public final class OperatorInference {
         return valueShape;
     }
 
+    public DataType getOutputType() { return outputType; }
+    public Set<EntityScope> getEntityScopes() { return entityScopes; }
+    public ValueShape getValueShape() { return valueShape; }
+
     @Override
     public boolean equals(Object other) {
         if (this == other) {

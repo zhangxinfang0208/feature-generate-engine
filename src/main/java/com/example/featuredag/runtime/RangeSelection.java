@@ -19,6 +19,9 @@ public final class RangeSelection implements SequenceSelection {
     public int startInclusive() { return startInclusive; }
     public int endExclusive() { return endExclusive; }
 
+    public int getStartInclusive() { return startInclusive; }
+    public int getEndExclusive() { return endExclusive; }
+
     @Override public int size() { return endExclusive - startInclusive; }
 
     @Override public int baseIndexAt(int logicalIndex) {

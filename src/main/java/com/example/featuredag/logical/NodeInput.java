@@ -33,6 +33,10 @@ public final class NodeInput {
         return argumentName;
     }
 
+    public String getNodeId() { return nodeId; }
+    public int getInputPort() { return inputPort; }
+    public String getArgumentName() { return argumentName; }
+
     @Override
     public boolean equals(Object other) {
         if (this == other) {

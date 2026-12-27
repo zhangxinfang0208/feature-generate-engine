@@ -20,7 +20,7 @@ try {
     if ($LASTEXITCODE -ne 0 -or $javaSettings -notmatch '(?m)^\s*java.specification.version\s*=\s*21\s*$') {
         throw "This benchmark requires JDK 21. Resolved Java: $javaExecutable"
     }
-    & mvn -q -DskipTests test-compile dependency:build-classpath '-Dmdep.outputFile=target/test-classpath.txt'
+    & mvn -q -DskipTests -Pjdk21-benchmarks test-compile dependency:build-classpath '-Dmdep.outputFile=target/test-classpath.txt'
     if ($LASTEXITCODE -ne 0) { throw 'Benchmark compilation failed' }
     $cp = "target/test-classes;target/classes;$(Get-Content target/test-classpath.txt -Raw)".Trim()
     $observe = $CaptureDiagnostics.IsPresent.ToString().ToLowerInvariant()

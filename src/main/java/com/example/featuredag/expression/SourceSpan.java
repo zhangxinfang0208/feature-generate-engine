@@ -22,6 +22,9 @@ public final class SourceSpan {
         return endOffset;
     }
 
+    public int getStartOffset() { return startOffset; }
+    public int getEndOffset() { return endOffset; }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;

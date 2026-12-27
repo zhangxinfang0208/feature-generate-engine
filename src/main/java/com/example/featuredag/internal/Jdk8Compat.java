@@ -3,7 +3,10 @@ package com.example.featuredag.internal;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
 import java.nio.charset.Charset;
+import java.nio.charset.CodingErrorAction;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.AbstractMap;
@@ -393,14 +396,25 @@ public final class Jdk8Compat {
     public static String readString(Path path, Charset charset) throws IOException {
         Objects.requireNonNull(path, "path");
         Objects.requireNonNull(charset, "charset");
-        return new String(Files.readAllBytes(path), charset);
+        byte[] bytes = Files.readAllBytes(path);
+        return charset.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes))
+                .toString();
     }
 
     public static Path writeString(Path path, CharSequence content, Charset charset) throws IOException {
         Objects.requireNonNull(path, "path");
         Objects.requireNonNull(content, "content");
         Objects.requireNonNull(charset, "charset");
-        return Files.write(path, content.toString().getBytes(charset));
+        ByteBuffer encoded = charset.newEncoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .encode(CharBuffer.wrap(content));
+        byte[] bytes = new byte[encoded.remaining()];
+        encoded.get(bytes);
+        return Files.write(path, bytes);
     }
 
     public static byte[] readAllBytes(InputStream input) throws IOException {

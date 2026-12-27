@@ -165,6 +165,34 @@ public final class ExecutionDiagnostics {
     public Map<CacheKind, CacheStats> cacheStats() { return cacheStats; }
     public List<NodeExecutionSnapshot> nodes() { return nodes; }
 
+    // JavaBean getters preserve default Jackson serialization parity with the original Java record.
+    public String getPlanId() { return planId; }
+    public String getFeatureSetName() { return featureSetName; }
+    public String getVersion() { return version; }
+    public String getExecutionId() { return executionId; }
+    public ExecutionEnvironment getEnvironment() { return environment; }
+    public ExecutionStatus getStatus() { return status; }
+    public ExecutionPhase getFailurePhase() { return failurePhase; }
+    public String getErrorType() { return errorType; }
+    public boolean isSampled() { return sampled; }
+    public boolean isSlow() { return slow; }
+    public ObservationDetailLevel getDetailLevel() { return detailLevel; }
+    public long getTotalDurationNanos() { return totalDurationNanos; }
+    public long getDecodeDurationNanos() { return decodeDurationNanos; }
+    public long getRuntimeDurationNanos() { return runtimeDurationNanos; }
+    public long getEncodeDurationNanos() { return encodeDurationNanos; }
+    public int getGroupCount() { return groupCount; }
+    public int getCandidateCount() { return candidateCount; }
+    public int getOfflineRowCount() { return offlineRowCount; }
+    public int getSourceSequenceCount() { return sourceSequenceCount; }
+    public long getSourceSequenceElementCount() { return sourceSequenceElementCount; }
+    public int getMaxSourceSequenceLength() { return maxSourceSequenceLength; }
+    public int getPhysicalNodeCount() { return physicalNodeCount; }
+    public int getLogicalNodeCount() { return logicalNodeCount; }
+    public int getFusedPhysicalNodeCount() { return fusedPhysicalNodeCount; }
+    public Map<CacheKind, CacheStats> getCacheStats() { return cacheStats; }
+    public List<NodeExecutionSnapshot> getNodes() { return nodes; }
+
     public long cacheLookups() {
         return cacheStats.values().stream().mapToLong(CacheStats::lookups).sum();
     }

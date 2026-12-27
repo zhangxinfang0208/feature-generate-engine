@@ -3,6 +3,7 @@ package com.example.featuredag.api;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.EntityScope;
 import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.internal.CanonicalFloatingDecimal;
 import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.SourceNode;
@@ -302,7 +303,7 @@ final class FeatureInputDecoder {
         }
         try {
             // API 输入边界把所有合法整数载体统一为 Long，保证 BIGINT 运行时契约稳定。
-            return Long.valueOf(new BigDecimal(number.toString()).longValueExact());
+            return Long.valueOf(new BigDecimal(CanonicalFloatingDecimal.formatObject(number)).longValueExact());
         } catch (ArithmeticException | NumberFormatException error) {
             throw invalidBigint(sourceBinding, index, value);
         }

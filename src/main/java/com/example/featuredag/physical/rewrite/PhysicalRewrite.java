@@ -84,6 +84,20 @@ public final class PhysicalRewrite {
     public boolean failureRecoverySupported() { return failureRecoverySupported; }
     public Map<String, Object> executorConfig() { return executorConfig; }
 
+    public String getRuleId() { return ruleId; }
+    public int getPriority() { return priority; }
+    public long getEstimatedBenefit() { return estimatedBenefit; }
+    public String getRootNodeId() { return rootNodeId; }
+    public List<String> getConsumedNodeIds() { return consumedNodeIds; }
+    public List<String> getExternalInputNodeIds() { return externalInputNodeIds; }
+    public String getExecutorId() { return executorId; }
+    public ExecutionStage getExecutionStage() { return executionStage; }
+    public ExecutionMode getExecutionMode() { return executionMode; }
+    public CachePolicy getCachePolicy() { return cachePolicy; }
+    public MaterializationPolicy getMaterializationPolicy() { return materializationPolicy; }
+    public boolean isFailureRecoverySupported() { return failureRecoverySupported; }
+    public Map<String, Object> getExecutorConfig() { return executorConfig; }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;

@@ -28,6 +28,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.*;
 
@@ -41,7 +42,7 @@ public class ElementWiseReuseTest {
             + base("a", "ITEM", "SEQUENCE", "INT") + base("b", "ITEM", "SEQUENCE", "INT")
             + base("names", "USER", "SEQUENCE", "STRING")
             + base("local", "ITEM", "SEQUENCE", "BIGINT");
-    private static final List<Map<String,List<?>>> ROWS = Arrays.asList(
+    private static final List<Map<String,List<?>>> ROWS = Arrays.<Map<String, List<?>>>asList(
             row(Arrays.asList(2,0,2), Arrays.asList(0,1)), row(Arrays.asList(1,2), Arrays.asList(2,1,2)));
 
     private static String base(String name, String scope, String shape, String type) {
@@ -160,7 +161,7 @@ public class ElementWiseReuseTest {
 
     @Test public void zeroMissingAndInvalidIndicesDoNotFillATable() {
         List<Integer> empty = Collections.emptyList();
-        OnlineGenerateRequest input = new OnlineGenerateRequest("r",data(3),Arrays.asList(
+        OnlineGenerateRequest input = new OnlineGenerateRequest("r",data(3),Arrays.<Map<String, List<?>>>asList(
                 row(empty, empty), row(null,empty), row(Arrays.asList(2,3),empty), row(Arrays.asList(-1),empty)));
         Probe p = new Probe();
         List<Map<String,List<?>>> rows = compare(out("x","mul(" + A + ",factor)"),input,p);
@@ -180,7 +181,7 @@ public class ElementWiseReuseTest {
     @Test public void emptyChecksAreLocalToEachGroupEvenWhenGroupsAreInterleavedWithHits() {
         String output = out("x","to_bigint(log_base(" + A + ",2,factor))");
         List<Integer> empty = Collections.emptyList();
-        List<Map<String,List<?>>> rows = Arrays.asList(row(empty,empty), row(Arrays.asList(1),empty), row(empty,empty));
+        List<Map<String,List<?>>> rows = Arrays.<Map<String, List<?>>>asList(row(empty,empty), row(Arrays.asList(1),empty), row(empty,empty));
         OnlineBatchGenerateRequest input = new OnlineBatchGenerateRequest("batch",Arrays.asList(
                 new OnlineRequestGroup("bad",data(0),rows), new OnlineRequestGroup("ok",data(10),rows)));
         Probe p = new Probe();
@@ -204,7 +205,7 @@ public class ElementWiseReuseTest {
     }
 
     @Test public void emptyInputStillValidatesSharedArguments() {
-        OnlineGenerateRequest input = new OnlineGenerateRequest("r",data(0),Collections.singletonList(
+        OnlineGenerateRequest input = new OnlineGenerateRequest("r",data(0),Collections.<Map<String, List<?>>>singletonList(
                 row(Collections.<Integer>emptyList(),Collections.<Integer>emptyList())));
         Probe p = new Probe();
         assertEquals(Collections.singletonList(-99L),
@@ -216,7 +217,7 @@ public class ElementWiseReuseTest {
         String expr = "to_bigint(log_base(add(%s,1),2,100))";
         Map<String,List<?>> data = data(3);
         data.put("xs",Arrays.asList(-2L,3L,Long.MAX_VALUE));
-        OnlineGenerateRequest input = new OnlineGenerateRequest("r",data,Arrays.asList(
+        OnlineGenerateRequest input = new OnlineGenerateRequest("r",data,Arrays.<Map<String, List<?>>>asList(
                 row(Arrays.asList(0,2),Arrays.asList(2,1)), row(Arrays.asList(1),Arrays.asList(1))));
         Probe p = new Probe();
         List<Map<String,List<?>>> rows = compare(out("x",String.format(expr,A)) + "," + out("y",String.format(expr,B)),input,p);
@@ -246,7 +247,7 @@ public class ElementWiseReuseTest {
         List<Long> xs = new ArrayList<Long>(Collections.nCopies(10000,4L));
         shared.put("xs",xs);
         Map<String,List<?>> columns = Collections.<String,List<?>>singletonMap("a",
-                Arrays.asList(Arrays.asList(9999,9999),Arrays.asList(0),null));
+                Arrays.<List<?>>asList(Arrays.asList(9999,9999),Arrays.asList(0),null));
         OnlineColumnarGenerateRequest request = OnlineColumnarGenerateRequest.borrowed(
                 "r",shared,Arrays.asList("A","B","C"),columns);
         String output = out("x","mul(" + A + ",factor)");
@@ -260,7 +261,7 @@ public class ElementWiseReuseTest {
 
     /** 扩展只声明计算能力。不注册规则、执行器或缓存。计数仅供单测观察实际计算量。 */
     private static class Square implements OperatorDefinition {
-        int evaluations;
+        final AtomicInteger evaluations = new AtomicInteger();
         @Override public String name() { return "square"; }
         @Override public int minArguments() { return 1; }
         @Override public int maxArguments() { return 1; }
@@ -279,7 +280,7 @@ public class ElementWiseReuseTest {
             return values;
         }
         private Object square(Object value) {
-            evaluations++;
+            evaluations.incrementAndGet();
             long x = ((Number)value).longValue();
             return x == 2 ? null : Long.valueOf(x * x);
         }
@@ -295,13 +296,13 @@ public class ElementWiseReuseTest {
         List<Map<String,List<?>>> fused = engine(config,true,p.observer,fast).generate(request()).candidateFeatureValues();
         assertEquals(plain,fused);
         assertEquals(Arrays.asList(25L,null,25L),fused.get(0).get("x"));
-        assertEquals(10,normal.evaluations);
-        assertEquals(3,fast.evaluations);
+        assertEquals(10,normal.evaluations.get());
+        assertEquals(3,fast.evaluations.get());
         assertEquals(3,p.computed);
     }
 
     @Test public void unsafeAndUndeclaredExtensionsStayGeneric() {
-        for (Square extension : Arrays.asList(
+        for (Square extension : Arrays.<Square>asList(
                 new Square() { @Override public boolean deterministic() { return false; } },
                 new Square() { @Override public boolean sideEffectFree() { return false; } },
                 new Square() { @Override public ComputationGranularity granularity() { return ComputationGranularity.GENERAL; } })) {
@@ -391,7 +392,7 @@ public class ElementWiseReuseTest {
         assertEquals(1,p.tables);
         Map<String,List<?>> columns = new LinkedHashMap<String,List<?>>();
         for (String key : Arrays.asList("a","b")) {
-            columns.put(key,Arrays.asList(ROWS.get(0).get(key),ROWS.get(1).get(key),null));
+            columns.put(key,Arrays.<List<?>>asList(ROWS.get(0).get(key),ROWS.get(1).get(key),null));
         }
         OnlineColumnarGenerateRequest r = OnlineColumnarGenerateRequest.borrowed(
                 "col",shared,Arrays.asList("A","B","C"),columns);
@@ -428,12 +429,12 @@ public class ElementWiseReuseTest {
 
     @Test public void invalidSharedSequenceAndEmptySlicesKeepTheirOwnDefaultsAcrossGroups() {
         List<Integer> empty = Collections.emptyList();
-        List<Map<String,List<?>>> rows = Arrays.asList(row(empty,empty),row(Arrays.asList(0,1),empty),row(empty,empty));
+        List<Map<String,List<?>>> rows = Arrays.<Map<String, List<?>>>asList(row(empty,empty),row(Arrays.asList(0,1),empty),row(empty,empty));
         String config = out("x","to_bigint(discrete(" + A + ",ys))") + ","
                 + stringOut("y","list_concat(" + B + ",names)");
         Map<String,List<?>> bad = data(1);
         bad.put("ys",Arrays.asList(5L,2L));
-        bad.put("names",Collections.emptyList());
+        bad.put("names",Collections.<Object>emptyList());
         Map<String,List<?>> good = data(1);
         good.put("names",Collections.singletonList("ok"));
         OnlineBatchGenerateRequest request = new OnlineBatchGenerateRequest("b",Arrays.asList(
@@ -455,7 +456,7 @@ public class ElementWiseReuseTest {
         input.put("xs",Arrays.asList(2L,Long.MAX_VALUE,3L));
         Probe p = new Probe();
         String config = out("x","to_bigint(discrete(add(" + A + ",1),[2,1]))");
-        compare(config,new OnlineGenerateRequest("err",input,Collections.singletonList(
+        compare(config,new OnlineGenerateRequest("err",input,Collections.<Map<String, List<?>>>singletonList(
                 row(Arrays.asList(0,1),Collections.<Integer>emptyList()))),p);
         assertTrue(p.trace,p.trace.contains("add failed at sequence index 1"));
     }
@@ -467,7 +468,7 @@ public class ElementWiseReuseTest {
         assertEquals(3,p.computed);
         List<Integer> empty = Collections.emptyList();
         OnlineGenerateRequest r = new OnlineGenerateRequest("r",data(10),
-                Arrays.asList(row(empty,empty),row(Collections.singletonList(0),empty)));
+                Arrays.<Map<String, List<?>>>asList(row(empty,empty),row(Collections.singletonList(0),empty)));
         List<Map<String,List<?>>> values = compare(out("x","to_bigint(log_base(" + A + ",1,100))"),r,new Probe());
         assertEquals(empty,values.get(0).get("x"));
         assertEquals(Collections.singletonList(-99L),values.get(1).get("x"));
@@ -497,7 +498,7 @@ public class ElementWiseReuseTest {
     @Test public void templateBindsOncePerGroupAndNodeIncludingEmptyRows() {
         String config = out("x","scale(" + A + ",factor)");
         List<Integer> empty = Collections.emptyList();
-        List<Map<String,List<?>>> rows = Arrays.asList(row(empty,empty),ROWS.get(0),ROWS.get(1),row(empty,empty));
+        List<Map<String,List<?>>> rows = Arrays.<Map<String, List<?>>>asList(row(empty,empty),ROWS.get(0),ROWS.get(1),row(empty,empty));
         OnlineBatchGenerateRequest input = new OnlineBatchGenerateRequest("b",Arrays.asList(
                 new OnlineRequestGroup("one",data(2),rows),new OnlineRequestGroup("two",data(5),rows)));
         Scale normal = new Scale();

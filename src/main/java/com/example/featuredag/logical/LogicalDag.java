@@ -1,5 +1,7 @@
 package com.example.featuredag.logical;
 
+import com.example.featuredag.internal.Jdk8Compat;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -25,10 +27,10 @@ public final class LogicalDag {
             Set<String> rootNodeIds,
             Map<String, String> featureOutputNodeIds,
             List<String> topologicalOrder) {
-        this.nodes = Collections.unmodifiableMap(new LinkedHashMap<>(nodes));
-        this.rootNodeIds = Collections.unmodifiableSet(new LinkedHashSet<>(rootNodeIds));
-        this.featureOutputNodeIds = Collections.unmodifiableMap(new LinkedHashMap<>(featureOutputNodeIds));
-        this.topologicalOrder = List.copyOf(topologicalOrder);
+        this.nodes = Collections.unmodifiableMap(new LinkedHashMap<String, LogicalNode>(nodes));
+        this.rootNodeIds = Collections.unmodifiableSet(new LinkedHashSet<String>(rootNodeIds));
+        this.featureOutputNodeIds = Collections.unmodifiableMap(new LinkedHashMap<String, String>(featureOutputNodeIds));
+        this.topologicalOrder = Jdk8Compat.copyOfList(topologicalOrder);
         validateReferences();
     }
 
@@ -50,9 +52,9 @@ public final class LogicalDag {
     }
 
     public List<LogicalNode> orderedNodes() {
-        List<LogicalNode> ordered = new ArrayList<>(topologicalOrder.size());
+        List<LogicalNode> ordered = new ArrayList<LogicalNode>(topologicalOrder.size());
         for (String id : topologicalOrder) ordered.add(node(id));
-        return List.copyOf(ordered);
+        return Jdk8Compat.copyOfList(ordered);
     }
 
     /**

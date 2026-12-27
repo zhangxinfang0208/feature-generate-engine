@@ -92,4 +92,26 @@ public final class LargeOfflineWorkload {
         }
         return result;
     }
+
+    static void verify(LargeOfflineWorkload workload, FeatureDagEngine engine, int index) {
+        List<Map<String, List<?>>> actual = engine.generateBatch(workload.batch(index)).rows();
+        if (!actual.equals(engine.generateBatch(workload.borrowedBatch(index)).rows())) {
+            throw new AssertionError("Borrowed batch mismatch");
+        }
+        if (actual.size() != workload.rows(index).size()) {
+            throw new AssertionError("Row count mismatch");
+        }
+        for (int row = 0; row < actual.size(); row++) {
+            Map<String, List<?>> expected = workload.expected(workload.rows(index).get(row));
+            if (!expected.equals(actual.get(row))) {
+                throw new AssertionError("Batch oracle mismatch: " + index + "/" + row);
+            }
+            if (!expected.equals(engine.generate(workload.singles(index).get(row)).featureValues())) {
+                throw new AssertionError("Single oracle mismatch: " + index + "/" + row);
+            }
+            if (!expected.equals(engine.generate(workload.borrowedSingles(index).get(row)).featureValues())) {
+                throw new AssertionError("Borrowed single oracle mismatch");
+            }
+        }
+    }
 }

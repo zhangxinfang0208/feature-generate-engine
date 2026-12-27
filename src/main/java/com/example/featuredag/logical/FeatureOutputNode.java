@@ -3,6 +3,7 @@ package com.example.featuredag.logical;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.EntityScope;
 import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.internal.Jdk8Compat;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -53,7 +54,7 @@ public final class FeatureOutputNode extends AbstractLogicalNode {
             Object defaultValue,
             String sourceExpression) {
         super(nodeId, NodeType.FEATURE_OUTPUT,
-                List.of(NodeInput.positional(producerNodeId, 0)),
+                Jdk8Compat.listOf(NodeInput.positional(producerNodeId, 0)),
                 outputType, entityScopes, valueShape, featureName, sourceExpression);
         this.featureName = featureName;
         this.producerNodeId = producerNodeId;
@@ -68,15 +69,17 @@ public final class FeatureOutputNode extends AbstractLogicalNode {
 
     /** 默认值随逻辑节点冻结（C7），避免规划或运行阶段观察到外部容器变更。 */
     private static Object immutableValue(Object value) {
-        if (value instanceof Map<?, ?> map) {
-            Map<Object, Object> copy = new LinkedHashMap<>();
+        if (value instanceof Map<?, ?>) {
+            Map<?, ?> map = (Map<?, ?>) value;
+            Map<Object, Object> copy = new LinkedHashMap<Object, Object>();
             for (Map.Entry<?, ?> entry : map.entrySet()) {
                 copy.put(entry.getKey(), immutableValue(entry.getValue()));
             }
             return Collections.unmodifiableMap(copy);
         }
-        if (value instanceof List<?> list) {
-            List<Object> copy = new ArrayList<>(list.size());
+        if (value instanceof List<?>) {
+            List<?> list = (List<?>) value;
+            List<Object> copy = new ArrayList<Object>(list.size());
             for (Object element : list) {
                 copy.add(immutableValue(element));
             }

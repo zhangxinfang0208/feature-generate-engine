@@ -1,5 +1,6 @@
 package com.example.featuredag.runtime;
 
+import com.example.featuredag.internal.Jdk8Compat;
 import org.junit.Test;
 
 import java.util.ArrayList;
@@ -61,7 +62,7 @@ public class SequenceSelectionStrategyTest {
 
     private static SequenceBlock block(boolean... flags) {
         List<Map<String, Object>> rows = new ArrayList<>();
-        for (boolean flag : flags) rows.add(Map.of("keep", flag));
+        for (boolean flag : flags) rows.add(Jdk8Compat.<String, Object>mapOf("keep", flag));
         return new SequenceBlock("selection-strategy", 0, rows);
     }
 

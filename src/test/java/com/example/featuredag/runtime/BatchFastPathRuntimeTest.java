@@ -2,6 +2,8 @@ package com.example.featuredag.runtime;
 
 import com.example.featuredag.definition.*;
 import com.example.featuredag.expression.ExpressionParser;
+import com.example.featuredag.internal.Jdk8Compat;
+import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.LogicalDagBuilder;
 import com.example.featuredag.operator.*;
 import com.example.featuredag.physical.*;
@@ -21,20 +23,26 @@ public class BatchFastPathRuntimeTest {
     @Test
     public void healthyRowsKeepLocationsInEveryBatchDomain() {
         Probe probe = new Probe(false, false);
-        assertEquals(List.of("-1:0:1", "-1:1:2"), values(run(probe, EntityScope.USER,
-                ExecutionContext.offlineBatch("offline", List.of(score(1), score(2))))));
-        assertEquals(List.of("0:0:1", "0:1:2"), values(run(probe, EntityScope.ITEM,
-                ExecutionContext.onlineRequest("single", Map.of(), List.of(score(1), score(2))))));
-        assertEquals(List.of("0:0:1", "1:0:2"), values(run(probe, EntityScope.USER,
-                ExecutionContext.onlineBatch("requests", List.of("a", "b"),
-                        List.of(score(1), score(2)), List.of(List.of(), List.of())))));
-        assertEquals(List.of("0:0:1", "0:1:2", "2:0:3"), values(run(probe, EntityScope.ITEM,
-                grouped(List.of(score(1), score(2)), List.of(), List.of(score(3))))));
+        assertEquals(Jdk8Compat.listOf("-1:0:1", "-1:1:2"), values(run(probe, EntityScope.USER,
+                ExecutionContext.offlineBatch("offline", Jdk8Compat.listOf(score(1), score(2))))));
+        assertEquals(Jdk8Compat.listOf("0:0:1", "0:1:2"), values(run(probe, EntityScope.ITEM,
+                ExecutionContext.onlineRequest("single", Jdk8Compat.<String, Object>mapOf(),
+                        Jdk8Compat.listOf(score(1), score(2))))));
+        assertEquals(Jdk8Compat.listOf("0:0:1", "1:0:2"), values(run(probe, EntityScope.USER,
+                ExecutionContext.onlineBatch("requests", Jdk8Compat.listOf("a", "b"),
+                        Jdk8Compat.listOf(score(1), score(2)),
+                        Jdk8Compat.<List<Map<String, Object>>>listOf(
+                                Jdk8Compat.<Map<String, Object>>listOf(),
+                                Jdk8Compat.<Map<String, Object>>listOf())))));
+        assertEquals(Jdk8Compat.listOf("0:0:1", "0:1:2", "2:0:3"), values(run(probe, EntityScope.ITEM,
+                grouped(Jdk8Compat.listOf(score(1), score(2)),
+                        Jdk8Compat.<Map<String, Object>>listOf(),
+                        Jdk8Compat.listOf(score(3))))));
 
         List<Map<String, Object>> candidates = new ArrayList<>();
         for (int i = 0; i < 300; i++) candidates.add(score(i));
         List<?> results = values(run(probe, EntityScope.ITEM,
-                ExecutionContext.onlineRequest("large", Map.of(), candidates)));
+                ExecutionContext.onlineRequest("large", Jdk8Compat.<String, Object>mapOf(), candidates)));
         assertEquals(300, results.size());
         assertEquals("0:299:299", results.get(299));
     }
@@ -44,32 +52,34 @@ public class BatchFastPathRuntimeTest {
         Probe probe = new Probe(false, false);
         probe.failAtThirteen = true;
         ExecutionResult result = run(probe, EntityScope.ITEM, grouped(
-                List.of(score(2.5e9), score(1)), List.of(),
-                List.of(score(13), score(2.5e9), score(3), score(2.5e9))));
-        assertEquals(List.of("fallback", "0:1:1", "fallback", "fallback", "2:2:3", "fallback"),
+                Jdk8Compat.listOf(score(2.5e9), score(1)),
+                Jdk8Compat.<Map<String, Object>>listOf(),
+                Jdk8Compat.listOf(score(13), score(2.5e9), score(3), score(2.5e9))));
+        assertEquals(Jdk8Compat.listOf("fallback", "0:1:1", "fallback", "fallback", "2:2:3", "fallback"),
                 values(result));
-        assertEquals(List.of("0:1:1", "2:0:13", "2:2:3"), probe.locations);
+        assertEquals(Jdk8Compat.listOf("0:1:1", "2:0:13", "2:2:3"), probe.locations);
 
         // 首次失败较晚时，快速路径之前已经扫描的健康行也必须进入投影。
         Probe lateFailure = new Probe(false, false);
-        assertEquals(List.of("0:0:1", "0:1:2", "fallback"), values(run(lateFailure, EntityScope.ITEM,
-                ExecutionContext.onlineRequest("late", Map.of(),
-                        List.of(score(1), score(2), score(2.5e9))))));
+        assertEquals(Jdk8Compat.listOf("0:0:1", "0:1:2", "fallback"), values(run(lateFailure, EntityScope.ITEM,
+                ExecutionContext.onlineRequest("late", Jdk8Compat.<String, Object>mapOf(),
+                        Jdk8Compat.listOf(score(1), score(2), score(2.5e9))))));
     }
 
     @Test
     public void kernelFailureOnContinuousRowsAndEmptyOrAllFailedBatches() {
         Probe probe = new Probe(false, false);
         probe.failAtThirteen = true;
-        assertEquals(List.of("0:0:1", "fallback", "0:2:3"), values(run(probe, EntityScope.ITEM,
-                ExecutionContext.onlineRequest("kernel-failure", Map.of(),
-                        List.of(score(1), score(13), score(3))))));
+        assertEquals(Jdk8Compat.listOf("0:0:1", "fallback", "0:2:3"), values(run(probe, EntityScope.ITEM,
+                ExecutionContext.onlineRequest("kernel-failure", Jdk8Compat.<String, Object>mapOf(),
+                        Jdk8Compat.listOf(score(1), score(13), score(3))))));
         int invocations = probe.calls;
-        assertEquals(List.of("fallback", "fallback"), values(run(probe, EntityScope.ITEM,
-                ExecutionContext.onlineRequest("all-failed", Map.of(),
-                        List.of(score(2.5e9), score(2.5e9))))));
+        assertEquals(Jdk8Compat.listOf("fallback", "fallback"), values(run(probe, EntityScope.ITEM,
+                ExecutionContext.onlineRequest("all-failed", Jdk8Compat.<String, Object>mapOf(),
+                        Jdk8Compat.listOf(score(2.5e9), score(2.5e9))))));
         assertTrue(values(run(probe, EntityScope.ITEM,
-                ExecutionContext.onlineRequest("empty", Map.of(), List.of()))).isEmpty());
+                ExecutionContext.onlineRequest("empty", Jdk8Compat.<String, Object>mapOf(),
+                        Jdk8Compat.<Map<String, Object>>listOf()))).isEmpty());
         assertEquals(invocations, probe.calls);
     }
 
@@ -77,24 +87,31 @@ public class BatchFastPathRuntimeTest {
     public void customMutableResultColumnsAreSnapshotted() {
         Probe probe = new Probe(true, false);
         List<?> first = values(run(probe, EntityScope.USER,
-                ExecutionContext.offlineBatch("first", List.of(score(1), score(2)))));
+                ExecutionContext.offlineBatch("first", Jdk8Compat.listOf(score(1), score(2)))));
         probe.lastValues.set(0, "changed");
-        assertEquals(List.of("-1:0:1", "-1:1:2"), first);
+        assertEquals(Jdk8Compat.listOf("-1:0:1", "-1:1:2"), first);
         assertThrows(UnsupportedOperationException.class, first::clear);
         run(probe, EntityScope.USER,
-                ExecutionContext.offlineBatch("second", List.of(score(9))));
-        assertEquals(List.of("-1:0:1", "-1:1:2"), first);
+                ExecutionContext.offlineBatch("second", Jdk8Compat.listOf(score(9))));
+        assertEquals(Jdk8Compat.listOf("-1:0:1", "-1:1:2"), first);
     }
 
     @Test
     public void materializationSharesWithinGroupAndIsolatesGroupsAndCalls() {
         SequenceView view = SequenceView.slice(new SequenceBlock("events", 1,
-                List.of(Map.of("id", 0), Map.of("id", 1), Map.of("id", 2))), 1, 3);
-        for (boolean direct : List.of(false, true)) {
+                Jdk8Compat.<Map<String, Object>>listOf(
+                        Jdk8Compat.<String, Object>mapOf("id", 0),
+                        Jdk8Compat.<String, Object>mapOf("id", 1),
+                        Jdk8Compat.<String, Object>mapOf("id", 2))), 1, 3);
+        for (boolean direct : Jdk8Compat.listOf(false, true)) {
             Probe probe = new Probe(false, direct);
-            ExecutionContext context = ExecutionContext.onlineBatch("views", List.of("a", "b"),
-                    List.of(Map.of("events", view), Map.of("events", view)),
-                    List.of(List.of(score(1), score(2)), List.of(score(3))));
+            ExecutionContext context = ExecutionContext.onlineBatch("views", Jdk8Compat.listOf("a", "b"),
+                    Jdk8Compat.listOf(
+                            Jdk8Compat.<String, Object>mapOf("events", view),
+                            Jdk8Compat.<String, Object>mapOf("events", view)),
+                    Jdk8Compat.listOf(
+                            Jdk8Compat.listOf(score(1), score(2)),
+                            Jdk8Compat.listOf(score(3))));
             runSequence(probe, context);
             assertEquals(3, probe.sequences.size());
             Object first = probe.sequences.get(0);
@@ -103,11 +120,14 @@ public class BatchFastPathRuntimeTest {
                 assertSame(view, first);
                 assertSame(view, probe.sequences.get(2));
             } else {
-                assertEquals(List.of(Map.of("id", 1), Map.of("id", 2)), first);
+                assertEquals(Jdk8Compat.<Map<String, Object>>listOf(
+                        Jdk8Compat.<String, Object>mapOf("id", 1),
+                        Jdk8Compat.<String, Object>mapOf("id", 2)), first);
                 assertNotSame(first, probe.sequences.get(2));
                 assertThrows(UnsupportedOperationException.class, ((List<?>) first)::clear);
-                runSequence(probe, ExecutionContext.onlineBatch("next", List.of("c"),
-                        List.of(Map.of("events", view)), List.of(List.of(score(4)))));
+                runSequence(probe, ExecutionContext.onlineBatch("next", Jdk8Compat.listOf("c"),
+                        Jdk8Compat.listOf(Jdk8Compat.<String, Object>mapOf("events", view)),
+                        Jdk8Compat.listOf(Jdk8Compat.listOf(score(4)))));
                 assertNotSame(first, probe.sequences.get(3));
             }
         }
@@ -115,16 +135,22 @@ public class BatchFastPathRuntimeTest {
 
     private static ExecutionContext grouped(List<Map<String, Object>> a,
             List<Map<String, Object>> b, List<Map<String, Object>> c) {
-        return ExecutionContext.onlineBatch("groups", List.of("a", "b", "c"),
-                List.of(Map.of(), Map.of(), Map.of()), List.of(a, b, c));
+        return ExecutionContext.onlineBatch("groups", Jdk8Compat.listOf("a", "b", "c"),
+                Jdk8Compat.listOf(
+                        Jdk8Compat.<String, Object>mapOf(),
+                        Jdk8Compat.<String, Object>mapOf(),
+                        Jdk8Compat.<String, Object>mapOf()),
+                Jdk8Compat.listOf(a, b, c));
     }
 
-    private static Map<String, Object> score(double value) { return Map.of("score", value); }
+    private static Map<String, Object> score(double value) {
+        return Jdk8Compat.<String, Object>mapOf("score", value);
+    }
 
     private static List<?> values(ExecutionResult result) { return (List<?>) result.feature("result").raw(); }
 
     private static ExecutionResult run(Probe probe, EntityScope scope, ExecutionContext context) {
-        return execute(probe, context, List.of(
+        return execute(probe, context, Jdk8Compat.listOf(
                 FeatureDefinition.raw("score", DataType.DOUBLE, scope, null),
                 FeatureDefinition.builder().name("result").role(FeatureRole.DERIVED)
                         .dataType(DataType.STRING).expressionContent("batch_probe(to_int(score))")
@@ -132,7 +158,7 @@ public class BatchFastPathRuntimeTest {
     }
 
     private static void runSequence(Probe probe, ExecutionContext context) {
-        execute(probe, context, List.of(
+        execute(probe, context, Jdk8Compat.listOf(
                 FeatureDefinition.raw("events", DataType.EVENT_SEQUENCE, EntityScope.USER, null),
                 FeatureDefinition.raw("score", DataType.DOUBLE, EntityScope.ITEM, null),
                 FeatureDefinition.derived("result", DataType.STRING,
@@ -142,8 +168,9 @@ public class BatchFastPathRuntimeTest {
     private static ExecutionResult execute(Probe probe, ExecutionContext context,
             List<FeatureDefinition> definitions) {
         OperatorRegistry registry = OperatorRegistry.standard().register(probe);
-        var dag = new LogicalDagBuilder(new ExpressionParser(), registry).build(definitions, Set.of("result"));
-        var plan = new PhysicalPlanner(registry, new PhysicalRewriteRegistry()).plan(
+        LogicalDag dag = new LogicalDagBuilder(new ExpressionParser(), registry)
+                .build(definitions, Jdk8Compat.setOf("result"));
+        PhysicalPlan plan = new PhysicalPlanner(registry, new PhysicalRewriteRegistry()).plan(
                 new LogicalDagOptimizer(registry).analyze(dag), context.environment(), "fast-path-test");
         return new DagRuntime(registry).execute(plan, context);
     }

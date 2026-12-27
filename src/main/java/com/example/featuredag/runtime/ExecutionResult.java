@@ -1,5 +1,7 @@
 package com.example.featuredag.runtime;
 
+import com.example.featuredag.internal.Jdk8Compat;
+
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
@@ -17,23 +19,23 @@ public final class ExecutionResult {
     public ExecutionResult(
             Map<String, ValueHandle> featureOutputs,
             Map<String, RuntimeNodeState> nodeStates) {
-        this(featureOutputs, nodeStates, Map.of());
+        this(featureOutputs, nodeStates, Jdk8Compat.<CacheKind, CacheStats>mapOf());
     }
 
     public ExecutionResult(
             Map<String, ValueHandle> featureOutputs,
             Map<String, RuntimeNodeState> nodeStates,
             Map<CacheKind, CacheStats> cacheStats) {
-        this.featureOutputs = Collections.unmodifiableMap(new LinkedHashMap<>(featureOutputs));
-        Map<String, RuntimeNodeState> stateSnapshots = new LinkedHashMap<>();
+        this.featureOutputs = Collections.unmodifiableMap(new LinkedHashMap<String, ValueHandle>(featureOutputs));
+        Map<String, RuntimeNodeState> stateSnapshots = new LinkedHashMap<String, RuntimeNodeState>();
         for (Map.Entry<String, RuntimeNodeState> entry : nodeStates.entrySet()) {
             stateSnapshots.put(entry.getKey(), entry.getValue().snapshot());
         }
         this.nodeStates = Collections.unmodifiableMap(stateSnapshots);
         if (cacheStats.isEmpty()) {
-            this.cacheStats = Map.of();
+            this.cacheStats = Jdk8Compat.<CacheKind, CacheStats>mapOf();
         } else {
-            EnumMap<CacheKind, CacheStats> copy = new EnumMap<>(CacheKind.class);
+            EnumMap<CacheKind, CacheStats> copy = new EnumMap<CacheKind, CacheStats>(CacheKind.class);
             copy.putAll(cacheStats);
             this.cacheStats = Collections.unmodifiableMap(copy);
         }

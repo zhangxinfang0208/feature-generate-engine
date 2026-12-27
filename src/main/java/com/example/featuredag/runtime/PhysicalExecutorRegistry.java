@@ -1,7 +1,9 @@
 package com.example.featuredag.runtime;
 
-import com.example.featuredag.physical.PhysicalExecutorIds;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.physical.ExecutorType;
+import com.example.featuredag.physical.PhysicalExecutorIds;
+import com.example.featuredag.physical.PhysicalNode;
 import com.example.featuredag.physical.PhysicalPlan;
 
 import java.util.LinkedHashMap;
@@ -15,7 +17,7 @@ public final class PhysicalExecutorRegistry {
     public PhysicalExecutorRegistry register(String executorId, PhysicalExecutor executor) {
         Objects.requireNonNull(executorId, "executorId");
         Objects.requireNonNull(executor, "executor");
-        if (executorId.isBlank()) throw new IllegalArgumentException("executorId must not be blank");
+        if (Jdk8Compat.isBlank(executorId)) throw new IllegalArgumentException("executorId must not be blank");
         PhysicalExecutor previous = executors.putIfAbsent(executorId, executor);
         if (previous != null) {
             throw new IllegalArgumentException("Physical executor already registered: " + executorId);
@@ -36,7 +38,7 @@ public final class PhysicalExecutorRegistry {
     }
 
     public void validate(PhysicalPlan plan) {
-        for (var node : plan.nodes()) {
+        for (PhysicalNode node : plan.nodes()) {
             if (node.executorType() != ExecutorType.SPECIALIZED) continue;
             require(node.executorId()).validate(node);
         }

@@ -1,5 +1,6 @@
 package com.example.featuredag.performance;
 
+import com.example.featuredag.api.FeatureDagEngine;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
@@ -13,15 +14,15 @@ public class LargeOfflineWorkloadTest {
         assertNotSame(workload.rows(0).get(0).get("b0"), workload.rows(0).get(1).get("b0"));
         assertNotEquals(workload.rows(0).get(0), workload.rows(0).get(1));
         assertNotEquals(workload.rows(0), workload.rows(1));
-        var engine = workload.engine();
-        LargeOfflineBenchmark.verify(workload, engine, 0);
-        LargeOfflineBenchmark.verify(workload, engine, 1);
+        FeatureDagEngine engine = workload.engine();
+        LargeOfflineWorkload.verify(workload, engine, 0);
+        LargeOfflineWorkload.verify(workload, engine, 1);
     }
 
     @Test
     public void singleRowAndShortSequenceAreValid() throws Exception {
         LargeOfflineWorkload workload = new LargeOfflineWorkload(1, 1, 1);
-        LargeOfflineBenchmark.verify(workload, workload.engine(), 0);
+        LargeOfflineWorkload.verify(workload, workload.engine(), 0);
     }
 
     @Test(expected = IllegalArgumentException.class)

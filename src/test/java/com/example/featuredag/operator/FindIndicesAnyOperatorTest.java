@@ -7,6 +7,7 @@ import com.example.featuredag.api.OfflineGenerateRequest;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.EntityScope;
 import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.physical.ExecutionEnvironment;
 import org.junit.Test;
 
@@ -81,7 +82,7 @@ public final class FindIndicesAnyOperatorTest {
         assertEquals(DataType.INT, inference.outputType());
         assertEquals(ValueShape.SEQUENCE, inference.valueShape());
         assertEquals(
-                Set.of(EntityScope.USER, EntityScope.ITEM),
+                Jdk8Compat.setOf(EntityScope.USER, EntityScope.ITEM),
                 inference.entityScopes());
     }
 

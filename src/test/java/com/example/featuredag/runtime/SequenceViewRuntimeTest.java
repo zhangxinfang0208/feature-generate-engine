@@ -6,6 +6,7 @@ import com.example.featuredag.definition.FeatureDefinition;
 import com.example.featuredag.definition.OutputPolicy;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.expression.ExpressionParser;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.LogicalDagBuilder;
 import com.example.featuredag.operator.OperatorDefinition;
@@ -26,7 +27,8 @@ import org.junit.Test;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import java.util.NoSuchElementException;
+import java.util.Objects;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotSame;
@@ -42,17 +44,17 @@ import static org.junit.Assert.assertTrue;
 public final class SequenceViewRuntimeTest {
     @Test
     public void plannedInputModeDirectAndMaterialize() {
-        Map<String, Object> first = Map.of(
+        Map<String, Object> first = Jdk8Compat.<String, Object>mapOf(
                 "itemId", "item-1", "industryId", "a", "timestamp", 1L,
                 "eventType", "view", "value", 1.0);
-        Map<String, Object> second = Map.of(
+        Map<String, Object> second = Jdk8Compat.<String, Object>mapOf(
                 "itemId", "item-2", "industryId", "b", "timestamp", 2L,
                 "eventType", "click", "value", 2.0);
-        Map<String, Object> third = Map.of(
+        Map<String, Object> third = Jdk8Compat.<String, Object>mapOf(
                 "itemId", "item-3", "industryId", "c", "timestamp", 3L,
                 "eventType", "view", "value", 3.0);
         SequenceBlock block = new SequenceBlock(
-                "sequence-view-runtime", 1L, List.of(first, second, third));
+                "sequence-view-runtime", 1L, Jdk8Compat.listOf(first, second, third));
         SequenceView view = SequenceView.slice(block, 1, 3);
         SequenceView otherView = SequenceView.slice(block, 0, 1);
 
@@ -65,7 +67,8 @@ public final class SequenceViewRuntimeTest {
                 sequenceMode(directPlan, "sequence_view_direct_probe"));
         ExecutionResult directResult = new DagRuntime(directRegistry).execute(
                 directPlan,
-                ExecutionContext.offlineRow("direct-view", Map.of("events", view)));
+                ExecutionContext.offlineRow(
+                        "direct-view", Jdk8Compat.<String, Object>mapOf("events", view)));
         SequenceProbeResult directProbe = (SequenceProbeResult) directResult
                 .feature("direct_result").raw();
         assertSame(view, directProbe.argument());
@@ -80,11 +83,12 @@ public final class SequenceViewRuntimeTest {
                 sequenceMode(materializePlan, "sequence_view_list_probe"));
         ExecutionResult materializeResult = new DagRuntime(materializeRegistry).execute(
                 materializePlan,
-                ExecutionContext.offlineRow("materialized-view", Map.of("events", view)));
+                ExecutionContext.offlineRow(
+                        "materialized-view", Jdk8Compat.<String, Object>mapOf("events", view)));
         SequenceProbeResult materializedProbe = (SequenceProbeResult) materializeResult
                 .feature("materialized_result").raw();
         assertTrue(materializedProbe.argument() instanceof List<?>);
-        assertEquals(List.of(second, third), materializedProbe.argument());
+        assertEquals(Jdk8Compat.listOf(second, third), materializedProbe.argument());
         assertThrows(
                 UnsupportedOperationException.class,
                 () -> ((List<Object>) materializedProbe.argument()).add(first));
@@ -93,10 +97,10 @@ public final class SequenceViewRuntimeTest {
                 materializePlan,
                 ExecutionContext.offlineBatch(
                         "materialized-view-batch",
-                        List.of(
-                                Map.of("events", view),
-                                Map.of("events", view),
-                                Map.of("events", otherView))));
+                        Jdk8Compat.listOf(
+                                Jdk8Compat.<String, Object>mapOf("events", view),
+                                Jdk8Compat.<String, Object>mapOf("events", view),
+                                Jdk8Compat.<String, Object>mapOf("events", otherView))));
         OfflineBatchValue batchValues =
                 (OfflineBatchValue) batchResult.feature("materialized_result");
         SequenceProbeResult firstRow = (SequenceProbeResult) batchValues.valueAt(0);
@@ -106,8 +110,8 @@ public final class SequenceViewRuntimeTest {
                 "The same view should be materialized once within one batch group",
                 firstRow.argument(),
                 secondRow.argument());
-        assertEquals(List.of(second, third), firstRow.argument());
-        assertEquals(List.of(first), thirdRow.argument());
+        assertEquals(Jdk8Compat.listOf(second, third), firstRow.argument());
+        assertEquals(Jdk8Compat.listOf(first), thirdRow.argument());
         assertNotSame(
                 "Different views over one block must not share materialized values",
                 thirdRow.argument(),
@@ -118,7 +122,7 @@ public final class SequenceViewRuntimeTest {
     public void directSequenceViewRuntimeBatch() {
         OperatorRegistry registry = OperatorRegistry.standard();
         String outputFeature = "distinct_result";
-        List<FeatureDefinition> definitions = List.of(
+        List<FeatureDefinition> definitions = Jdk8Compat.listOf(
                 FeatureDefinition.raw(
                         "events", DataType.EVENT_SEQUENCE, EntityScope.USER, null),
                 FeatureDefinition.derived(
@@ -127,7 +131,7 @@ public final class SequenceViewRuntimeTest {
                         "count_distinct(events)",
                         OutputPolicy.OUTPUT));
         LogicalDag dag = new LogicalDagBuilder(new ExpressionParser(), registry)
-                .build(definitions, Set.of(outputFeature));
+                .build(definitions, Jdk8Compat.setOf(outputFeature));
         PhysicalPlan plan = new PhysicalPlanner(registry).plan(
                 new LogicalDagOptimizer(registry).analyze(dag),
                 ExecutionEnvironment.OFFLINE,
@@ -136,32 +140,32 @@ public final class SequenceViewRuntimeTest {
                 SequenceViewInputMode.DIRECT,
                 sequenceMode(plan, "count_distinct"));
 
-        Map<String, Object> first = Map.of(
+        Map<String, Object> first = Jdk8Compat.<String, Object>mapOf(
                 "itemId", "item-1", "industryId", "a", "timestamp", 1L,
                 "eventType", "view", "value", 1.0);
-        Map<String, Object> second = Map.of(
+        Map<String, Object> second = Jdk8Compat.<String, Object>mapOf(
                 "itemId", "item-2", "industryId", "b", "timestamp", 2L,
                 "eventType", "view", "value", 2.0);
         SequenceBlock block = new SequenceBlock(
-                "direct-sequence-view-batch", 1L, List.of(first, first, second));
+                "direct-sequence-view-batch", 1L, Jdk8Compat.listOf(first, first, second));
         SequenceView repeatedFirst = SequenceView.slice(block, 0, 2);
         SequenceView firstAndSecond = SequenceView.slice(block, 1, 3);
         ExecutionResult result = new DagRuntime(registry).execute(
                 plan,
                 ExecutionContext.offlineBatch(
                         "direct-sequence-view-batch",
-                        List.of(
-                                Map.of("events", repeatedFirst),
-                                Map.of("events", firstAndSecond))));
+                        Jdk8Compat.listOf(
+                                Jdk8Compat.<String, Object>mapOf("events", repeatedFirst),
+                                Jdk8Compat.<String, Object>mapOf("events", firstAndSecond))));
         OfflineBatchValue values = (OfflineBatchValue) result.feature(outputFeature);
-        assertEquals(List.of(1, 2), values.values());
+        assertEquals(Jdk8Compat.listOf(1, 2), values.values());
     }
 
     @Test
     public void nativeBatchDeltaReadsSequenceViewDirectly() {
         OperatorRegistry registry = OperatorRegistry.standard();
         String outputFeature = "delta_result";
-        List<FeatureDefinition> definitions = List.of(
+        List<FeatureDefinition> definitions = Jdk8Compat.listOf(
                 FeatureDefinition.builder()
                         .name("numbers")
                         .role(com.example.featuredag.definition.FeatureRole.RAW)
@@ -176,7 +180,7 @@ public final class SequenceViewRuntimeTest {
                         "calc_delta_seq(numbers, 1)",
                         OutputPolicy.OUTPUT));
         LogicalDag dag = new LogicalDagBuilder(new ExpressionParser(), registry)
-                .build(definitions, Set.of(outputFeature));
+                .build(definitions, Jdk8Compat.setOf(outputFeature));
         PhysicalPlan plan = new PhysicalPlanner(registry).plan(
                 new LogicalDagOptimizer(registry).analyze(dag),
                 ExecutionEnvironment.OFFLINE,
@@ -185,18 +189,18 @@ public final class SequenceViewRuntimeTest {
                 SequenceViewInputMode.DIRECT,
                 sequenceMode(plan, "calc_delta_seq"));
 
-        TestOperatorSequence repeated = new TestOperatorSequence(List.of(2.0, 4.0));
-        TestOperatorSequence equalButDistinct = new TestOperatorSequence(List.of(2.0, 4.0));
+        TestOperatorSequence repeated = new TestOperatorSequence(Jdk8Compat.listOf(2.0, 4.0));
+        TestOperatorSequence equalButDistinct = new TestOperatorSequence(Jdk8Compat.listOf(2.0, 4.0));
         ExecutionResult result = new DagRuntime(registry).execute(
                 plan,
                 ExecutionContext.offlineBatch(
                         "native-sequence-view-materialization",
-                        List.of(
-                                Map.of("numbers", repeated),
-                                Map.of("numbers", repeated),
-                                Map.of("numbers", equalButDistinct))));
+                        Jdk8Compat.listOf(
+                                Jdk8Compat.<String, Object>mapOf("numbers", repeated),
+                                Jdk8Compat.<String, Object>mapOf("numbers", repeated),
+                                Jdk8Compat.<String, Object>mapOf("numbers", equalButDistinct))));
         OfflineBatchValue values = (OfflineBatchValue) result.feature(outputFeature);
-        assertEquals(List.of(-1.0, -3.0), values.valueAt(0));
+        assertEquals(Jdk8Compat.listOf(-1.0, -3.0), values.valueAt(0));
         assertSame(
                 "Native Batch should reuse the same view identity",
                 values.valueAt(0),
@@ -210,9 +214,9 @@ public final class SequenceViewRuntimeTest {
     @Test
     public void sequenceIndexKeyNormalizationSymmetric() {
         // 索引 key 与查询 key 共用同一归一化器：Integer(1) 字段值与查询 "1" 命中同一索引键。
-        Map<String, Object> event = Map.of("industryId", 1, "value", 1.0);
+        Map<String, Object> event = Jdk8Compat.<String, Object>mapOf("industryId", 1, "value", 1.0);
         SequenceBlock block = new SequenceBlock(
-                "index-normalization", 1L, List.of(event));
+                "index-normalization", 1L, Jdk8Compat.listOf(event));
         SequenceIndexRegistry registry = SequenceIndexRegistry.standard();
         SequenceIndexProvider provider = registry.require(SequenceKeyDomains.INDUSTRY);
         IndexValue index = provider.build(block);
@@ -228,7 +232,7 @@ public final class SequenceViewRuntimeTest {
             OperatorRegistry registry,
             String operatorName,
             String outputFeature) {
-        List<FeatureDefinition> definitions = List.of(
+        List<FeatureDefinition> definitions = Jdk8Compat.listOf(
                 FeatureDefinition.raw(
                         "events", DataType.EVENT_SEQUENCE, EntityScope.USER, null),
                 FeatureDefinition.derived(
@@ -237,7 +241,7 @@ public final class SequenceViewRuntimeTest {
                         operatorName + "(events)",
                         OutputPolicy.OUTPUT));
         LogicalDag dag = new LogicalDagBuilder(new ExpressionParser(), registry)
-                .build(definitions, Set.of(outputFeature));
+                .build(definitions, Jdk8Compat.setOf(outputFeature));
         return new PhysicalPlanner(registry).plan(
                 new LogicalDagOptimizer(registry).analyze(dag),
                 ExecutionEnvironment.OFFLINE,
@@ -252,11 +256,31 @@ public final class SequenceViewRuntimeTest {
                 .filter(candidate -> operatorName.equals(
                         candidate.executorConfig().get("operatorName")))
                 .findFirst()
-                .orElseThrow();
+                .orElseThrow(NoSuchElementException::new);
         return (SequenceViewInputMode) node.executorConfig().get("sequenceViewInputMode");
     }
 
-    private record SequenceProbeResult(Object argument) {}
+    private static final class SequenceProbeResult {
+        private final Object argument;
+
+        private SequenceProbeResult(Object argument) {
+            this.argument = argument;
+        }
+
+        private Object argument() { return argument; }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (this == obj) return true;
+            if (!(obj instanceof SequenceProbeResult)) return false;
+            return Objects.equals(argument, ((SequenceProbeResult) obj).argument);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(argument);
+        }
+    }
 
     private static final class SequenceInputProbeOperator implements OperatorDefinition {
         private final String name;

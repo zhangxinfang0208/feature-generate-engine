@@ -2,6 +2,7 @@ package com.example.featuredag.runtime;
 
 import com.example.featuredag.api.*;
 import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.internal.Jdk8Compat;
 import org.junit.Test;
 
 import java.util.*;
@@ -15,7 +16,7 @@ public class RuntimeInputAndFailureCacheTest {
         shared.put("second", 2);
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("score", 3);
-        List<Map<String, Object>> rows = new ArrayList<>(List.of(row));
+        List<Map<String, Object>> rows = new ArrayList<>(Jdk8Compat.listOf(row));
         ExecutionContext context = ExecutionContext.onlineRequest("public", shared, rows);
         shared.clear(); row.clear(); rows.clear();
         assertEquals(Arrays.asList("first", "second"), new ArrayList<>(context.sharedSourceValues().keySet()));
@@ -33,7 +34,7 @@ public class RuntimeInputAndFailureCacheTest {
         shared.put("u", 1);
         Map<String, Object> candidate = new LinkedHashMap<>();
         candidate.put("item", null);
-        List<Map<String, Object>> rows = new ArrayList<>(List.of(candidate));
+        List<Map<String, Object>> rows = new ArrayList<>(Jdk8Compat.listOf(candidate));
         ExecutionContext context = ExecutionContext.onlineRequestFromOwnedDecodedValues("owned", shared, rows);
         // 只修改允许继续持有的外层列表，不违反内部 Map 的所有权交接契约。
         rows.clear();
@@ -50,7 +51,7 @@ public class RuntimeInputAndFailureCacheTest {
     @Test
     public void failureMemoIsPerRequestAndDoesNotRescanImmutableColumns() {
         EvaluationFailure first = failure("first"), second = failure("second");
-        CountingList source = new CountingList(Arrays.asList(null, first, second));
+        CountingList source = new CountingList(Arrays.<Object>asList(null, first, second));
         OfflineBatchValue values = OfflineBatchValue.owned(source, ValueShape.SCALAR);
         ExecutionContext one = emptyContext("one");
         assertSame(first, one.firstBatchFailure(values));
@@ -59,7 +60,7 @@ public class RuntimeInputAndFailureCacheTest {
         assertEquals(reads, source.reads);
         assertSame(first, emptyContext("two").firstBatchFailure(values));
         assertTrue(source.reads > reads);
-        CountingList healthy = new CountingList(Arrays.asList(1, null, 2));
+        CountingList healthy = new CountingList(Arrays.<Object>asList(1, null, 2));
         OfflineBatchValue ok = OfflineBatchValue.owned(healthy, ValueShape.SCALAR);
         assertNull(one.firstBatchFailure(ok));
         int healthyReads = healthy.reads;
@@ -71,8 +72,9 @@ public class RuntimeInputAndFailureCacheTest {
     public void allBatchDomainsKeepTopLevelFailureSemantics() {
         ExecutionContext context = emptyContext("domains");
         EvaluationFailure error = failure("bad");
-        List<Object> source = new ArrayList<>(Arrays.asList(null, error));
-        List<ValueHandle> handles = List.of(new CandidateVectorValue(source),
+        List<Object> source = new ArrayList<>(Arrays.<Object>asList(null, error));
+        List<ValueHandle> handles = Jdk8Compat.<ValueHandle>listOf(
+                new CandidateVectorValue(source),
                 new OfflineBatchValue(source, ValueShape.SCALAR),
                 new RequestBatchValue(source, ValueShape.SCALAR),
                 new CandidateBatchValue(source, ValueShape.SCALAR));
@@ -81,39 +83,50 @@ public class RuntimeInputAndFailureCacheTest {
             assertSame(error, context.firstBatchFailure(value));
             assertSame(error, context.firstBatchFailure(value));
         }
-        assertNull(context.firstBatchFailure(new CandidateVectorValue(List.of(List.of(error)))));
-        assertNull(context.firstBatchFailure(new ScalarValue(List.of(error))));
-        assertNull(context.firstBatchFailure(new CandidateVectorValue(List.of())));
+        assertNull(context.firstBatchFailure(
+                new CandidateVectorValue(Jdk8Compat.<Object>listOf(Jdk8Compat.listOf(error)))));
+        assertNull(context.firstBatchFailure(new ScalarValue(Jdk8Compat.listOf(error))));
+        assertNull(context.firstBatchFailure(new CandidateVectorValue(Jdk8Compat.<Object>listOf())));
     }
 
     @Test
     public void groupedBroadcastFailureSkipsEmptyGroupAndKeepsCandidateDefaults() {
-        String config = """
-                {"feature_set_name":"memo-test","version":"1","features":[
-                  {"name":"u","raw_name":"u","type":"DOUBLE","definition_type":"BASE","entity_scopes":["USER"]},
-                  {"name":"i","raw_name":"i","type":"DOUBLE","definition_type":"BASE","entity_scopes":["ITEM"]},
-                  {"name":"out","type":"BIGINT","definition_type":"DERIVED",
-                   "expression":"add(to_bigint(i), to_bigint(u))","dft":-1,"output_policy":"OUTPUT"}
-                ]}
-                """;
+        String config = ""
+                + "{\"feature_set_name\":\"memo-test\",\"version\":\"1\",\"features\":[\n"
+                + "  {\"name\":\"u\",\"raw_name\":\"u\",\"type\":\"DOUBLE\",\"definition_type\":\"BASE\",\"entity_scopes\":[\"USER\"]},\n"
+                + "  {\"name\":\"i\",\"raw_name\":\"i\",\"type\":\"DOUBLE\",\"definition_type\":\"BASE\",\"entity_scopes\":[\"ITEM\"]},\n"
+                + "  {\"name\":\"out\",\"type\":\"BIGINT\",\"definition_type\":\"DERIVED\",\n"
+                + "   \"expression\":\"add(to_bigint(i), to_bigint(u))\",\"dft\":-1,\"output_policy\":\"OUTPUT\"}\n"
+                + "]}\n";
         FeatureDagEngine engine = FeatureDagEngine.init(config, InitOptions.online("memo-test"));
-        List<OnlineRequestGroup> groups = List.of(
-                new OnlineRequestGroup("empty", Map.of("u", List.of(Double.NaN)), List.of()),
-                new OnlineRequestGroup("good", Map.of("u", List.of(5)), List.of(Map.of("i", List.of(2)))),
-                new OnlineRequestGroup("bad", Map.of("u", List.of(Double.NaN)),
-                        List.of(Map.of("i", List.of(3)), Map.of("i", List.of(4)))));
+        List<OnlineRequestGroup> groups = Jdk8Compat.listOf(
+                new OnlineRequestGroup("empty",
+                        Jdk8Compat.<String, List<?>>mapOf("u", Jdk8Compat.listOf(Double.NaN)),
+                        Jdk8Compat.<Map<String, List<?>>>listOf()),
+                new OnlineRequestGroup("good",
+                        Jdk8Compat.<String, List<?>>mapOf("u", Jdk8Compat.listOf(5)),
+                        Jdk8Compat.<Map<String, List<?>>>listOf(
+                                Jdk8Compat.<String, List<?>>mapOf("i", Jdk8Compat.listOf(2)))),
+                new OnlineRequestGroup("bad",
+                        Jdk8Compat.<String, List<?>>mapOf("u", Jdk8Compat.listOf(Double.NaN)),
+                        Jdk8Compat.<Map<String, List<?>>>listOf(
+                                Jdk8Compat.<String, List<?>>mapOf("i", Jdk8Compat.listOf(3)),
+                                Jdk8Compat.<String, List<?>>mapOf("i", Jdk8Compat.listOf(4)))));
         OnlineBatchGenerateResult result = engine.generateBatch(new OnlineBatchGenerateRequest("batch", groups));
         assertTrue(result.groupResults().get(0).candidateFeatureValues().isEmpty());
-        assertEquals(List.of(7L), result.groupResults().get(1).candidateFeatureValues().get(0).get("out"));
-        assertEquals(List.of(-1L), result.groupResults().get(2).candidateFeatureValues().get(0).get("out"));
-        assertEquals(List.of(-1L), result.groupResults().get(2).candidateFeatureValues().get(1).get("out"));
-        GenerateResult next = engine.generate(new OnlineGenerateRequest("next", Map.of("u", List.of(10)),
-                List.of(Map.of("i", List.of(2)))));
-        assertEquals(List.of(12L), next.candidateFeatureValues().get(0).get("out"));
+        assertEquals(Jdk8Compat.listOf(7L), result.groupResults().get(1).candidateFeatureValues().get(0).get("out"));
+        assertEquals(Jdk8Compat.listOf(-1L), result.groupResults().get(2).candidateFeatureValues().get(0).get("out"));
+        assertEquals(Jdk8Compat.listOf(-1L), result.groupResults().get(2).candidateFeatureValues().get(1).get("out"));
+        GenerateResult next = engine.generate(new OnlineGenerateRequest("next",
+                Jdk8Compat.<String, List<?>>mapOf("u", Jdk8Compat.listOf(10)),
+                Jdk8Compat.<Map<String, List<?>>>listOf(
+                        Jdk8Compat.<String, List<?>>mapOf("i", Jdk8Compat.listOf(2)))));
+        assertEquals(Jdk8Compat.listOf(12L), next.candidateFeatureValues().get(0).get("out"));
     }
 
     private static ExecutionContext emptyContext(String id) {
-        return ExecutionContext.onlineRequest(id, Map.of(), List.of());
+        return ExecutionContext.onlineRequest(
+                id, Jdk8Compat.<String, Object>mapOf(), Jdk8Compat.<Map<String, Object>>listOf());
     }
 
     private static EvaluationFailure failure(String node) {

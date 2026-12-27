@@ -10,6 +10,7 @@ import com.example.featuredag.definition.FeatureRole;
 import com.example.featuredag.definition.OutputPolicy;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.expression.ExpressionParser;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.logical.DagBuildException;
 import com.example.featuredag.logical.LiteralNode;
 import com.example.featuredag.logical.LogicalDag;
@@ -26,7 +27,6 @@ import com.example.featuredag.runtime.ExecutionContext;
 import org.junit.Test;
 
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
@@ -38,36 +38,36 @@ public class BigintDataTypeTest {
 
     @Test
     public void configAcceptsBigintAndNormalizesDefaultToLong() {
-        String json = """
-                {
-                  "feature_set_name": "bigint-config",
-                  "version": "1",
-                  "features": [
-                    {
-                      "name": "wide_id",
-                      "raw_name": "wide_id",
-                      "type": "BIGINT",
-                      "definition_type": "BASE",
-                      "dft": 2147483648,
-                      "entity_scopes": ["USER"]
-                    },
-                    {
-                      "name": "wide_output",
-                      "type": "BIGINT",
-                      "definition_type": "DERIVED",
-                      "expression": "wide_id",
-                      "output_policy": "OUTPUT"
-                    }
-                  ]
-                }
-                """;
+        String json = "{\n"
+                + "  \"feature_set_name\": \"bigint-config\",\n"
+                + "  \"version\": \"1\",\n"
+                + "  \"features\": [\n"
+                + "    {\n"
+                + "      \"name\": \"wide_id\",\n"
+                + "      \"raw_name\": \"wide_id\",\n"
+                + "      \"type\": \"BIGINT\",\n"
+                + "      \"definition_type\": \"BASE\",\n"
+                + "      \"dft\": 2147483648,\n"
+                + "      \"entity_scopes\": [\"USER\"]\n"
+                + "    },\n"
+                + "    {\n"
+                + "      \"name\": \"wide_output\",\n"
+                + "      \"type\": \"BIGINT\",\n"
+                + "      \"definition_type\": \"DERIVED\",\n"
+                + "      \"expression\": \"wide_id\",\n"
+                + "      \"output_policy\": \"OUTPUT\"\n"
+                + "    }\n"
+                + "  ]\n"
+                + "}\n";
 
         MappedFeatureSet mapped = FeatureConfigMapper.map(
-                FeatureConfigLoader.load(json), Set.of(), Map.of());
+                FeatureConfigLoader.load(json),
+                Jdk8Compat.<String>setOf(),
+                Jdk8Compat.<String, Set<EntityScope>>mapOf());
         FeatureDefinition raw = mapped.definitions().stream()
                 .filter(definition -> definition.name().equals("wide_id"))
                 .findFirst()
-                .orElseThrow();
+                .get();
 
         assertEquals(DataType.BIGINT, raw.dataType());
         assertEquals(Long.valueOf(2147483648L), raw.defaultValue());
@@ -76,15 +76,15 @@ public class BigintDataTypeTest {
                 IllegalArgumentException.class,
                 () -> FeatureConfigMapper.map(
                         FeatureConfigLoader.load(json.replace("2147483648", "1.5")),
-                        Set.of(),
-                        Map.of()));
+                        Jdk8Compat.<String>setOf(),
+                        Jdk8Compat.<String, Set<EntityScope>>mapOf()));
         assertThrows(
                 IllegalArgumentException.class,
                 () -> FeatureConfigMapper.map(
                         FeatureConfigLoader.load(
                                 json.replace("2147483648", "9223372036854775808")),
-                        Set.of(),
-                        Map.of()));
+                        Jdk8Compat.<String>setOf(),
+                        Jdk8Compat.<String, Set<EntityScope>>mapOf()));
     }
 
     @Test
@@ -94,7 +94,7 @@ public class BigintDataTypeTest {
                 DataType.BIGINT,
                 "add(9223372036854775800, 7)",
                 OutputPolicy.OUTPUT);
-        LogicalDag dag = build(List.of(maximum), Set.of("maximum"));
+        LogicalDag dag = build(Jdk8Compat.listOf(maximum), Jdk8Compat.setOf("maximum"));
         OperatorNode add = (OperatorNode) dag.node(dag.featureOutput("maximum").producerNodeId());
 
         assertEquals(DataType.BIGINT, add.outputType());
@@ -110,7 +110,10 @@ public class BigintDataTypeTest {
                 ExecutionEnvironment.OFFLINE,
                 "bigint-literal");
         Object value = new DagRuntime(OperatorRegistry.standard())
-                .execute(plan, ExecutionContext.offlineRow("bigint-literal", Map.of()))
+                .execute(
+                        plan,
+                        ExecutionContext.offlineRow(
+                                "bigint-literal", Jdk8Compat.<String, Object>mapOf()))
                 .feature("maximum")
                 .raw();
         assertEquals(Long.valueOf(Long.MAX_VALUE), value);
@@ -120,7 +123,7 @@ public class BigintDataTypeTest {
     public void featureBoundarySupportsOnlySafeNumericWidening() {
         FeatureDefinition intToBigint = FeatureDefinition.derived(
                 "wide", DataType.BIGINT, "5", OutputPolicy.OUTPUT);
-        LogicalDag bigintDag = build(List.of(intToBigint), Set.of("wide"));
+        LogicalDag bigintDag = build(Jdk8Compat.listOf(intToBigint), Jdk8Compat.setOf("wide"));
         assertEquals(DataType.INT,
                 bigintDag.node(bigintDag.featureOutput("wide").producerNodeId()).outputType());
         assertEquals(Long.valueOf(5L), execute(bigintDag, "wide"));
@@ -128,11 +131,13 @@ public class BigintDataTypeTest {
         FeatureDefinition bigintToDouble = FeatureDefinition.derived(
                 "floating", DataType.DOUBLE, "2147483648", OutputPolicy.OUTPUT);
         assertEquals(Double.valueOf(2147483648.0),
-                execute(build(List.of(bigintToDouble), Set.of("floating")), "floating"));
+                execute(build(Jdk8Compat.listOf(bigintToDouble), Jdk8Compat.setOf("floating")), "floating"));
 
         FeatureDefinition narrowing = FeatureDefinition.derived(
                 "narrow", DataType.INT, "2147483648", OutputPolicy.OUTPUT);
-        assertThrows(DagBuildException.class, () -> build(List.of(narrowing), Set.of("narrow")));
+        assertThrows(
+                DagBuildException.class,
+                () -> build(Jdk8Compat.listOf(narrowing), Jdk8Compat.setOf("narrow")));
     }
 
     @Test
@@ -153,7 +158,7 @@ public class BigintDataTypeTest {
                 .outputPolicy(OutputPolicy.OUTPUT)
                 .declaredValueShape(ValueShape.SEQUENCE)
                 .build();
-        LogicalDag dag = build(List.of(numbers, selected), Set.of("selected"));
+        LogicalDag dag = build(Jdk8Compat.listOf(numbers, selected), Jdk8Compat.setOf("selected"));
         OperatorRegistry registry = OperatorRegistry.standard();
         PhysicalPlan plan = new PhysicalPlanner(registry).plan(
                 new LogicalDagOptimizer(registry).analyze(dag),
@@ -164,11 +169,13 @@ public class BigintDataTypeTest {
                 .execute(
                         plan,
                         ExecutionContext.offlineRow(
-                                "bigint-sequence", Map.of("numbers", List.of(1, 2, 3))))
+                                "bigint-sequence",
+                                Jdk8Compat.<String, Object>mapOf(
+                                        "numbers", Jdk8Compat.listOf(1, 2, 3))))
                 .feature("selected")
                 .raw();
 
-        assertEquals(List.of(1L, 3L), value);
+        assertEquals(Jdk8Compat.listOf(1L, 3L), value);
     }
 
     private static LogicalDag build(
@@ -185,7 +192,10 @@ public class BigintDataTypeTest {
                 ExecutionEnvironment.OFFLINE,
                 "bigint-widening");
         return new DagRuntime(registry)
-                .execute(plan, ExecutionContext.offlineRow("bigint-widening", Map.of()))
+                .execute(
+                        plan,
+                        ExecutionContext.offlineRow(
+                                "bigint-widening", Jdk8Compat.<String, Object>mapOf()))
                 .feature(featureName)
                 .raw();
     }

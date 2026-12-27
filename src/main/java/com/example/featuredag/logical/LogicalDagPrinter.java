@@ -21,11 +21,14 @@ public final class LogicalDagPrinter {
                     .append(" type=").append(node.outputType())
                     .append(" scopes=").append(node.entityScopes())
                     .append(" shape=").append(node.valueShape());
-            if (node instanceof OperatorNode operator) {
+            if (node instanceof OperatorNode) {
+                OperatorNode operator = (OperatorNode) node;
                 builder.append(" operator=").append(operator.operatorName());
-            } else if (node instanceof FeatureOutputNode output) {
+            } else if (node instanceof FeatureOutputNode) {
+                FeatureOutputNode output = (FeatureOutputNode) node;
                 builder.append(" feature=").append(output.featureName());
-            } else if (node instanceof SourceNode source) {
+            } else if (node instanceof SourceNode) {
+                SourceNode source = (SourceNode) node;
                 builder.append(" source=").append(source.featureName());
             }
             builder.append('\n');

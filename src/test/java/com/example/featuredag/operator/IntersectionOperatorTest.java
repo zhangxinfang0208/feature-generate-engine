@@ -3,6 +3,7 @@ package com.example.featuredag.operator;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.EntityScope;
 import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.operator.builtin.InitialBusinessOperators;
 import com.example.featuredag.operator.builtin.IntersectionOperator;
 import org.junit.Test;
@@ -23,60 +24,63 @@ public final class IntersectionOperatorTest {
         assertEquals(BatchKernelKind.NATIVE, registry.batchKernelKind("intersection"));
         assertEquals(BatchKernelKind.NATIVE, registry.recoveringBatchKernelKind("intersection"));
         assertThrows(IllegalArgumentException.class,
-                () -> registry.evaluate("intersection", List.of(List.of(1))));
+                () -> registry.evaluate("intersection", Jdk8Compat.<Object>listOf(Jdk8Compat.listOf(1))));
         assertThrows(IllegalArgumentException.class,
-                () -> registry.evaluate("intersection", List.of(List.of(1), List.of(1), List.of(1))));
+                () -> registry.evaluate("intersection", Jdk8Compat.<Object>listOf(
+                        Jdk8Compat.listOf(1), Jdk8Compat.listOf(1), Jdk8Compat.listOf(1))));
     }
 
     @Test public void preservesLeftOrderDeduplicatesAndDoesNotModifyInputs() {
         List<String> left = Arrays.asList("b", "a", "b", "c");
         List<String> right = Arrays.asList("a", "b", "b", "d");
         Object result = intersection(left, right);
-        assertEquals(List.of("b", "a"), result);
+        assertEquals(Jdk8Compat.listOf("b", "a"), result);
         assertEquals(Arrays.asList("b", "a", "b", "c"), left);
         assertEquals(Arrays.asList("a", "b", "b", "d"), right);
         assertThrows(UnsupportedOperationException.class, () -> ((List<?>) result).clear());
-        assertEquals(List.of(), intersection(List.of(), right));
-        assertEquals(List.of(), intersection(left, List.of()));
-        assertEquals(List.of(), intersection(List.of("x"), right));
+        assertEquals(Jdk8Compat.listOf(), intersection(Jdk8Compat.listOf(), right));
+        assertEquals(Jdk8Compat.listOf(), intersection(left, Jdk8Compat.listOf()));
+        assertEquals(Jdk8Compat.listOf(), intersection(Jdk8Compat.listOf("x"), right));
         assertEquals(Arrays.asList(null, true), intersection(
                 Arrays.asList(null, true, null, false), Arrays.asList(true, null)));
     }
 
     @Test public void comparesNumbersPreciselyAndRetainsLeftCarriers() {
-        assertEquals(List.of(2, 1), intersection(List.of(2, 1, 2), List.of(1L, 2.0)));
-        assertEquals(List.of(1L), intersection(List.of(1L), List.of(1.0)));
-        assertEquals(List.of(), intersection(List.of(9007199254740993L), List.of(9007199254740992.0)));
-        assertEquals(List.of(-0.0), intersection(List.of(-0.0, 0.0), List.of(0)));
+        assertEquals(Jdk8Compat.listOf(2, 1), intersection(Jdk8Compat.listOf(2, 1, 2), Jdk8Compat.<Object>listOf(1L, 2.0)));
+        assertEquals(Jdk8Compat.listOf(1L), intersection(Jdk8Compat.listOf(1L), Jdk8Compat.listOf(1.0)));
+        assertEquals(Jdk8Compat.listOf(), intersection(Jdk8Compat.listOf(9007199254740993L), Jdk8Compat.listOf(9007199254740992.0)));
+        assertEquals(Jdk8Compat.listOf(-0.0), intersection(Jdk8Compat.listOf(-0.0, 0.0), Jdk8Compat.listOf(0)));
     }
 
     @Test public void infersLeftTypeSequenceAndUnionOfScopes() {
-        OperatorInference result = registry.infer("intersection", List.of(
+        OperatorInference result = registry.infer("intersection", Jdk8Compat.<OperatorInputMetadata>listOf(
                 new Input(DataType.INT, ValueShape.SEQUENCE, EntityScope.USER),
                 new Input(DataType.DOUBLE, ValueShape.SEQUENCE, EntityScope.ITEM)));
         assertEquals(DataType.INT, result.outputType());
         assertEquals(ValueShape.SEQUENCE, result.valueShape());
-        assertEquals(Set.of(EntityScope.USER, EntityScope.ITEM), result.entityScopes());
-        for (DataType type : List.of(DataType.INT, DataType.BIGINT, DataType.DOUBLE, DataType.STRING, DataType.BOOLEAN)) {
+        assertEquals(Jdk8Compat.setOf(EntityScope.USER, EntityScope.ITEM), result.entityScopes());
+        for (DataType type : Jdk8Compat.listOf(DataType.INT, DataType.BIGINT, DataType.DOUBLE, DataType.STRING, DataType.BOOLEAN)) {
             Input input = new Input(type, ValueShape.SEQUENCE, EntityScope.USER);
-            assertEquals(type, registry.infer("intersection", List.of(input, input)).outputType());
+            assertEquals(type, registry.infer("intersection", Jdk8Compat.<OperatorInputMetadata>listOf(input, input)).outputType());
         }
     }
 
     @Test public void rejectsInvalidInferenceAndRuntimeValuesEvenWithEmptyOtherSide() {
         Input strings = new Input(DataType.STRING, ValueShape.SEQUENCE, EntityScope.USER);
-        for (Input bad : List.of(new Input(DataType.INT, ValueShape.SCALAR, EntityScope.USER),
+        for (Input bad : Jdk8Compat.listOf(new Input(DataType.INT, ValueShape.SCALAR, EntityScope.USER),
                 new Input(DataType.EVENT_SEQUENCE, ValueShape.SEQUENCE, EntityScope.USER),
                 new Input(DataType.OBJECT, ValueShape.SEQUENCE, EntityScope.USER),
                 new Input(DataType.INT, ValueShape.SEQUENCE, EntityScope.USER))) {
-            assertThrows(IllegalArgumentException.class, () -> registry.infer("intersection", List.of(strings, bad)));
+            assertThrows(IllegalArgumentException.class,
+                    () -> registry.infer("intersection", Jdk8Compat.<OperatorInputMetadata>listOf(strings, bad)));
         }
-        for (Object bad : Arrays.asList(null, "scalar", List.of(Map.of("key", "a")),
-                List.of(List.of(1)), List.of(Double.NaN), List.of(Double.POSITIVE_INFINITY), List.of("a", 1))) {
-            assertThrows(IllegalArgumentException.class, () -> intersection(bad, List.of()));
-            assertThrows(IllegalArgumentException.class, () -> intersection(List.of(), bad));
+        for (Object bad : Arrays.<Object>asList(null, "scalar", Jdk8Compat.listOf(Jdk8Compat.mapOf("key", "a")),
+                Jdk8Compat.listOf(Jdk8Compat.listOf(1)), Jdk8Compat.listOf(Double.NaN),
+                Jdk8Compat.listOf(Double.POSITIVE_INFINITY), Jdk8Compat.<Object>listOf("a", 1))) {
+            assertThrows(IllegalArgumentException.class, () -> intersection(bad, Jdk8Compat.listOf()));
+            assertThrows(IllegalArgumentException.class, () -> intersection(Jdk8Compat.listOf(), bad));
         }
-        assertThrows(IllegalArgumentException.class, () -> intersection(List.of("1"), List.of(1)));
+        assertThrows(IllegalArgumentException.class, () -> intersection(Jdk8Compat.listOf("1"), Jdk8Compat.listOf(1)));
     }
 
     @Test public void consumesViewsAndBatchMatchesEachSingleRow() {
@@ -85,9 +89,9 @@ public final class IntersectionOperatorTest {
             public Object elementAt(int index) { return Arrays.asList("b", "a", "b").get(index); }
             public OperatorSequence filterByColumn(String column, Object value) { throw new UnsupportedOperationException(); }
         };
-        assertEquals(List.of("b", "a"), intersection(view, view));
-        List<Object> left = Arrays.asList(view, List.of(), List.of("x", "a"));
-        List<Object> right = Arrays.asList(List.of("a", "b"), view, List.of("a"));
+        assertEquals(Jdk8Compat.listOf("b", "a"), intersection(view, view));
+        List<Object> left = Arrays.<Object>asList(view, Jdk8Compat.listOf(), Jdk8Compat.listOf("x", "a"));
+        List<Object> right = Arrays.<Object>asList(Jdk8Compat.listOf("a", "b"), view, Jdk8Compat.listOf("a"));
         BatchLayout layout = new BatchLayout() {
             public BatchDomain domain() { return BatchDomain.OFFLINE_ROW; }
             public int rowCount() { return 3; }
@@ -95,7 +99,7 @@ public final class IntersectionOperatorTest {
             public int indexInGroupAt(int index) { return index; }
         };
         BatchOperatorResult result = registry.evaluateBatch("intersection", new BatchOperatorCall(
-                layout, List.of(new ListBatchColumn(left), new ListBatchColumn(right))));
+                layout, Jdk8Compat.<BatchColumn>listOf(new ListBatchColumn(left), new ListBatchColumn(right))));
         for (int row = 0; row < 3; row++) assertEquals(intersection(left.get(row), right.get(row)), result.values().valueAt(row));
     }
 
@@ -135,8 +139,20 @@ public final class IntersectionOperatorTest {
         return registry.evaluate("intersection", Arrays.asList(left, right));
     }
 
-    private record Input(DataType outputType, ValueShape valueShape, EntityScope scope) implements OperatorInputMetadata {
-        public Set<EntityScope> entityScopes() { return Set.of(scope); }
-        public String sourceFeatureName() { return null; }
+    private static final class Input implements OperatorInputMetadata {
+        private final DataType outputType;
+        private final ValueShape valueShape;
+        private final EntityScope scope;
+
+        private Input(DataType outputType, ValueShape valueShape, EntityScope scope) {
+            this.outputType = outputType;
+            this.valueShape = valueShape;
+            this.scope = scope;
+        }
+
+        @Override public DataType outputType() { return outputType; }
+        @Override public ValueShape valueShape() { return valueShape; }
+        @Override public Set<EntityScope> entityScopes() { return Jdk8Compat.setOf(scope); }
+        @Override public String sourceFeatureName() { return null; }
     }
 }

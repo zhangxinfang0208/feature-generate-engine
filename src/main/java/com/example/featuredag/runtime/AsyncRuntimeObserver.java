@@ -1,5 +1,7 @@
 package com.example.featuredag.runtime;
 
+import com.example.featuredag.internal.Jdk8Compat;
+
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -153,7 +155,7 @@ public final class AsyncRuntimeObserver implements RuntimeObserver, AutoCloseabl
     private void export(List<ExecutionDiagnostics> batch) {
         int size = batch.size();
         try {
-            sink.accept(List.copyOf(batch));
+            sink.accept(Jdk8Compat.copyOfList(batch));
             exported.addAndGet(size);
         } catch (Throwable ignored) {
             // 含 Error：sink 的 NoClassDefFoundError/OOM 等不得杀死唯一 worker 线程，

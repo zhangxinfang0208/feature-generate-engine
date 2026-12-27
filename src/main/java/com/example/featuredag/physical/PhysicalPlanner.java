@@ -3,10 +3,12 @@ package com.example.featuredag.physical;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.EntityScope;
 import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.logical.FeatureOutputNode;
 import com.example.featuredag.logical.LiteralNode;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.LogicalNode;
+import com.example.featuredag.logical.NodeInput;
 import com.example.featuredag.logical.OperatorNode;
 import com.example.featuredag.logical.SourceNode;
 import com.example.featuredag.operator.BatchKernelKind;
@@ -101,9 +103,8 @@ public final class PhysicalPlanner {
             PhysicalNode physicalNode;
             if (rewrite != null) {
                 // C9：融合节点只连接模式外部的依赖槽，模式内部的边由专用执行器一次性完成。
-                List<String> inputSlots = rewrite.externalInputNodeIds().stream()
-                        .map(inputNodeId -> requireSlot(logicalSlots, inputNodeId))
-                        .toList();
+                List<String> inputSlots = Jdk8Compat.<String>toList(rewrite.externalInputNodeIds().stream()
+                        .map(inputNodeId -> requireSlot(logicalSlots, inputNodeId)));
                 Map<String, Object> config = new LinkedHashMap<>(rewrite.executorConfig());
                 Integer limit = terminalLimits.get(logicalNodeId);
                 if (limit != null && config.get("transform") instanceof SequenceTransform) {
@@ -124,9 +125,8 @@ public final class PhysicalPlanner {
                         rewrite.materializationPolicy(),
                         config);
             } else {
-                List<String> inputSlots = logicalNode.inputs().stream()
-                        .map(input -> requireSlot(logicalSlots, input.nodeId()))
-                        .toList();
+                List<String> inputSlots = Jdk8Compat.<String>toList(logicalNode.inputs().stream()
+                        .map(input -> requireSlot(logicalSlots, input.nodeId())));
                 physicalNode = createGenericPhysicalNode(
                         dag,
                         optimized.metadata().node(logicalNodeId),
@@ -143,10 +143,12 @@ public final class PhysicalPlanner {
                     affectedTargetFeatures(
                             physicalNode.logicalNodeIds(), affectedFeaturesByLogicalNode));
 
-            if (logicalNode instanceof FeatureOutputNode output
-                    && dag.rootNodeIds().contains(output.nodeId())) {
-                // 只有目标根建立对外 feature→slot 映射；内部 FEATURE_OUTPUT 仍可作为普通依赖参与执行。
-                outputFeatureSlots.put(output.featureName(), physicalNode.outputSlot());
+            if (logicalNode instanceof FeatureOutputNode) {
+                FeatureOutputNode output = (FeatureOutputNode) logicalNode;
+                if (dag.rootNodeIds().contains(output.nodeId())) {
+                    // 只有目标根建立对外 feature→slot 映射；内部 FEATURE_OUTPUT 仍可作为普通依赖参与执行。
+                    outputFeatureSlots.put(output.featureName(), physicalNode.outputSlot());
+                }
             }
         }
 
@@ -178,16 +180,16 @@ public final class PhysicalPlanner {
             while (!pending.isEmpty()) {
                 String nodeId = pending.pop();
                 if (!visited.add(nodeId)) continue;
-                mutable.computeIfAbsent(nodeId, ignored -> new LinkedHashSet<>())
+                mutable.computeIfAbsent(nodeId, ignored -> new LinkedHashSet<String>())
                         .add(output.getKey());
-                for (var input : dag.node(nodeId).inputs()) {
+                for (NodeInput input : dag.node(nodeId).inputs()) {
                     pending.push(input.nodeId());
                 }
             }
         }
         Map<String, List<String>> result = new LinkedHashMap<>();
         for (Map.Entry<String, LinkedHashSet<String>> entry : mutable.entrySet()) {
-            result.put(entry.getKey(), List.copyOf(entry.getValue()));
+            result.put(entry.getKey(), Jdk8Compat.<String>copyOfList(entry.getValue()));
         }
         return result;
     }
@@ -198,9 +200,9 @@ public final class PhysicalPlanner {
             Map<String, List<String>> affectedFeaturesByLogicalNode) {
         LinkedHashSet<String> result = new LinkedHashSet<>();
         for (String logicalNodeId : logicalNodeIds) {
-            result.addAll(affectedFeaturesByLogicalNode.getOrDefault(logicalNodeId, List.of()));
+            result.addAll(affectedFeaturesByLogicalNode.getOrDefault(logicalNodeId, Jdk8Compat.<String>listOf()));
         }
-        return List.copyOf(result);
+        return Jdk8Compat.<String>copyOfList(result);
     }
 
     private PhysicalNode createGenericPhysicalNode(
@@ -214,19 +216,23 @@ public final class PhysicalPlanner {
         ExecutorType executorType;
         String executorId;
         Map<String, Object> config = new LinkedHashMap<>();
-        if (node instanceof SourceNode source) {
+        if (node instanceof SourceNode) {
+            SourceNode source = (SourceNode) node;
             // SOURCE_BINDING 配置保留外部绑定名、默认值和实体域，运行时据此选择共享/候选输入容器。
             executorType = ExecutorType.SOURCE_BINDING;
             executorId = PhysicalExecutorIds.SOURCE_BINDING;
             config.put("featureName", source.featureName());
             config.put("sourceBinding", source.sourceBinding());
             config.put("defaultValue", source.defaultValue());
-            config.put("entityScopes", source.entityScopes().stream().map(Enum::name).toList());
-        } else if (node instanceof LiteralNode literal) {
+            config.put("entityScopes",
+                    Jdk8Compat.<String>toList(source.entityScopes().stream().map(EntityScope::name)));
+        } else if (node instanceof LiteralNode) {
+            LiteralNode literal = (LiteralNode) node;
             executorType = ExecutorType.LITERAL;
             executorId = PhysicalExecutorIds.LITERAL;
             config.put("value", literal.value());
-        } else if (node instanceof OperatorNode operator) {
+        } else if (node instanceof OperatorNode) {
+            OperatorNode operator = (OperatorNode) node;
             // 通用算子的 Kernel ID 与可用 Batch 实现写入计划，运行时无需重新探测注册能力（C10）。
             executorType = ExecutorType.GENERIC_OPERATOR;
             executorId = PhysicalExecutorIds.GENERIC_OPERATOR;
@@ -247,7 +253,8 @@ public final class PhysicalPlanner {
                     definition.supportsSequenceView()
                             ? SequenceViewInputMode.DIRECT
                             : SequenceViewInputMode.MATERIALIZE);
-        } else if (node instanceof FeatureOutputNode output) {
+        } else if (node instanceof FeatureOutputNode) {
+            FeatureOutputNode output = (FeatureOutputNode) node;
             executorType = ExecutorType.FEATURE_OUTPUT;
             executorId = PhysicalExecutorIds.FEATURE_OUTPUT;
             config.put("featureName", output.featureName());
@@ -255,8 +262,9 @@ public final class PhysicalPlanner {
             // L1→物理层：衍生默认值固化在 FEATURE_OUTPUT 配置中，运行时无需回查原始模型配置（C1/C10）。
             config.put("defaultValue", output.defaultValue());
             // C6：RAW 自身作为目标输出时可以物化源默认值，同时向消费者传播缺失。
-            if (dag.node(output.producerNodeId()) instanceof SourceNode source) {
-                config.put("missingDefault", source.defaultValue());
+            LogicalNode producer = dag.node(output.producerNodeId());
+            if (producer instanceof SourceNode) {
+                config.put("missingDefault", ((SourceNode) producer).defaultValue());
             }
             // 定宽决策在物理计划中固化；运行时只执行布尔策略，不解析类型或按算子名特判（C10）。
             config.put("widenIntegralToBigint", output.outputType() == DataType.BIGINT);
@@ -275,7 +283,7 @@ public final class PhysicalPlanner {
 
         return new PhysicalNode(
                 "physical:" + sequence + ":" + node.nodeType().name().toLowerCase(),
-                List.of(node.nodeId()),
+                Jdk8Compat.listOf(node.nodeId()),
                 executorType,
                 executorId,
                 stage,

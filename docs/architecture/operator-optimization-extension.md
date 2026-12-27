@@ -8,8 +8,7 @@
 `find_indices_any`，拼接/过滤/聚合算子 `concat`、`list_concat`、`hit`、`group_count_concat`，数值转换/极值算子
 `to_int`、`to_bigint`、`min`、`max`，以及算术算子 `add`、`sub`、`mul`、`div`
 （`div` 固定产出 DOUBLE，分母为 0 时防除 0 返回 0.0）。每个算子必须拥有独立实现类；
-注册清单不得承载推断或求值逻辑。首期 `operator.builtin` 源码还必须保持 JDK 1.8 语法/API 兼容，
-但项目整体构建基线仍为 Java 21。
+注册清单不得承载推断或求值逻辑。整仓构建基线现已统一为 Java 8（JDK 1.8），`operator.builtin` 源码继续保持不依赖引擎内部兼容工具类、可独立抽取。
 
 ## 1. 基本原则
 

@@ -23,22 +23,24 @@ public final class SequenceMatchExecutor implements PhysicalExecutor {
 
     @Override
     public ValueHandle execute(PhysicalNode node, ExecutionContext context, RuntimeNodeState state) {
-        var seq = context.requireSlot(node.inputSlots().get(0));
-        var keys = context.requireSlot(node.inputSlots().get(1));
+        ValueHandle seq = context.requireSlot(node.inputSlots().get(0));
+        ValueHandle keys = context.requireSlot(node.inputSlots().get(1));
         SequenceMatchMode mode = (SequenceMatchMode) node.executorConfig().get("matchMode");
         String operator = (String) node.executorConfig().get("sourceOperator");
-        var output = new ArrayList<Object>(Collections.nCopies(context.candidateCount(), null));
-        var missing = context.missingRows(node.outputSlot());
+        List<Object> output = new ArrayList<Object>(Collections.<Object>nCopies(context.candidateCount(), null));
+        MissingRows missing = context.missingRows(node.outputSlot());
         for (int group = 0; group < context.onlineGroupCount(); group++) {
             int start = context.candidateGroupStart(group);
             int end = context.candidateGroupEnd(group);
             if (start == end || (missing != null && missing.covers(start, end))) continue;
-            Object raw = seq instanceof RequestBatchValue batch ? batch.valueAt(group) : seq.raw();
+            Object raw = seq instanceof RequestBatchValue
+                    ? ((RequestBatchValue) seq).valueAt(group) : seq.raw();
             SequenceMatchIndex index = null;
             boolean scanned = false;
             for (int row = start; row < end; row++) {
                 if (missing != null && missing.contains(row)) continue;
-                Object key = keys instanceof CandidateBatchValue batch ? batch.valueAt(row)
+                Object key = keys instanceof CandidateBatchValue
+                        ? ((CandidateBatchValue) keys).valueAt(row)
                         : ((CandidateVectorValue) keys).valueAt(row);
                 if (raw instanceof EvaluationFailure || key instanceof EvaluationFailure) {
                     output.set(row, raw instanceof EvaluationFailure ? raw : key);
@@ -54,9 +56,12 @@ public final class SequenceMatchExecutor implements PhysicalExecutor {
                         continue;
                     }
                     if (index == null) {
-                        index = raw instanceof OperatorSequence view
-                                ? SequenceMatchIndex.counts(view.size(), view::elementAt, mode)
-                                : SequenceMatchIndex.counts((List<?>) raw, mode);
+                        if (raw instanceof OperatorSequence) {
+                            OperatorSequence view = (OperatorSequence) raw;
+                            index = SequenceMatchIndex.counts(view.size(), view::elementAt, mode);
+                        } else {
+                            index = SequenceMatchIndex.counts((List<?>) raw, mode);
+                        }
                     }
                     output.set(row, index.count(key));
                 } catch (RuntimeException error) {
@@ -70,12 +75,14 @@ public final class SequenceMatchExecutor implements PhysicalExecutor {
 
     private static int scan(Object raw, Object key, String operator) {
         int count = 0;
-        if (raw instanceof OperatorSequence view) {
+        if (raw instanceof OperatorSequence) {
+            OperatorSequence view = (OperatorSequence) raw;
             int size = view.size();
             for (int i = 0; i < size; i++) {
                 if (Objects.equals(view.elementAt(i), key)) count++;
             }
-        } else if (raw instanceof List<?> list) {
+        } else if (raw instanceof List<?>) {
+            List<?> list = (List<?>) raw;
             for (int i = 0, size = list.size(); i < size; i++) {
                 if (Objects.equals(list.get(i), key)) count++;
             }

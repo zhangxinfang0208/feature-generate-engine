@@ -7,6 +7,7 @@ import com.example.featuredag.definition.FeatureRole;
 import com.example.featuredag.definition.OutputPolicy;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.expression.ExpressionParser;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.LogicalDagBuilder;
 import com.example.featuredag.operator.OperatorDefinition;
@@ -24,6 +25,7 @@ import org.junit.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
@@ -36,12 +38,12 @@ public final class DerivedFeatureOperatorFallbackRuntimeTest {
         OperatorRegistry registry = OperatorRegistry.standard();
         RuntimeRun run = executeSingle(
                 registry,
-                List.of(
+                Jdk8Compat.listOf(
                         FeatureDefinition.raw("score", DataType.DOUBLE, EntityScope.USER, null),
                         derived("result", DataType.INT, "add(to_int(score), 10)", -1,
                                 OutputPolicy.OUTPUT)),
-                Map.of("score", 2.5e9),
-                Set.of("result"));
+                Jdk8Compat.<String, Object>mapOf("score", 2.5e9),
+                Jdk8Compat.setOf("result"));
 
         assertEquals(Integer.valueOf(-1), run.result().feature("result").raw());
         RuntimeNodeState outputState = featureOutputState(run, "result");
@@ -56,14 +58,14 @@ public final class DerivedFeatureOperatorFallbackRuntimeTest {
         OperatorRegistry registry = OperatorRegistry.standard();
         RuntimeRun run = executeSingle(
                 registry,
-                List.of(
+                Jdk8Compat.listOf(
                         FeatureDefinition.raw("score", DataType.DOUBLE, EntityScope.USER, null),
                         derived("safe_score", DataType.INT, "to_int(score)", 0,
                                 OutputPolicy.INTERNAL_ONLY),
                         derived("result", DataType.BIGINT, "add(safe_score, 10)", -1L,
                                 OutputPolicy.OUTPUT)),
-                Map.of("score", 2.5e9),
-                Set.of("result"));
+                Jdk8Compat.<String, Object>mapOf("score", 2.5e9),
+                Jdk8Compat.setOf("result"));
 
         assertEquals(Long.valueOf(10L), run.result().feature("result").raw());
         assertEquals(1, featureOutputState(run, "safe_score").fallbackCount());
@@ -75,14 +77,14 @@ public final class DerivedFeatureOperatorFallbackRuntimeTest {
         OperatorRegistry registry = OperatorRegistry.standard();
         RuntimeRun run = executeSingle(
                 registry,
-                List.of(
+                Jdk8Compat.listOf(
                         FeatureDefinition.raw("score", DataType.DOUBLE, EntityScope.USER, null),
                         derived("left", DataType.INT, "to_int(score)", -1,
                                 OutputPolicy.OUTPUT),
                         derived("right", DataType.INT, "to_int(score)", 999,
                                 OutputPolicy.OUTPUT)),
-                Map.of("score", 2.5e9),
-                Set.of("left", "right"));
+                Jdk8Compat.<String, Object>mapOf("score", 2.5e9),
+                Jdk8Compat.setOf("left", "right"));
 
         assertEquals(Integer.valueOf(-1), run.result().feature("left").raw());
         assertEquals(Integer.valueOf(999), run.result().feature("right").raw());
@@ -92,7 +94,7 @@ public final class DerivedFeatureOperatorFallbackRuntimeTest {
     @Test
     public void failureWithoutDefaultNamesFeatureAndPreservesCause() {
         OperatorRegistry registry = OperatorRegistry.standard();
-        List<FeatureDefinition> definitions = List.of(
+        List<FeatureDefinition> definitions = Jdk8Compat.listOf(
                 FeatureDefinition.raw("score", DataType.DOUBLE, EntityScope.USER, null),
                 derived("result", DataType.INT, "to_int(score)", null, OutputPolicy.OUTPUT));
 
@@ -101,8 +103,8 @@ public final class DerivedFeatureOperatorFallbackRuntimeTest {
                 () -> executeSingle(
                         registry,
                         definitions,
-                        Map.of("score", 2.5e9),
-                        Set.of("result")));
+                        Jdk8Compat.<String, Object>mapOf("score", 2.5e9),
+                        Jdk8Compat.setOf("result")));
 
         assertEquals("result", failure.featureName());
         assertEquals("scalar value", failure.location());
@@ -112,7 +114,7 @@ public final class DerivedFeatureOperatorFallbackRuntimeTest {
     @Test
     public void jvmErrorIsNeverConvertedToDefault() {
         OperatorRegistry registry = OperatorRegistry.standard().register(new FatalOperator());
-        List<FeatureDefinition> definitions = List.of(
+        List<FeatureDefinition> definitions = Jdk8Compat.listOf(
                 FeatureDefinition.raw("score", DataType.DOUBLE, EntityScope.USER, null),
                 derived("result", DataType.INT, "fatal(score)", -1, OutputPolicy.OUTPUT));
 
@@ -121,8 +123,8 @@ public final class DerivedFeatureOperatorFallbackRuntimeTest {
                 () -> executeSingle(
                         registry,
                         definitions,
-                        Map.of("score", 1.0),
-                        Set.of("result")));
+                        Jdk8Compat.<String, Object>mapOf("score", 1.0),
+                        Jdk8Compat.setOf("result")));
 
         assertEquals("fatal", failure.getMessage());
     }
@@ -166,7 +168,7 @@ public final class DerivedFeatureOperatorFallbackRuntimeTest {
                 .filter(candidate -> featureName.equals(
                         candidate.executorConfig().get("featureName")))
                 .findFirst()
-                .orElseThrow();
+                .orElseThrow(NoSuchElementException::new);
         return run.result().nodeStates().get(node.physicalNodeId());
     }
 
@@ -176,11 +178,21 @@ public final class DerivedFeatureOperatorFallbackRuntimeTest {
                 .filter(candidate -> operatorName.equals(
                         candidate.executorConfig().get("operatorName")))
                 .findFirst()
-                .orElseThrow();
+                .orElseThrow(NoSuchElementException::new);
         return run.result().nodeStates().get(node.physicalNodeId());
     }
 
-    private record RuntimeRun(PhysicalPlan plan, ExecutionResult result) {
+    private static final class RuntimeRun {
+        private final PhysicalPlan plan;
+        private final ExecutionResult result;
+
+        private RuntimeRun(PhysicalPlan plan, ExecutionResult result) {
+            this.plan = plan;
+            this.result = result;
+        }
+
+        private PhysicalPlan plan() { return plan; }
+        private ExecutionResult result() { return result; }
     }
 
     private static final class FatalOperator implements OperatorDefinition {

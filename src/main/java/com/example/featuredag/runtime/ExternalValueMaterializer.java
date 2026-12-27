@@ -1,10 +1,12 @@
 package com.example.featuredag.runtime;
 
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.operator.SequenceList;
 import com.example.featuredag.operator.StringSequence;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -13,38 +15,39 @@ import java.util.Objects;
 public final class ExternalValueMaterializer {
     public Object materialize(ValueHandle handle) {
         Objects.requireNonNull(handle, "handle");
-        if (handle instanceof SequenceValue sequence) return materializeSequence(sequence);
-        if (handle instanceof ListSequenceValue sequence) {
-            return materializeList(sequence.values(), Integer.MAX_VALUE);
+        if (handle instanceof SequenceValue) return materializeSequence((SequenceValue) handle);
+        if (handle instanceof ListSequenceValue) {
+            return materializeList(((ListSequenceValue) handle).values(), Integer.MAX_VALUE);
         }
-        if (handle instanceof ScalarValue scalar) return materializeRaw(scalar.value());
-        if (handle instanceof CandidateVectorValue vector) {
-            return materializeList(vector.values(), Integer.MAX_VALUE);
+        if (handle instanceof ScalarValue) return materializeRaw(((ScalarValue) handle).value());
+        if (handle instanceof CandidateVectorValue) {
+            return materializeList(((CandidateVectorValue) handle).values(), Integer.MAX_VALUE);
         }
-        if (handle instanceof OfflineBatchValue batch) {
-            return materializeList(batch.values(), Integer.MAX_VALUE);
+        if (handle instanceof OfflineBatchValue) {
+            return materializeList(((OfflineBatchValue) handle).values(), Integer.MAX_VALUE);
         }
-        if (handle instanceof RequestBatchValue batch) {
-            return materializeList(batch.values(), Integer.MAX_VALUE);
+        if (handle instanceof RequestBatchValue) {
+            return materializeList(((RequestBatchValue) handle).values(), Integer.MAX_VALUE);
         }
-        if (handle instanceof CandidateBatchValue batch) {
-            return materializeList(batch.values(), Integer.MAX_VALUE);
+        if (handle instanceof CandidateBatchValue) {
+            return materializeList(((CandidateBatchValue) handle).values(), Integer.MAX_VALUE);
         }
         throw new IllegalArgumentException(
                 "Unsupported public output handle: " + handle.getClass().getName());
     }
 
     public Object materializeRaw(Object value) {
-        if (value instanceof ValueHandle handle) return materialize(handle);
-        if (value instanceof Map<?, ?> map) {
+        if (value instanceof ValueHandle) return materialize((ValueHandle) value);
+        if (value instanceof Map<?, ?>) {
+            Map<?, ?> map = (Map<?, ?>) value;
             Map<Object, Object> result = new LinkedHashMap<>();
             for (Map.Entry<?, ?> entry : map.entrySet()) {
                 result.put(entry.getKey(), materializeRaw(entry.getValue()));
             }
             return Collections.unmodifiableMap(result);
         }
-        if (value instanceof List<?> list) {
-            return materializeList(list, Integer.MAX_VALUE);
+        if (value instanceof List<?>) {
+            return materializeList((List<?>) value, Integer.MAX_VALUE);
         }
         return value;
     }
@@ -57,28 +60,29 @@ public final class ExternalValueMaterializer {
         if (maxSequenceLength < 0) {
             throw new IllegalArgumentException("maxSequenceLength must not be negative");
         }
-        if (value instanceof SequenceValue sequence) {
+        if (value instanceof SequenceValue) {
+            SequenceValue sequence = (SequenceValue) value;
             return materializeSequence(sequence, Math.min(sequence.size(), maxSequenceLength));
         }
-        if (value instanceof ScalarValue scalar) {
-            return materializeRaw(scalar.value(), maxSequenceLength);
+        if (value instanceof ScalarValue) {
+            return materializeRaw(((ScalarValue) value).value(), maxSequenceLength);
         }
-        if (value instanceof ListSequenceValue sequence) {
-            return materializeList(sequence.values(), maxSequenceLength);
+        if (value instanceof ListSequenceValue) {
+            return materializeList(((ListSequenceValue) value).values(), maxSequenceLength);
         }
-        if (value instanceof CandidateVectorValue vector) {
-            return materializeList(vector.values(), maxSequenceLength);
+        if (value instanceof CandidateVectorValue) {
+            return materializeList(((CandidateVectorValue) value).values(), maxSequenceLength);
         }
-        if (value instanceof OfflineBatchValue batch) {
-            return materializeList(batch.values(), maxSequenceLength);
+        if (value instanceof OfflineBatchValue) {
+            return materializeList(((OfflineBatchValue) value).values(), maxSequenceLength);
         }
-        if (value instanceof RequestBatchValue batch) {
-            return materializeList(batch.values(), maxSequenceLength);
+        if (value instanceof RequestBatchValue) {
+            return materializeList(((RequestBatchValue) value).values(), maxSequenceLength);
         }
-        if (value instanceof CandidateBatchValue batch) {
-            return materializeList(batch.values(), maxSequenceLength);
+        if (value instanceof CandidateBatchValue) {
+            return materializeList(((CandidateBatchValue) value).values(), maxSequenceLength);
         }
-        if (value instanceof List<?> list) return materializeList(list, maxSequenceLength);
+        if (value instanceof List<?>) return materializeList((List<?>) value, maxSequenceLength);
         return materializeRaw(value);
     }
 
@@ -90,9 +94,9 @@ public final class ExternalValueMaterializer {
         // 只复用持有独立数组、元素不可变的完整结果。借用视图、截断和嵌套值仍走物化。
         if ((values instanceof SequenceList.Positions || values instanceof StringSequence)
                 && size == values.size()) return values;
-        if (size == 1) return Collections.singletonList(materializeRaw(values.getFirst()));
+        if (size == 1) return Collections.singletonList(materializeRaw(Jdk8Compat.first(values)));
         List<Object> result = new ArrayList<>(size);
-        var iterator = values.iterator();
+        Iterator<?> iterator = values.iterator();
         for (int index = 0; index < size; index++) {
             result.add(materializeRaw(iterator.next()));
         }

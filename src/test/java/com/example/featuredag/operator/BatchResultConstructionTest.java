@@ -1,5 +1,6 @@
 package com.example.featuredag.operator;
 
+import com.example.featuredag.internal.Jdk8Compat;
 import org.junit.Test;
 import java.util.*;
 import static org.junit.Assert.*;
@@ -33,7 +34,8 @@ public class BatchResultConstructionTest {
         failures.clear();
         assertSame(failure, failed.rowFailures().get(0));
         assertThrows(UnsupportedOperationException.class, () -> failed.rowFailures().clear());
-        assertThrows(IllegalArgumentException.class, () -> new BatchOperatorResult(values, Map.of(2, failure)));
+        assertThrows(IllegalArgumentException.class,
+                () -> new BatchOperatorResult(values, Jdk8Compat.<Integer, RuntimeException>mapOf(2, failure)));
 
         BatchOperatorResultBuilder builder = new BatchOperatorResultBuilder(2);
         assertThrows(NullPointerException.class, () -> builder.addFailure(null));

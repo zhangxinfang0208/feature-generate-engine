@@ -6,6 +6,7 @@ import com.example.featuredag.api.OfflineGenerateRequest;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.EntityScope;
 import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.operator.builtin.InitialBusinessOperators;
 import com.example.featuredag.operator.builtin.LowerOperator;
 import com.example.featuredag.physical.ExecutionEnvironment;
@@ -34,13 +35,13 @@ public final class LowerOperatorTest {
         assertTrue(operator.sideEffectFree());
         assertTrue(operator.supportsSequenceView());
         assertEquals(BatchKernelKind.SCALAR_ADAPTER, registry.batchKernelKind("lower"));
-        for (ValueShape shape : List.of(ValueShape.SCALAR, ValueShape.SEQUENCE,
+        for (ValueShape shape : Jdk8Compat.listOf(ValueShape.SCALAR, ValueShape.SEQUENCE,
                 ValueShape.CANDIDATE_VECTOR)) {
-            OperatorInference result = registry.infer("lower", List.of(
-                    new TestInput(DataType.STRING, Set.of(EntityScope.ITEM), shape)));
+            OperatorInference result = registry.infer("lower", Jdk8Compat.<OperatorInputMetadata>listOf(
+                    new TestInput(DataType.STRING, Jdk8Compat.setOf(EntityScope.ITEM), shape)));
             assertEquals(DataType.STRING, result.outputType());
             assertEquals(shape == ValueShape.SEQUENCE ? shape : ValueShape.SCALAR, result.valueShape());
-            assertEquals(Set.of(EntityScope.ITEM), result.entityScopes());
+            assertEquals(Jdk8Compat.setOf(EntityScope.ITEM), result.entityScopes());
         }
     }
 
@@ -63,12 +64,12 @@ public final class LowerOperatorTest {
     @Test
     public void mapsListsAndSequenceViewsWithoutMutatingInput() {
         List<String> input = Arrays.asList("COM.WA.YY", "Mixed", "COM.WA.YY", "");
-        List<String> expected = List.of("com.wa.yy", "mixed", "com.wa.yy", "");
+        List<String> expected = Jdk8Compat.listOf("com.wa.yy", "mixed", "com.wa.yy", "");
         Object output = lower(input);
         assertEquals(expected, output);
         assertEquals("COM.WA.YY", input.get(0));
         assertThrows(UnsupportedOperationException.class, () -> ((List<?>) output).clear());
-        assertEquals(List.of(), lower(List.of()));
+        assertEquals(Jdk8Compat.listOf(), lower(Jdk8Compat.listOf()));
         OperatorSequence view = new OperatorSequence() {
             @Override public int size() { return input.size(); }
             @Override public Object elementAt(int index) { return input.get(index); }
@@ -81,29 +82,33 @@ public final class LowerOperatorTest {
 
     @Test
     public void rejectsInvalidArityTypesAndShapes() {
-        assertThrows(IllegalArgumentException.class, () -> registry.evaluate("lower", List.of()));
-        assertThrows(IllegalArgumentException.class, () -> registry.evaluate("lower", List.of("A", "B")));
-        for (Object value : Arrays.asList(null, 123, true, Map.of("x", "A"), List.of("A", 1),
-                Arrays.asList("A", null), List.of(List.of("A")))) {
+        assertThrows(IllegalArgumentException.class, () -> registry.evaluate("lower", Jdk8Compat.<Object>listOf()));
+        assertThrows(IllegalArgumentException.class, () -> registry.evaluate("lower", Jdk8Compat.<Object>listOf("A", "B")));
+        for (Object value : Arrays.<Object>asList(null, 123, true, Jdk8Compat.mapOf("x", "A"),
+                Jdk8Compat.<Object>listOf("A", 1), Arrays.<Object>asList("A", null),
+                Jdk8Compat.listOf(Jdk8Compat.listOf("A")))) {
             assertThrows(IllegalArgumentException.class, () -> lower(value));
         }
         for (DataType type : DataType.values()) {
             if (type == DataType.STRING) continue;
-            assertThrows(IllegalArgumentException.class, () -> registry.infer("lower", List.of(
-                    new TestInput(type, Set.of(EntityScope.USER), ValueShape.SCALAR))));
+            assertThrows(IllegalArgumentException.class, () -> registry.infer("lower",
+                    Jdk8Compat.<OperatorInputMetadata>listOf(
+                            new TestInput(type, Jdk8Compat.setOf(EntityScope.USER), ValueShape.SCALAR))));
         }
-        for (ValueShape shape : List.of(ValueShape.OBJECT, ValueShape.INDEX)) {
-            assertThrows(IllegalArgumentException.class, () -> registry.infer("lower", List.of(
-                    new TestInput(DataType.STRING, Set.of(EntityScope.USER), shape))));
+        for (ValueShape shape : Jdk8Compat.listOf(ValueShape.OBJECT, ValueShape.INDEX)) {
+            assertThrows(IllegalArgumentException.class, () -> registry.infer("lower",
+                    Jdk8Compat.<OperatorInputMetadata>listOf(
+                            new TestInput(DataType.STRING, Jdk8Compat.setOf(EntityScope.USER), shape))));
         }
     }
 
     @Test
     public void batchAdapterMatchesSingleAndReportsFailureRow() {
         for (BatchDomain domain : BatchDomain.values()) {
-            List<Object> inputs = List.of("COM.WA.YY", List.of("A", "B"), "");
+            List<Object> inputs = Jdk8Compat.<Object>listOf("COM.WA.YY", Jdk8Compat.listOf("A", "B"), "");
             BatchOperatorResult result = registry.evaluateBatch("lower", new BatchOperatorCall(
-                    new FixedBatchLayout(domain, inputs.size()), List.of(new ListBatchColumn(inputs))));
+                    new FixedBatchLayout(domain, inputs.size()),
+                    Jdk8Compat.<BatchColumn>listOf(new ListBatchColumn(inputs))));
             for (int row = 0; row < inputs.size(); row++) {
                 assertEquals(lower(inputs.get(row)), result.values().valueAt(row));
             }
@@ -111,36 +116,37 @@ public final class LowerOperatorTest {
         BatchOperatorEvaluationException failure = assertThrows(BatchOperatorEvaluationException.class,
                 () -> registry.evaluateBatch("lower", new BatchOperatorCall(
                         new FixedBatchLayout(BatchDomain.OFFLINE_ROW, 2),
-                        List.of(new ListBatchColumn(List.of("OK", 123))))));
+                        Jdk8Compat.<BatchColumn>listOf(new ListBatchColumn(Jdk8Compat.<Object>listOf("OK", 123))))));
         assertEquals(1, failure.rowIndex());
     }
 
     @Test
     public void executesScalarSequenceAndNestedExpressionsThroughPublicApi() {
-        String config = """
-                {"feature_set_name":"lower-test","version":"1","features":[
-                  {"name":"package_name","raw_name":"package_name","type":"STRING",
-                   "definition_type":"BASE","entity_scopes":["USER"],"value_shape":"SCALAR"},
-                  {"name":"packages","raw_name":"packages","type":"STRING",
-                   "definition_type":"BASE","entity_scopes":["USER"],"value_shape":"SEQUENCE"},
-                  {"name":"normalized","type":"STRING","definition_type":"DERIVED",
-                   "expression":"lower(package_name)","output_policy":"OUTPUT",
-                   "entity_scopes":["USER"],"value_shape":"SCALAR"},
-                  {"name":"normalized_seq","type":"STRING","definition_type":"DERIVED",
-                   "expression":"lower(packages)","output_policy":"OUTPUT",
-                   "entity_scopes":["USER"],"value_shape":"SEQUENCE"},
-                  {"name":"nested","type":"STRING","definition_type":"DERIVED",
-                   "expression":"lower(first_element(packages))","output_policy":"OUTPUT",
-                   "entity_scopes":["USER"],"value_shape":"SCALAR"}]}
-                """;
+        String config = ""
+                + "{\"feature_set_name\":\"lower-test\",\"version\":\"1\",\"features\":[\n"
+                + "  {\"name\":\"package_name\",\"raw_name\":\"package_name\",\"type\":\"STRING\",\n"
+                + "   \"definition_type\":\"BASE\",\"entity_scopes\":[\"USER\"],\"value_shape\":\"SCALAR\"},\n"
+                + "  {\"name\":\"packages\",\"raw_name\":\"packages\",\"type\":\"STRING\",\n"
+                + "   \"definition_type\":\"BASE\",\"entity_scopes\":[\"USER\"],\"value_shape\":\"SEQUENCE\"},\n"
+                + "  {\"name\":\"normalized\",\"type\":\"STRING\",\"definition_type\":\"DERIVED\",\n"
+                + "   \"expression\":\"lower(package_name)\",\"output_policy\":\"OUTPUT\",\n"
+                + "   \"entity_scopes\":[\"USER\"],\"value_shape\":\"SCALAR\"},\n"
+                + "  {\"name\":\"normalized_seq\",\"type\":\"STRING\",\"definition_type\":\"DERIVED\",\n"
+                + "   \"expression\":\"lower(packages)\",\"output_policy\":\"OUTPUT\",\n"
+                + "   \"entity_scopes\":[\"USER\"],\"value_shape\":\"SEQUENCE\"},\n"
+                + "  {\"name\":\"nested\",\"type\":\"STRING\",\"definition_type\":\"DERIVED\",\n"
+                + "   \"expression\":\"lower(first_element(packages))\",\"output_policy\":\"OUTPUT\",\n"
+                + "   \"entity_scopes\":[\"USER\"],\"value_shape\":\"SCALAR\"}]}\n";
         FeatureDagEngine engine = FeatureDagEngine.init(config, InitOptions.builder()
                 .environment(ExecutionEnvironment.OFFLINE).build());
-        Map<String, List<?>> output = engine.generate(new OfflineGenerateRequest("row", Map.of(
-                "package_name", List.of("COM.WA.YY"), "packages", List.of("COM.WA.YY", "ABC"))))
+        Map<String, List<?>> output = engine.generate(new OfflineGenerateRequest("row",
+                Jdk8Compat.<String, List<?>>mapOf(
+                        "package_name", Jdk8Compat.listOf("COM.WA.YY"),
+                        "packages", Jdk8Compat.listOf("COM.WA.YY", "ABC"))))
                 .featureValues();
-        assertEquals(List.of("com.wa.yy"), output.get("normalized"));
-        assertEquals(List.of("com.wa.yy", "abc"), output.get("normalized_seq"));
-        assertEquals(List.of("com.wa.yy"), output.get("nested"));
+        assertEquals(Jdk8Compat.listOf("com.wa.yy"), output.get("normalized"));
+        assertEquals(Jdk8Compat.listOf("com.wa.yy", "abc"), output.get("normalized_seq"));
+        assertEquals(Jdk8Compat.listOf("com.wa.yy"), output.get("nested"));
     }
 
     private Object lower(Object value) {

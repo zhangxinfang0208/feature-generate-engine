@@ -122,14 +122,16 @@ public final class FeatureDefinition {
 
     /** 默认值深拷贝为不可变结构（C2）：Map/List 递归拷贝并包装，标量按引用。 */
     private static Object immutableValue(Object value) {
-        if (value instanceof Map<?, ?> map) {
+        if (value instanceof Map<?, ?>) {
+            Map<?, ?> map = (Map<?, ?>) value;
             Map<Object, Object> copy = new LinkedHashMap<>();
             for (Map.Entry<?, ?> entry : map.entrySet()) {
                 copy.put(entry.getKey(), immutableValue(entry.getValue()));
             }
             return Collections.unmodifiableMap(copy);
         }
-        if (value instanceof List<?> list) {
+        if (value instanceof List<?>) {
+            List<?> list = (List<?>) value;
             List<Object> copy = new ArrayList<>(list.size());
             for (Object element : list) {
                 copy.add(immutableValue(element));

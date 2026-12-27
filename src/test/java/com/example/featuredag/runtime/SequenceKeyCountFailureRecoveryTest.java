@@ -1,6 +1,7 @@
 package com.example.featuredag.runtime;
 
 import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.operator.OperatorRegistry;
 import com.example.featuredag.operator.SequenceKeyDomain;
 import com.example.featuredag.operator.SequenceKeyDomains;
@@ -16,7 +17,6 @@ import com.example.featuredag.physical.PhysicalPlan;
 import org.junit.Test;
 
 import java.util.Arrays;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -33,10 +33,15 @@ public final class SequenceKeyCountFailureRecoveryTest {
             }
         };
         ExecutionContext context = ExecutionContext.onlineRequest(
-                "single-group", Map.of(), List.of(Map.of(), Map.of(), Map.of()));
+                "single-group",
+                Jdk8Compat.<String, Object>mapOf(),
+                Jdk8Compat.listOf(
+                        Jdk8Compat.<String, Object>mapOf(),
+                        Jdk8Compat.<String, Object>mapOf(),
+                        Jdk8Compat.<String, Object>mapOf()));
         context.resultSlots().put("slot:sequence", sequence("sequence"));
         context.resultSlots().put(
-                "slot:key", new CandidateVectorValue(List.of("a", "bad", "c")));
+                "slot:key", new CandidateVectorValue(Jdk8Compat.<Object>listOf("a", "bad", "c")));
 
         ExecutionResult result = execute(context, provider);
 
@@ -60,20 +65,26 @@ public final class SequenceKeyCountFailureRecoveryTest {
         };
         ExecutionContext context = ExecutionContext.onlineBatch(
                 "two-groups",
-                List.of("request-0", "request-1"),
-                List.of(Map.of(), Map.of()),
-                List.of(
-                        List.of(Map.of(), Map.of()),
-                        List.of(Map.of(), Map.of())));
+                Jdk8Compat.listOf("request-0", "request-1"),
+                Jdk8Compat.listOf(
+                        Jdk8Compat.<String, Object>mapOf(),
+                        Jdk8Compat.<String, Object>mapOf()),
+                Jdk8Compat.listOf(
+                        Jdk8Compat.listOf(
+                                Jdk8Compat.<String, Object>mapOf(),
+                                Jdk8Compat.<String, Object>mapOf()),
+                        Jdk8Compat.listOf(
+                                Jdk8Compat.<String, Object>mapOf(),
+                                Jdk8Compat.<String, Object>mapOf())));
         context.resultSlots().put(
                 "slot:sequence",
                 new RequestBatchValue(
-                        List.of(sequence("group-0"), sequence("group-1")),
+                        Jdk8Compat.listOf(sequence("group-0"), sequence("group-1")),
                         ValueShape.SEQUENCE));
         context.resultSlots().put(
                 "slot:key",
                 new CandidateBatchValue(
-                        List.of("a", "c", "a", "c"),
+                        Jdk8Compat.listOf("a", "c", "a", "c"),
                         ValueShape.SCALAR));
 
         ExecutionResult result = execute(context, provider);
@@ -95,7 +106,12 @@ public final class SequenceKeyCountFailureRecoveryTest {
             }
         };
         ExecutionContext context = ExecutionContext.onlineRequest(
-                "inherited", Map.of(), List.of(Map.of(), Map.of(), Map.of()));
+                "inherited",
+                Jdk8Compat.<String, Object>mapOf(),
+                Jdk8Compat.listOf(
+                        Jdk8Compat.<String, Object>mapOf(),
+                        Jdk8Compat.<String, Object>mapOf(),
+                        Jdk8Compat.<String, Object>mapOf()));
         context.resultSlots().put(
                 "slot:sequence",
                 new FailedValueHandle(
@@ -104,7 +120,7 @@ public final class SequenceKeyCountFailureRecoveryTest {
                                 "physical:upstream",
                                 new IllegalArgumentException("upstream failed"))));
         context.resultSlots().put(
-                "slot:key", new CandidateVectorValue(List.of("a", "c", "a")));
+                "slot:key", new CandidateVectorValue(Jdk8Compat.<Object>listOf("a", "c", "a")));
 
         ExecutionResult result = execute(context, provider);
 
@@ -129,30 +145,30 @@ public final class SequenceKeyCountFailureRecoveryTest {
     static PhysicalPlan plan() {
         PhysicalNode specialized = new PhysicalNode(
                 "physical:specialized",
-                List.of("operator:filter", "operator:count"),
+                Jdk8Compat.listOf("operator:filter", "operator:count"),
                 ExecutorType.SPECIALIZED,
                 PhysicalExecutorIds.SEQUENCE_KEY_COUNT,
                 ExecutionStage.CANDIDATE_BATCH,
                 ExecutionMode.CANDIDATE_KEY,
                 ValueShape.SCALAR,
-                List.of("slot:sequence", "slot:key"),
+                Jdk8Compat.listOf("slot:sequence", "slot:key"),
                 "slot:count",
                 CachePolicy.CANDIDATE_KEY,
                 MaterializationPolicy.LAZY,
-                Map.of("keyDomain", SequenceKeyDomains.INDUSTRY.value()));
+                Jdk8Compat.<String, Object>mapOf("keyDomain", SequenceKeyDomains.INDUSTRY.value()));
         PhysicalNode output = new PhysicalNode(
                 "physical:output",
-                List.of("feature:result"),
+                Jdk8Compat.listOf("feature:result"),
                 ExecutorType.FEATURE_OUTPUT,
                 PhysicalExecutorIds.FEATURE_OUTPUT,
                 ExecutionStage.CANDIDATE_BATCH,
                 ExecutionMode.BATCH,
                 ValueShape.SCALAR,
-                List.of("slot:count"),
+                Jdk8Compat.listOf("slot:count"),
                 "slot:output",
                 CachePolicy.NONE,
                 MaterializationPolicy.LAZY,
-                Map.of(
+                Jdk8Compat.<String, Object>mapOf(
                         "featureName", "result",
                         "isRoot", true,
                         "defaultValue", -1,
@@ -161,8 +177,8 @@ public final class SequenceKeyCountFailureRecoveryTest {
         return new PhysicalPlan(
                 "specialized-fallback",
                 ExecutionEnvironment.ONLINE,
-                List.of(specialized, output),
-                Map.of("result", "slot:output"));
+                Jdk8Compat.listOf(specialized, output),
+                Jdk8Compat.mapOf("result", "slot:output"));
     }
 
     private static RuntimeNodeState specializedState(ExecutionResult result) {
@@ -177,10 +193,10 @@ public final class SequenceKeyCountFailureRecoveryTest {
         return new SequenceBlock(
                 id,
                 1L,
-                List.of(
-                        Map.of("industryId", "a"),
-                        Map.of("industryId", "a"),
-                        Map.of("industryId", "c")));
+                Jdk8Compat.<Map<String, Object>>listOf(
+                        Jdk8Compat.<String, Object>mapOf("industryId", "a"),
+                        Jdk8Compat.<String, Object>mapOf("industryId", "a"),
+                        Jdk8Compat.<String, Object>mapOf("industryId", "c")));
     }
 
     private static class FixedIndexProvider implements SequenceIndexProvider {

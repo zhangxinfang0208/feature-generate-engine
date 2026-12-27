@@ -1,5 +1,6 @@
 package com.example.featuredag.planning;
 
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.logical.FeatureOutputNode;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.LogicalNode;
@@ -8,7 +9,6 @@ import com.example.featuredag.logical.OperatorNode;
 import com.example.featuredag.operator.OperatorDefinition;
 import com.example.featuredag.operator.OperatorRegistry;
 
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -50,13 +50,21 @@ public final class LogicalDagOptimizer {
             LogicalNode node = dag.node(nodeId);
             // C8：这里只计算物理规划需要的“事实”，不把规模或缓存资格写回逻辑节点。
             boolean cacheEligible = true;
-            long estimatedSize = switch (node.valueShape()) {
-                case SEQUENCE -> ESTIMATED_SEQUENCE_BYTES;
-                case INDEX -> ESTIMATED_INDEX_BYTES;
-                default -> ESTIMATED_SCALAR_BYTES;
-            };
+            long estimatedSize;
+            switch (node.valueShape()) {
+                case SEQUENCE:
+                    estimatedSize = ESTIMATED_SEQUENCE_BYTES;
+                    break;
+                case INDEX:
+                    estimatedSize = ESTIMATED_INDEX_BYTES;
+                    break;
+                default:
+                    estimatedSize = ESTIMATED_SCALAR_BYTES;
+                    break;
+            }
 
-            if (node instanceof OperatorNode operator) {
+            if (node instanceof OperatorNode) {
+                OperatorNode operator = (OperatorNode) node;
                 OperatorDefinition definition = operatorRegistry.find(operator.operatorName()).orElse(null);
                 if (definition == null) {
                     // 注册表缺失时保守禁用缓存；真正的未知算子通常已在逻辑构建阶段被拒绝。
@@ -69,7 +77,7 @@ public final class LogicalDagOptimizer {
 
             result.put(nodeId, new NodePlanningMetadata(
                     referenceCounts.getOrDefault(nodeId, 0),
-                    reachableRoots.getOrDefault(nodeId, Set.of()),
+                    reachableRoots.getOrDefault(nodeId, Jdk8Compat.<String>setOf()),
                     cacheEligible,
                     estimatedSize,
                     failureRecoveryRequired.getOrDefault(nodeId, false)));
@@ -132,8 +140,8 @@ public final class LogicalDagOptimizer {
             String nodeId = order.get(index);
             LogicalNode node = dag.node(nodeId);
             boolean current = required.get(nodeId)
-                    || node instanceof FeatureOutputNode output
-                            && output.defaultValue() != null;
+                    || (node instanceof FeatureOutputNode
+                            && ((FeatureOutputNode) node).defaultValue() != null);
             required.put(nodeId, current);
             if (current) {
                 for (NodeInput input : node.inputs()) required.put(input.nodeId(), true);

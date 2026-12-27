@@ -1,6 +1,7 @@
 package com.example.featuredag.runtime;
 
 import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.operator.BatchColumn;
 import com.example.featuredag.operator.BatchDomain;
 import com.example.featuredag.operator.BatchKernelKind;
@@ -65,8 +66,70 @@ public final class DagRuntime {
         return new BoundOnlinePlan(plan);
     }
 
-    private record BoundNode(int output, int[] inputs, PhysicalExecutor executor,
-            OperatorRegistry.BoundKernels kernels, BatchKernelKind kind, SequenceViewInputMode sequenceMode) {}
+    private static final class BoundNode {
+        private final int output;
+        private final int[] inputs;
+        private final PhysicalExecutor executor;
+        private final OperatorRegistry.BoundKernels kernels;
+        private final BatchKernelKind kind;
+        private final SequenceViewInputMode sequenceMode;
+
+        public BoundNode(
+                int output,
+                int[] inputs,
+                PhysicalExecutor executor,
+                OperatorRegistry.BoundKernels kernels,
+                BatchKernelKind kind,
+                SequenceViewInputMode sequenceMode) {
+            this.output = output;
+            this.inputs = inputs;
+            this.executor = executor;
+            this.kernels = kernels;
+            this.kind = kind;
+            this.sequenceMode = sequenceMode;
+        }
+
+        public int output() { return output; }
+        public int[] inputs() { return inputs; }
+        public PhysicalExecutor executor() { return executor; }
+        public OperatorRegistry.BoundKernels kernels() { return kernels; }
+        public BatchKernelKind kind() { return kind; }
+        public SequenceViewInputMode sequenceMode() { return sequenceMode; }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (this == obj) return true;
+            if (!(obj instanceof BoundNode)) return false;
+            BoundNode other = (BoundNode) obj;
+            return output == other.output
+                    && Objects.equals(inputs, other.inputs)
+                    && Objects.equals(executor, other.executor)
+                    && Objects.equals(kernels, other.kernels)
+                    && kind == other.kind
+                    && sequenceMode == other.sequenceMode;
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Integer.hashCode(output);
+            result = 31 * result + Objects.hashCode(inputs);
+            result = 31 * result + Objects.hashCode(executor);
+            result = 31 * result + Objects.hashCode(kernels);
+            result = 31 * result + Objects.hashCode(kind);
+            result = 31 * result + Objects.hashCode(sequenceMode);
+            return result;
+        }
+
+        @Override
+        public String toString() {
+            return "BoundNode[output=" + output
+                    + ", inputs=" + inputs
+                    + ", executor=" + executor
+                    + ", kernels=" + kernels
+                    + ", kind=" + kind
+                    + ", sequenceMode=" + sequenceMode + "]";
+        }
+    }
 
     public final class BoundOnlinePlan {
         private final PhysicalPlan plan;
@@ -81,7 +144,7 @@ public final class DagRuntime {
             executorRegistry.validate(plan);
             validateExecutionStages(plan);
             nodes = new BoundNode[plan.nodes().size()];
-            Map<String, Integer> outputs = LinkedHashMap.newLinkedHashMap(nodes.length);
+            Map<String, Integer> outputs = Jdk8Compat.<String, Integer>newLinkedHashMap(nodes.length);
             for (int i = 0; i < nodes.length; i++) {
                 PhysicalNode node = plan.nodes().get(i);
                 int[] inputs = new int[node.inputSlots().size()];
@@ -109,10 +172,10 @@ public final class DagRuntime {
 
     private BoundNode bindNode(PhysicalNode node, int output, int[] inputs) {
         if (node.executorType() == ExecutorType.GENERIC_OPERATOR) {
-            var config = node.executorConfig();
+            Map<String, Object> config = node.executorConfig();
             String name = String.valueOf(config.get("operatorName"));
             BatchKernelKind kind = plannedBatchKernelKind(node);
-            var kernels = operatorRegistry.bind(
+            OperatorRegistry.BoundKernels kernels = operatorRegistry.bind(
                     String.valueOf(config.getOrDefault("singleKernelId", name)),
                     String.valueOf(config.getOrDefault("batchKernelId", name)), inputs.length, kind);
             return new BoundNode(output, inputs, null, kernels, kind, sequenceViewInputMode(node));
@@ -169,7 +232,6 @@ public final class DagRuntime {
 
     private void executeNode(PhysicalNode node, ExecutionContext context, BoundNode bound) {
         RuntimeNodeState state = context.state(node.physicalNodeId());
-        // 状态更新与槽写入包在同一异常边界内：成功节点一定有结果，失败节点保留耗时和原始异常。
         state.markRunning();
         long start = System.nanoTime();
         try {
@@ -183,22 +245,33 @@ public final class DagRuntime {
                     || node.executorType() == ExecutorType.SPECIALIZED)) {
                 result = missingValue(node, context);
             } else {
-                result = switch (node.executorType()) {
-                    case SOURCE_BINDING -> propagateMissingInputs
-                            ? bindNullableSource(node, context) : executeSource(node, context);
-                    case LITERAL -> wrap(
-                            node.executorConfig().get("value"),
-                            node.logicalValueShape(),
-                            context.executionId());
-                    case FEATURE_OUTPUT -> executeFeatureOutput(node, context, state, bound);
-                    case GENERIC_OPERATOR -> executeGenericOperator(node, context, state, bound);
-                    case SPECIALIZED -> {
+                switch (node.executorType()) {
+                    case SOURCE_BINDING:
+                        result = propagateMissingInputs
+                                ? bindNullableSource(node, context) : executeSource(node, context);
+                        break;
+                    case LITERAL:
+                        result = wrap(
+                                node.executorConfig().get("value"),
+                                node.logicalValueShape(),
+                                context.executionId());
+                        break;
+                    case FEATURE_OUTPUT:
+                        result = executeFeatureOutput(node, context, state, bound);
+                        break;
+                    case GENERIC_OPERATOR:
+                        result = executeGenericOperator(node, context, state, bound);
+                        break;
+                    case SPECIALIZED:
                         state.recordOperatorInvocation(
                                 OperatorInvocationKind.SPECIALIZED, null, 0);
-                        var executor = bound == null ? executorRegistry.require(node.executorId()) : bound.executor();
-                        yield executor.execute(node, context, state);
-                    }
-                };
+                        PhysicalExecutor executor = bound == null
+                                ? executorRegistry.require(node.executorId()) : bound.executor();
+                        result = executor.execute(node, context, state);
+                        break;
+                    default:
+                        throw new IllegalStateException("Unsupported executor type: " + node.executorType());
+                }
             }
             context.storeResult(node.outputSlot(), bound == null ? -1 : bound.output(), result);
             state.markSuccess(result, System.nanoTime() - start);
@@ -232,7 +305,7 @@ public final class DagRuntime {
     }
 
     private static ValueHandle missingValue(PhysicalNode node, ExecutionContext context) {
-        return domainValue(node, context, Collections.nCopies(domainSize(node, context), null));
+        return domainValue(node, context, Collections.<Object>nCopies(domainSize(node, context), null));
     }
 
     private static ValueHandle domainValue(PhysicalNode node, ExecutionContext context, List<Object> values) {
@@ -242,7 +315,7 @@ public final class DagRuntime {
             return context.isOnlineBatch() ? CandidateBatchValue.owned(values, shape) : CandidateVectorValue.owned(values);
         }
         if (context.isOnlineBatch()) return RequestBatchValue.owned(values, shape);
-        return wrapSource(values.getFirst(), shape, context);
+        return wrapSource(Jdk8Compat.first(values), shape, context);
     }
 
     /** C9/C10：只在首次缺失时分配位图；共享单值直接记录 ALL。 */
@@ -281,9 +354,10 @@ public final class DagRuntime {
         List<?> column = context.candidateColumn(name);
         if (column == null) {
             context.setMissingRows(outputSlot, size == 0 ? null : MissingRows.ALL);
-            return CandidateVectorValue.owned(Collections.nCopies(size, null));
+            return CandidateVectorValue.owned(Collections.<Object>nCopies(size, null));
         }
-        if (column instanceof DecodedCandidateColumn decoded) {
+        if (column instanceof DecodedCandidateColumn) {
+            DecodedCandidateColumn decoded = (DecodedCandidateColumn) column;
             context.setMissingRows(outputSlot, decoded.missingRows());
             return new CandidateVectorValue(decoded);
         }
@@ -309,7 +383,8 @@ public final class DagRuntime {
         String featureName = String.valueOf(node.executorConfig().get("sourceBinding"));
         Object defaultValue = node.executorConfig().get("defaultValue");
         @SuppressWarnings("unchecked")
-        List<String> scopes = (List<String>) node.executorConfig().getOrDefault("entityScopes", List.of());
+        List<String> scopes = (List<String>) node.executorConfig().getOrDefault(
+                "entityScopes", Jdk8Compat.<String>listOf());
         boolean itemScoped = scopes.contains("ITEM");
 
         if (context.isOfflineBatch()) {
@@ -410,8 +485,11 @@ public final class DagRuntime {
             String featureName, Object defaultValue, ExecutionContext context) {
         List<?> column = context.candidateColumn(featureName);
         // C6/C10：无缺失的已解码列无需重复扫描。缺失时沿用默认值与候选下标报错规则。
-        if (column instanceof DecodedCandidateColumn decoded && decoded.missingRows() == null) {
-            return new CandidateVectorValue(decoded);
+        if (column instanceof DecodedCandidateColumn) {
+            DecodedCandidateColumn decoded = (DecodedCandidateColumn) column;
+            if (decoded.missingRows() == null) {
+                return new CandidateVectorValue(decoded);
+            }
         }
         List<Object> filled = null;
         for (int index = 0; index < context.candidateCount(); index++) {
@@ -422,15 +500,15 @@ public final class DagRuntime {
             }
             if (filled == null) {
                 filled = column == null
-                        ? new ArrayList<>(Collections.nCopies(context.candidateCount(), defaultValue))
-                        : new ArrayList<>(column);
+                        ? new ArrayList<Object>(Collections.<Object>nCopies(context.candidateCount(), defaultValue))
+                        : new ArrayList<Object>(column);
             }
             filled.set(index, defaultValue);
         }
         if (filled != null) return CandidateVectorValue.owned(filled);
         // 普通外部列按原有边界复制，防止低层调用方修改已返回的候选向量。
         @SuppressWarnings("unchecked")
-        List<Object> values = column == null ? List.of() : (List<Object>) column;
+        List<Object> values = column == null ? Jdk8Compat.<Object>listOf() : (List<Object>) column;
         return new CandidateVectorValue(values);
     }
 
@@ -461,16 +539,20 @@ public final class DagRuntime {
             RuntimeNodeState state,
             ValueShape logicalValueShape,
             BoundNode bound) {
-        return switch (invocationPolicy(node)) {
-            case SINGLE_OR_BATCH_BY_INPUT_DOMAIN -> applySingleOrBatchByInputDomain(
-                    node,
-                    operatorName,
-                    inputHandles,
-                    context,
-                    state,
-                    logicalValueShape,
-                    bound);
-        };
+        OperatorInvocationPolicy policy = invocationPolicy(node);
+        switch (policy) {
+            case SINGLE_OR_BATCH_BY_INPUT_DOMAIN:
+                return applySingleOrBatchByInputDomain(
+                        node,
+                        operatorName,
+                        inputHandles,
+                        context,
+                        state,
+                        logicalValueShape,
+                        bound);
+            default:
+                throw new IllegalStateException("Unsupported operator invocation policy: " + policy);
+        }
     }
 
     private ValueHandle applySingleOrBatchByInputDomain(
@@ -482,7 +564,8 @@ public final class DagRuntime {
             ValueShape logicalValueShape,
             BoundNode bound) {
         for (ValueHandle inputHandle : inputHandles) {
-            if (inputHandle instanceof FailedValueHandle failed && context.missingRows(node.outputSlot()) == null) {
+            if (inputHandle instanceof FailedValueHandle && context.missingRows(node.outputSlot()) == null) {
+                FailedValueHandle failed = (FailedValueHandle) inputHandle;
                 return new FailedValueHandle(logicalValueShape, failed.failure());
             }
         }
@@ -523,20 +606,26 @@ public final class DagRuntime {
         List<Object> result = evaluateBatch(
                 node, operatorName, inputHandles, domain, context, state, bound, plannedKind);
         // C9：result 为本次求值独占列表或 Kernel 已冻结的列表；运行时只读共享，避免二次拷贝。
-        return switch (domain) {
-            case SINGLE_CANDIDATE -> CandidateVectorValue.owned(result);
-            case OFFLINE_ROW -> OfflineBatchValue.owned(result, logicalValueShape);
-            case ONLINE_REQUEST -> RequestBatchValue.owned(result, logicalValueShape);
-            case ONLINE_CANDIDATE -> CandidateBatchValue.owned(result, logicalValueShape);
-            case NONE -> throw new IllegalStateException("Missing evaluation domain");
-        };
+        switch (domain) {
+            case SINGLE_CANDIDATE:
+                return CandidateVectorValue.owned(result);
+            case OFFLINE_ROW:
+                return OfflineBatchValue.owned(result, logicalValueShape);
+            case ONLINE_REQUEST:
+                return RequestBatchValue.owned(result, logicalValueShape);
+            case ONLINE_CANDIDATE:
+                return CandidateBatchValue.owned(result, logicalValueShape);
+            case NONE:
+            default:
+                throw new IllegalStateException("Missing evaluation domain");
+        }
     }
 
     private static OperatorInvocationPolicy invocationPolicy(PhysicalNode node) {
         Object value = node.executorConfig().getOrDefault(
                 "invocationPolicy",
                 OperatorInvocationPolicy.SINGLE_OR_BATCH_BY_INPUT_DOMAIN);
-        if (value instanceof OperatorInvocationPolicy policy) return policy;
+        if (value instanceof OperatorInvocationPolicy) return (OperatorInvocationPolicy) value;
         throw new IllegalStateException(
                 "Invalid operator invocation policy for " + node.physicalNodeId() + ": " + value);
     }
@@ -550,7 +639,7 @@ public final class DagRuntime {
     private static SequenceViewInputMode sequenceViewInputMode(PhysicalNode node) {
         Object value = node.executorConfig().getOrDefault(
                 "sequenceViewInputMode", SequenceViewInputMode.MATERIALIZE);
-        if (value instanceof SequenceViewInputMode mode) return mode;
+        if (value instanceof SequenceViewInputMode) return (SequenceViewInputMode) value;
         try {
             return SequenceViewInputMode.valueOf(String.valueOf(value));
         } catch (IllegalArgumentException error) {
@@ -562,12 +651,18 @@ public final class DagRuntime {
     }
 
     private static BatchDomain batchDomain(EvaluationDomain domain) {
-        return switch (domain) {
-            case SINGLE_CANDIDATE, ONLINE_CANDIDATE -> BatchDomain.ONLINE_CANDIDATE;
-            case OFFLINE_ROW -> BatchDomain.OFFLINE_ROW;
-            case ONLINE_REQUEST -> BatchDomain.ONLINE_REQUEST;
-            case NONE -> throw new IllegalArgumentException("Scalar evaluation has no Batch domain");
-        };
+        switch (domain) {
+            case SINGLE_CANDIDATE:
+            case ONLINE_CANDIDATE:
+                return BatchDomain.ONLINE_CANDIDATE;
+            case OFFLINE_ROW:
+                return BatchDomain.OFFLINE_ROW;
+            case ONLINE_REQUEST:
+                return BatchDomain.ONLINE_REQUEST;
+            case NONE:
+            default:
+                throw new IllegalArgumentException("Scalar evaluation has no Batch domain");
+        }
     }
 
     /**
@@ -607,8 +702,8 @@ public final class DagRuntime {
                 if (!skipMissing && inheritedFailures) {
                     for (ValueHandle inputHandle : inputHandles) {
                         Object argument = argumentAt(inputHandle, domain, originalRow, context);
-                        if (argument instanceof EvaluationFailure failure) {
-                            inherited = failure;
+                        if (argument instanceof EvaluationFailure) {
+                            inherited = (EvaluationFailure) argument;
                             break;
                         }
                     }
@@ -620,7 +715,7 @@ public final class DagRuntime {
                         healthyRows = new int[originalSize];
                         for (int previous = 0; previous < originalRow; previous++) healthyRows[previous] = previous;
                         healthyCount = originalRow;
-                        merged = new ArrayList<>(Collections.nCopies(originalSize, null));
+                        merged = new ArrayList<Object>(Collections.<Object>nCopies(originalSize, null));
                     }
                     if (inherited != null) merged.set(originalRow, inherited);
                 }
@@ -663,12 +758,14 @@ public final class DagRuntime {
         state.addOperatorFailures(result.rowFailures().size());
         if (merged == null && !result.hasFailures()) {
             // 仅复用明确不可变的内置列；扩展 Kernel 的任意 BatchColumn 仍立即快照，避免别名泄漏。
-            if (result.values() instanceof ListBatchColumn column) return column.values();
+            if (result.values() instanceof ListBatchColumn) {
+                return ((ListBatchColumn) result.values()).values();
+            }
             List<Object> values = new ArrayList<>(originalSize);
             for (int row = 0; row < originalSize; row++) values.add(result.values().valueAt(row));
             return values;
         }
-        if (merged == null) merged = new ArrayList<>(Collections.nCopies(originalSize, null));
+        if (merged == null) merged = new ArrayList<Object>(Collections.<Object>nCopies(originalSize, null));
         for (int localRow = 0; localRow < result.values().size(); localRow++) {
             int originalRow = layout.originalRowIndex(localRow);
             RuntimeException error = result.rowFailures().get(localRow);
@@ -686,12 +783,19 @@ public final class DagRuntime {
     }
 
     private static String batchLocation(EvaluationDomain domain) {
-        return switch (domain) {
-            case SINGLE_CANDIDATE, ONLINE_CANDIDATE -> "candidate batch";
-            case OFFLINE_ROW -> "offline batch";
-            case ONLINE_REQUEST -> "online request batch";
-            case NONE -> "scalar value";
-        };
+        switch (domain) {
+            case SINGLE_CANDIDATE:
+            case ONLINE_CANDIDATE:
+                return "candidate batch";
+            case OFFLINE_ROW:
+                return "offline batch";
+            case ONLINE_REQUEST:
+                return "online request batch";
+            case NONE:
+                return "scalar value";
+            default:
+                throw new IllegalStateException("Unsupported evaluation domain: " + domain);
+        }
     }
 
     private static EvaluationDomain evaluationDomain(List<ValueHandle> handles) {
@@ -721,12 +825,19 @@ public final class DagRuntime {
 
     private static int evaluationSize(EvaluationDomain domain, ExecutionContext context) {
         // ONLINE 允许零候选：候选域节点执行零次并产出空向量，供公共 API 原样编码。
-        return switch (domain) {
-            case SINGLE_CANDIDATE, ONLINE_CANDIDATE -> context.candidateCount();
-            case OFFLINE_ROW -> context.offlineBatchSize();
-            case ONLINE_REQUEST -> context.onlineGroupCount();
-            case NONE -> 1;
-        };
+        switch (domain) {
+            case SINGLE_CANDIDATE:
+            case ONLINE_CANDIDATE:
+                return context.candidateCount();
+            case OFFLINE_ROW:
+                return context.offlineBatchSize();
+            case ONLINE_REQUEST:
+                return context.onlineGroupCount();
+            case NONE:
+                return 1;
+            default:
+                throw new IllegalStateException("Unsupported evaluation domain: " + domain);
+        }
     }
 
     private static void validateBatchValueSize(
@@ -736,13 +847,17 @@ public final class DagRuntime {
             ExecutionContext context,
             String operatorName) {
         // 在调用 Kernel 前统一检查列长，避免越界被误报为某个算子的业务异常。
-        if (handle instanceof CandidateVectorValue value) {
+        if (handle instanceof CandidateVectorValue) {
+            CandidateVectorValue value = (CandidateVectorValue) handle;
             requireVectorSize(value.size(), evaluationSize, operatorName);
-        } else if (handle instanceof OfflineBatchValue value) {
+        } else if (handle instanceof OfflineBatchValue) {
+            OfflineBatchValue value = (OfflineBatchValue) handle;
             requireVectorSize(value.size(), evaluationSize, operatorName);
-        } else if (handle instanceof RequestBatchValue value) {
+        } else if (handle instanceof RequestBatchValue) {
+            RequestBatchValue value = (RequestBatchValue) handle;
             requireVectorSize(value.size(), context.onlineGroupCount(), operatorName);
-        } else if (handle instanceof CandidateBatchValue value) {
+        } else if (handle instanceof CandidateBatchValue) {
+            CandidateBatchValue value = (CandidateBatchValue) handle;
             if (domain != EvaluationDomain.ONLINE_CANDIDATE) {
                 throw new IllegalStateException(
                         "Candidate batch value requires online candidate evaluation");
@@ -756,10 +871,11 @@ public final class DagRuntime {
             EvaluationDomain domain,
             int index,
             ExecutionContext context) {
-        if (handle instanceof CandidateVectorValue value) return value.valueAt(index);
-        if (handle instanceof OfflineBatchValue value) return value.valueAt(index);
-        if (handle instanceof CandidateBatchValue value) return value.valueAt(index);
-        if (handle instanceof RequestBatchValue value) {
+        if (handle instanceof CandidateVectorValue) return ((CandidateVectorValue) handle).valueAt(index);
+        if (handle instanceof OfflineBatchValue) return ((OfflineBatchValue) handle).valueAt(index);
+        if (handle instanceof CandidateBatchValue) return ((CandidateBatchValue) handle).valueAt(index);
+        if (handle instanceof RequestBatchValue) {
+            RequestBatchValue value = (RequestBatchValue) handle;
             // 在线候选批中，共享请求值按 candidate → group 映射广播到所属候选行。
             int groupIndex = domain == EvaluationDomain.ONLINE_CANDIDATE
                     ? context.candidateGroupIndex(index)
@@ -774,31 +890,43 @@ public final class DagRuntime {
             int index,
             ExecutionContext context) {
         // groupIndex 同时参与序列物化复用和错误定位；离线行没有请求组，因此使用 -1。
-        return switch (domain) {
-            case ONLINE_CANDIDATE -> context.candidateGroupIndex(index);
-            case ONLINE_REQUEST -> index;
-            case SINGLE_CANDIDATE -> 0;
-            case OFFLINE_ROW, NONE -> -1;
-        };
+        switch (domain) {
+            case ONLINE_CANDIDATE:
+                return context.candidateGroupIndex(index);
+            case ONLINE_REQUEST:
+                return index;
+            case SINGLE_CANDIDATE:
+                return 0;
+            case OFFLINE_ROW:
+            case NONE:
+                return -1;
+            default:
+                throw new IllegalStateException("Unsupported evaluation domain: " + domain);
+        }
     }
 
     private static String evaluationLocation(
             EvaluationDomain domain,
             int index,
             ExecutionContext context) {
-        return switch (domain) {
-            case OFFLINE_ROW -> "offline batch row " + index;
-            case SINGLE_CANDIDATE -> "candidate " + index;
-            case ONLINE_REQUEST -> "online batch group " + index + " ("
-                    + context.onlineGroupExecutionId(index) + ")";
-            case ONLINE_CANDIDATE -> {
+        switch (domain) {
+            case OFFLINE_ROW:
+                return "offline batch row " + index;
+            case SINGLE_CANDIDATE:
+                return "candidate " + index;
+            case ONLINE_REQUEST:
+                return "online batch group " + index + " ("
+                        + context.onlineGroupExecutionId(index) + ")";
+            case ONLINE_CANDIDATE:
                 int groupIndex = context.candidateGroupIndex(index);
-                yield "online batch group " + groupIndex + " ("
+                return "online batch group " + groupIndex + " ("
                         + context.onlineGroupExecutionId(groupIndex) + "), candidate "
                         + context.candidateIndexInGroup(index);
-            }
-            case NONE -> "scalar value";
-        };
+            case NONE:
+                return "scalar value";
+            default:
+                throw new IllegalStateException("Unsupported evaluation domain: " + domain);
+        }
     }
 
     private static void requireVectorSize(int actual, int expected, String operatorName) {
@@ -866,12 +994,18 @@ public final class DagRuntime {
         @Override
         public int indexInGroupAt(int rowIndex) {
             int originalRow = originalRowIndex(rowIndex);
-            return switch (evaluationDomain) {
-                case SINGLE_CANDIDATE, OFFLINE_ROW -> originalRow;
-                case ONLINE_CANDIDATE -> context.candidateIndexInGroup(originalRow);
-                case ONLINE_REQUEST -> 0;
-                case NONE -> throw new IllegalStateException("Scalar evaluation has no Batch row");
-            };
+            switch (evaluationDomain) {
+                case SINGLE_CANDIDATE:
+                case OFFLINE_ROW:
+                    return originalRow;
+                case ONLINE_CANDIDATE:
+                    return context.candidateIndexInGroup(originalRow);
+                case ONLINE_REQUEST:
+                    return 0;
+                case NONE:
+                default:
+                    throw new IllegalStateException("Scalar evaluation has no Batch row");
+            }
         }
 
         private int originalRowIndex(int rowIndex) {
@@ -944,9 +1078,10 @@ public final class DagRuntime {
         @Override
         public Object valueAt(int rowIndex) {
             Object value = delegate.valueAt(rowIndex);
-            if (!(value instanceof OperatorSequence sequence)) {
+            if (!(value instanceof OperatorSequence)) {
                 return value;
             }
+            OperatorSequence sequence = (OperatorSequence) value;
             return materialization.adapt(sequence, mode, layout.groupIndexAt(rowIndex));
         }
     }
@@ -959,7 +1094,7 @@ public final class DagRuntime {
             if (materializedByGroup == null) materializedByGroup = new LinkedHashMap<>();
             IdentityHashMap<OperatorSequence, Object> groupValues =
                     materializedByGroup.computeIfAbsent(
-                            groupIndex, ignored -> new IdentityHashMap<>());
+                            groupIndex, ignored -> new IdentityHashMap<OperatorSequence, Object>());
             return SequenceViewArgumentAdapter.adapt(sequence, mode, groupValues);
         }
     }
@@ -1002,7 +1137,7 @@ public final class DagRuntime {
             defaultValue = node.executorConfig().getOrDefault("missingDefault", defaultValue);
             if (defaultValue == null && Boolean.TRUE.equals(node.executorConfig().get("isRoot"))) {
                 int row = missing.first();
-                EvaluationDomain domain = evaluationDomain(List.of(input));
+                EvaluationDomain domain = evaluationDomain(Jdk8Compat.listOf(input));
                 String location = evaluationLocation(domain, row, context);
                 throw new FeatureEvaluationException(name, node.physicalNodeId(), location,
                         new IllegalArgumentException("Missing BASE input and no output dft for " + name));
@@ -1042,8 +1177,8 @@ public final class DagRuntime {
             String alignmentId,
             RuntimeNodeState state,
             ExecutionContext context, MissingRows missing, boolean preserveEmptySequences) {
-        if (handle instanceof FailedValueHandle failed) {
-            EvaluationFailure failure = failed.failure();
+        if (handle instanceof FailedValueHandle) {
+            EvaluationFailure failure = ((FailedValueHandle) handle).failure();
             if (defaultValue == null) {
                 throw failure.toFeatureException(featureName);
             }
@@ -1057,12 +1192,17 @@ public final class DagRuntime {
         }
         if (defaultValue == null) return handle;
 
-        DefaultApplication application = switch (handle) {
-            case ScalarValue scalar -> missing != null || isEmptyFeatureValue(scalar.value())
+        Objects.requireNonNull(handle, "handle");
+        DefaultApplication application;
+        if (handle instanceof ScalarValue) {
+            ScalarValue scalar = (ScalarValue) handle;
+            application = missing != null || isEmptyFeatureValue(scalar.value())
                     ? new DefaultApplication(
                             defaultHandle(defaultValue, logicalValueShape, alignmentId), 1)
                     : new DefaultApplication(handle, 0);
-            case ListSequenceValue sequence -> missing != null || (!preserveEmptySequences && sequence.size() == 0)
+        } else if (handle instanceof ListSequenceValue) {
+            ListSequenceValue sequence = (ListSequenceValue) handle;
+            application = missing != null || (!preserveEmptySequences && sequence.size() == 0)
                     ? new DefaultApplication(
                             defaultHandle(
                                     defaultValue,
@@ -1070,60 +1210,67 @@ public final class DagRuntime {
                                     sequence.alignmentId()),
                             1)
                     : new DefaultApplication(handle, 0);
-            case SequenceValue sequence -> missing != null || (!preserveEmptySequences && sequence.size() == 0)
+        } else if (handle instanceof SequenceValue) {
+            SequenceValue sequence = (SequenceValue) handle;
+            application = missing != null || (!preserveEmptySequences && sequence.size() == 0)
                     ? new DefaultApplication(
                             defaultHandle(defaultValue, ValueShape.SEQUENCE, alignmentId), 1)
                     : new DefaultApplication(handle, 0);
-            case CandidateVectorValue vector -> {
-                ElementReplacement replaced = replaceEmptyElements(
-                        vector.values(), defaultValue, logicalValueShape, missing, preserveEmptySequences);
-                if (replaced.replacementCount() == 0) {
-                    yield new DefaultApplication(handle, 0);
-                }
+        } else if (handle instanceof CandidateVectorValue) {
+            CandidateVectorValue vector = (CandidateVectorValue) handle;
+            ElementReplacement replaced = replaceEmptyElements(
+                    vector.values(), defaultValue, logicalValueShape, missing, preserveEmptySequences);
+            if (replaced.replacementCount() == 0) {
+                application = new DefaultApplication(handle, 0);
+            } else {
                 @SuppressWarnings("unchecked")
                 List<Object> objectValues = (List<Object>) replaced.values();
-                yield new DefaultApplication(
+                application = new DefaultApplication(
                         CandidateVectorValue.owned(objectValues),
                         replaced.replacementCount());
             }
-            case OfflineBatchValue batch -> {
-                ElementReplacement replaced = replaceEmptyElements(
-                        batch.values(), defaultValue, batch.elementShape(), missing, preserveEmptySequences);
-                if (replaced.replacementCount() == 0) {
-                    yield new DefaultApplication(handle, 0);
-                }
+        } else if (handle instanceof OfflineBatchValue) {
+            OfflineBatchValue batch = (OfflineBatchValue) handle;
+            ElementReplacement replaced = replaceEmptyElements(
+                    batch.values(), defaultValue, batch.elementShape(), missing, preserveEmptySequences);
+            if (replaced.replacementCount() == 0) {
+                application = new DefaultApplication(handle, 0);
+            } else {
                 @SuppressWarnings("unchecked")
                 List<Object> objectValues = (List<Object>) replaced.values();
-                yield new DefaultApplication(
+                application = new DefaultApplication(
                         OfflineBatchValue.owned(objectValues, batch.elementShape()),
                         replaced.replacementCount());
             }
-            case RequestBatchValue batch -> {
-                ElementReplacement replaced = replaceEmptyElements(
-                        batch.values(), defaultValue, batch.elementShape(), missing, preserveEmptySequences);
-                if (replaced.replacementCount() == 0) {
-                    yield new DefaultApplication(handle, 0);
-                }
+        } else if (handle instanceof RequestBatchValue) {
+            RequestBatchValue batch = (RequestBatchValue) handle;
+            ElementReplacement replaced = replaceEmptyElements(
+                    batch.values(), defaultValue, batch.elementShape(), missing, preserveEmptySequences);
+            if (replaced.replacementCount() == 0) {
+                application = new DefaultApplication(handle, 0);
+            } else {
                 @SuppressWarnings("unchecked")
                 List<Object> objectValues = (List<Object>) replaced.values();
-                yield new DefaultApplication(
+                application = new DefaultApplication(
                         RequestBatchValue.owned(objectValues, batch.elementShape()),
                         replaced.replacementCount());
             }
-            case CandidateBatchValue batch -> {
-                ElementReplacement replaced = replaceEmptyElements(
-                        batch.values(), defaultValue, batch.elementShape(), missing, preserveEmptySequences);
-                if (replaced.replacementCount() == 0) {
-                    yield new DefaultApplication(handle, 0);
-                }
+        } else if (handle instanceof CandidateBatchValue) {
+            CandidateBatchValue batch = (CandidateBatchValue) handle;
+            ElementReplacement replaced = replaceEmptyElements(
+                    batch.values(), defaultValue, batch.elementShape(), missing, preserveEmptySequences);
+            if (replaced.replacementCount() == 0) {
+                application = new DefaultApplication(handle, 0);
+            } else {
                 @SuppressWarnings("unchecked")
                 List<Object> objectValues = (List<Object>) replaced.values();
-                yield new DefaultApplication(
+                application = new DefaultApplication(
                         CandidateBatchValue.owned(objectValues, batch.elementShape()),
                         replaced.replacementCount());
             }
-            default -> new DefaultApplication(handle, 0);
-        };
+        } else {
+            application = new DefaultApplication(handle, 0);
+        }
         if (application.replacementCount() > 0) {
             state.setFallbackUsed(true);
             state.addFallbacks(application.replacementCount());
@@ -1162,10 +1309,74 @@ public final class DagRuntime {
                 Collections.unmodifiableList(replaced), replacementCount);
     }
 
-    private record DefaultApplication(ValueHandle handle, int replacementCount) {
+    private static final class DefaultApplication {
+        private final ValueHandle handle;
+        private final int replacementCount;
+
+        public DefaultApplication(ValueHandle handle, int replacementCount) {
+            this.handle = handle;
+            this.replacementCount = replacementCount;
+        }
+
+        public ValueHandle handle() { return handle; }
+        public int replacementCount() { return replacementCount; }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (this == obj) return true;
+            if (!(obj instanceof DefaultApplication)) return false;
+            DefaultApplication other = (DefaultApplication) obj;
+            return Objects.equals(handle, other.handle)
+                    && replacementCount == other.replacementCount;
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Objects.hashCode(handle);
+            result = 31 * result + Integer.hashCode(replacementCount);
+            return result;
+        }
+
+        @Override
+        public String toString() {
+            return "DefaultApplication[handle=" + handle
+                    + ", replacementCount=" + replacementCount + "]";
+        }
     }
 
-    private record ElementReplacement(List<?> values, int replacementCount) {
+    private static final class ElementReplacement {
+        private final List<?> values;
+        private final int replacementCount;
+
+        public ElementReplacement(List<?> values, int replacementCount) {
+            this.values = values;
+            this.replacementCount = replacementCount;
+        }
+
+        public List<?> values() { return values; }
+        public int replacementCount() { return replacementCount; }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (this == obj) return true;
+            if (!(obj instanceof ElementReplacement)) return false;
+            ElementReplacement other = (ElementReplacement) obj;
+            return Objects.equals(values, other.values)
+                    && replacementCount == other.replacementCount;
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Objects.hashCode(values);
+            result = 31 * result + Integer.hashCode(replacementCount);
+            return result;
+        }
+
+        @Override
+        public String toString() {
+            return "ElementReplacement[values=" + values
+                    + ", replacementCount=" + replacementCount + "]";
+        }
     }
 
     private static ValueHandle defaultHandle(
@@ -1187,20 +1398,20 @@ public final class DagRuntime {
 
     /** 序列 dft 可直接是完整 List；标量 dft 则表示一个兜底元素。 */
     private static List<?> defaultSequenceValue(Object defaultValue) {
-        if (defaultValue instanceof List<?> list) return list;
+        if (defaultValue instanceof List<?>) return (List<?>) defaultValue;
         return Collections.singletonList(defaultValue);
     }
 
     private static boolean isEmptyFeatureValue(Object value) {
         if (value == null) return true;
-        if (value instanceof ScalarValue scalar) {
-            return isEmptyFeatureValue(scalar.value());
+        if (value instanceof ScalarValue) {
+            return isEmptyFeatureValue(((ScalarValue) value).value());
         }
-        if (value instanceof ListSequenceValue sequence) return sequence.size() == 0;
-        if (value instanceof SequenceValue sequence) return sequence.size() == 0;
-        if (value instanceof CharSequence text) return text.length() == 0;
-        if (value instanceof Collection<?> collection) return collection.isEmpty();
-        if (value instanceof Map<?, ?> map) return map.isEmpty();
+        if (value instanceof ListSequenceValue) return ((ListSequenceValue) value).size() == 0;
+        if (value instanceof SequenceValue) return ((SequenceValue) value).size() == 0;
+        if (value instanceof CharSequence) return ((CharSequence) value).length() == 0;
+        if (value instanceof Collection<?>) return ((Collection<?>) value).isEmpty();
+        if (value instanceof Map<?, ?>) return ((Map<?, ?>) value).isEmpty();
         return value.getClass().isArray() && java.lang.reflect.Array.getLength(value) == 0;
     }
 
@@ -1214,51 +1425,56 @@ public final class DagRuntime {
             UnaryOperator<Object> normalizer) {
         if (!Boolean.TRUE.equals(enabled)) return handle;
 
-        return switch (handle) {
-            case ScalarValue scalar -> {
-                Object widened = normalizer.apply(scalar.value());
-                yield widened == scalar.value() ? handle : new ScalarValue(widened);
-            }
-            case ListSequenceValue sequence -> {
-                List<?> widened = normalizeScalars(sequence.values(), normalizer);
-                yield widened != sequence.values()
-                        ? new ListSequenceValue(sequence.alignmentId(), widened)
-                        : handle;
-            }
-            case CandidateVectorValue vector -> {
-                List<?> widened = normalizeScalars(vector.values(), normalizer);
-                if (widened == vector.values()) yield handle;
-                // normalizeScalars 发生改写时返回新建的只读列。
-                @SuppressWarnings("unchecked")
-                List<Object> objectValues = (List<Object>) widened;
-                yield CandidateVectorValue.owned(objectValues);
-            }
-            case OfflineBatchValue batch -> {
-                List<?> widened = normalizeBatchValues(
-                        batch.values(), batch.elementShape(), normalizer);
-                if (widened == batch.values()) yield handle;
-                @SuppressWarnings("unchecked")
-                List<Object> objectValues = (List<Object>) widened;
-                yield OfflineBatchValue.owned(objectValues, batch.elementShape());
-            }
-            case RequestBatchValue batch -> {
-                List<?> widened = normalizeBatchValues(
-                        batch.values(), batch.elementShape(), normalizer);
-                if (widened == batch.values()) yield handle;
-                @SuppressWarnings("unchecked")
-                List<Object> objectValues = (List<Object>) widened;
-                yield RequestBatchValue.owned(objectValues, batch.elementShape());
-            }
-            case CandidateBatchValue batch -> {
-                List<?> widened = normalizeBatchValues(
-                        batch.values(), batch.elementShape(), normalizer);
-                if (widened == batch.values()) yield handle;
-                @SuppressWarnings("unchecked")
-                List<Object> objectValues = (List<Object>) widened;
-                yield CandidateBatchValue.owned(objectValues, batch.elementShape());
-            }
-            default -> handle;
-        };
+        Objects.requireNonNull(handle, "handle");
+        if (handle instanceof ScalarValue) {
+            ScalarValue scalar = (ScalarValue) handle;
+            Object widened = normalizer.apply(scalar.value());
+            return widened == scalar.value() ? handle : new ScalarValue(widened);
+        }
+        if (handle instanceof ListSequenceValue) {
+            ListSequenceValue sequence = (ListSequenceValue) handle;
+            List<?> widened = normalizeScalars(sequence.values(), normalizer);
+            return widened != sequence.values()
+                    ? new ListSequenceValue(sequence.alignmentId(), widened)
+                    : handle;
+        }
+        if (handle instanceof CandidateVectorValue) {
+            CandidateVectorValue vector = (CandidateVectorValue) handle;
+            List<?> widened = normalizeScalars(vector.values(), normalizer);
+            if (widened == vector.values()) return handle;
+            // normalizeScalars 发生改写时返回新建的只读列。
+            @SuppressWarnings("unchecked")
+            List<Object> objectValues = (List<Object>) widened;
+            return CandidateVectorValue.owned(objectValues);
+        }
+        if (handle instanceof OfflineBatchValue) {
+            OfflineBatchValue batch = (OfflineBatchValue) handle;
+            List<?> widened = normalizeBatchValues(
+                    batch.values(), batch.elementShape(), normalizer);
+            if (widened == batch.values()) return handle;
+            @SuppressWarnings("unchecked")
+            List<Object> objectValues = (List<Object>) widened;
+            return OfflineBatchValue.owned(objectValues, batch.elementShape());
+        }
+        if (handle instanceof RequestBatchValue) {
+            RequestBatchValue batch = (RequestBatchValue) handle;
+            List<?> widened = normalizeBatchValues(
+                    batch.values(), batch.elementShape(), normalizer);
+            if (widened == batch.values()) return handle;
+            @SuppressWarnings("unchecked")
+            List<Object> objectValues = (List<Object>) widened;
+            return RequestBatchValue.owned(objectValues, batch.elementShape());
+        }
+        if (handle instanceof CandidateBatchValue) {
+            CandidateBatchValue batch = (CandidateBatchValue) handle;
+            List<?> widened = normalizeBatchValues(
+                    batch.values(), batch.elementShape(), normalizer);
+            if (widened == batch.values()) return handle;
+            @SuppressWarnings("unchecked")
+            List<Object> objectValues = (List<Object>) widened;
+            return CandidateBatchValue.owned(objectValues, batch.elementShape());
+        }
+        return handle;
     }
 
     /** Copy-on-write：没有整型载体时沿用原列表；首次发现后才复制已扫描前缀。 */
@@ -1294,7 +1510,8 @@ public final class DagRuntime {
         for (int index = 0; index < values.size(); index++) {
             Object value = values.get(index);
             Object normalized;
-            if (value instanceof List<?> sequence) {
+            if (value instanceof List<?>) {
+                List<?> sequence = (List<?>) value;
                 if (sequence == lastSequence) {
                     // 最常见的重复模式：连续多行复用同一引用（如缺失行统一回退到同一个默认
                     // 序列），O(1) 直接命中，不必等缓存分配。
@@ -1339,7 +1556,8 @@ public final class DagRuntime {
         if (value instanceof Byte || value instanceof Short || value instanceof Integer) {
             return Long.valueOf(((Number) value).longValue());
         }
-        if (value instanceof java.math.BigInteger integer) {
+        if (value instanceof java.math.BigInteger) {
+            java.math.BigInteger integer = (java.math.BigInteger) value;
             try {
                 return Long.valueOf(integer.longValueExact());
             } catch (ArithmeticException error) {
@@ -1383,9 +1601,9 @@ public final class DagRuntime {
             Object value,
             ValueShape logicalValueShape,
             ExecutionContext context) {
-        if (value instanceof ValueHandle handle) return handle;
-        if (logicalValueShape == ValueShape.SEQUENCE && value instanceof List<?> list) {
-            return ListSequenceValue.forExecution(context.executionId(), list);
+        if (value instanceof ValueHandle) return (ValueHandle) value;
+        if (logicalValueShape == ValueShape.SEQUENCE && value instanceof List<?>) {
+            return ListSequenceValue.forExecution(context.executionId(), (List<?>) value);
         }
         return wrap(value, logicalValueShape, context.executionId());
     }
@@ -1399,15 +1617,15 @@ public final class DagRuntime {
             Object value,
             ValueShape logicalValueShape,
             String alignmentId) {
-        if (value instanceof ValueHandle handle) return handle;
-        if (logicalValueShape == ValueShape.SEQUENCE && value instanceof List<?> list) {
-            return ListSequenceValue.forExecution(alignmentId, list);
+        if (value instanceof ValueHandle) return (ValueHandle) value;
+        if (logicalValueShape == ValueShape.SEQUENCE && value instanceof List<?>) {
+            return ListSequenceValue.forExecution(alignmentId, (List<?>) value);
         }
-        if (logicalValueShape == ValueShape.CANDIDATE_VECTOR && value instanceof List<?> list) {
+        if (logicalValueShape == ValueShape.CANDIDATE_VECTOR && value instanceof List<?>) {
             // list 可能是配置里长期共享的字面量，不能跳过拷贝；但 CandidateVectorValue 的紧凑
             // 构造器本身已经会拷贝一次，这里不必再预先拷贝一遍，用强转直接交给它拷贝即可。
             @SuppressWarnings("unchecked")
-            List<Object> objectList = (List<Object>) list;
+            List<Object> objectList = (List<Object>) value;
             return new CandidateVectorValue(objectList);
         }
         return new ScalarValue(value);

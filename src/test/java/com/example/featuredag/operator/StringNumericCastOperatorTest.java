@@ -3,6 +3,7 @@ package com.example.featuredag.operator;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.EntityScope;
 import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.internal.Jdk8Compat;
 import org.junit.Test;
 
 import java.util.Arrays;
@@ -21,13 +22,13 @@ public final class StringNumericCastOperatorTest {
 
         OperatorInference scalar = registry.infer(
                 "to_bigint",
-                List.of(new TestInput(DataType.STRING, ValueShape.SCALAR)));
+                Jdk8Compat.<OperatorInputMetadata>listOf(new TestInput(DataType.STRING, ValueShape.SCALAR)));
         assertEquals(DataType.BIGINT, scalar.outputType());
         assertEquals(ValueShape.SCALAR, scalar.valueShape());
 
         OperatorInference sequence = registry.infer(
                 "to_int",
-                List.of(new TestInput(DataType.STRING, ValueShape.SEQUENCE)));
+                Jdk8Compat.<OperatorInputMetadata>listOf(new TestInput(DataType.STRING, ValueShape.SEQUENCE)));
         assertEquals(DataType.INT, sequence.outputType());
         assertEquals(ValueShape.SEQUENCE, sequence.valueShape());
     }
@@ -36,14 +37,14 @@ public final class StringNumericCastOperatorTest {
     public void evaluationParsesDecimalStringsWithoutLosingBigintPrecision() {
         OperatorRegistry registry = OperatorRegistry.standard();
 
-        assertEquals(Integer.valueOf(3), registry.evaluate("to_int", List.of("3.7")));
-        assertEquals(Integer.valueOf(-3), registry.evaluate("to_int", List.of(" -3.7 ")));
+        assertEquals(Integer.valueOf(3), registry.evaluate("to_int", Jdk8Compat.<Object>listOf("3.7")));
+        assertEquals(Integer.valueOf(-3), registry.evaluate("to_int", Jdk8Compat.<Object>listOf(" -3.7 ")));
         assertEquals(
                 Long.valueOf(9007199254740993L),
-                registry.evaluate("to_bigint", List.of("9007199254740993")));
+                registry.evaluate("to_bigint", Jdk8Compat.<Object>listOf("9007199254740993")));
         assertEquals(
                 Arrays.asList(1, -2),
-                registry.evaluate("to_int", List.of(Arrays.asList("1.9", "-2.8"))));
+                registry.evaluate("to_int", Jdk8Compat.<Object>listOf(Arrays.asList("1.9", "-2.8"))));
     }
 
     @Test
@@ -52,13 +53,13 @@ public final class StringNumericCastOperatorTest {
 
         assertThrows(
                 IllegalArgumentException.class,
-                () -> registry.evaluate("to_int", List.of("   ")));
+                () -> registry.evaluate("to_int", Jdk8Compat.<Object>listOf("   ")));
         assertThrows(
                 IllegalArgumentException.class,
-                () -> registry.evaluate("to_bigint", List.of("not-a-number")));
+                () -> registry.evaluate("to_bigint", Jdk8Compat.<Object>listOf("not-a-number")));
         IllegalArgumentException overflow = assertThrows(
                 IllegalArgumentException.class,
-                () -> registry.evaluate("to_bigint", List.of("9223372036854775808")));
+                () -> registry.evaluate("to_bigint", Jdk8Compat.<Object>listOf("9223372036854775808")));
         assertTrue(overflow.getMessage().contains("overflow"));
     }
 
@@ -67,7 +68,7 @@ public final class StringNumericCastOperatorTest {
         OperatorRegistry registry = OperatorRegistry.standard();
         BatchOperatorCall valid = new BatchOperatorCall(
                 new FixedBatchLayout(2),
-                List.of(new ListBatchColumn(List.of("3.7", "5"))));
+                Jdk8Compat.<BatchColumn>listOf(new ListBatchColumn(Jdk8Compat.listOf("3.7", "5"))));
 
         BatchOperatorResult result = registry.evaluateBatch(
                 "to_int", valid, BatchKernelKind.SCALAR_ADAPTER);
@@ -76,7 +77,7 @@ public final class StringNumericCastOperatorTest {
 
         BatchOperatorCall invalid = new BatchOperatorCall(
                 new FixedBatchLayout(2),
-                List.of(new ListBatchColumn(List.of("3", "invalid"))));
+                Jdk8Compat.<BatchColumn>listOf(new ListBatchColumn(Jdk8Compat.listOf("3", "invalid"))));
         BatchOperatorEvaluationException failure = assertThrows(
                 BatchOperatorEvaluationException.class,
                 () -> registry.evaluateBatch(
@@ -84,12 +85,28 @@ public final class StringNumericCastOperatorTest {
         assertEquals(1, failure.rowIndex());
     }
 
-    private record TestInput(
-            DataType outputType,
-            ValueShape valueShape) implements OperatorInputMetadata {
+    private static final class TestInput implements OperatorInputMetadata {
+        private final DataType outputType;
+        private final ValueShape valueShape;
+
+        private TestInput(DataType outputType, ValueShape valueShape) {
+            this.outputType = outputType;
+            this.valueShape = valueShape;
+        }
+
+        @Override
+        public DataType outputType() {
+            return outputType;
+        }
+
+        @Override
+        public ValueShape valueShape() {
+            return valueShape;
+        }
+
         @Override
         public Set<EntityScope> entityScopes() {
-            return Set.of(EntityScope.USER);
+            return Jdk8Compat.setOf(EntityScope.USER);
         }
 
         @Override
@@ -98,7 +115,18 @@ public final class StringNumericCastOperatorTest {
         }
     }
 
-    private record FixedBatchLayout(int rowCount) implements BatchLayout {
+    private static final class FixedBatchLayout implements BatchLayout {
+        private final int rowCount;
+
+        private FixedBatchLayout(int rowCount) {
+            this.rowCount = rowCount;
+        }
+
+        @Override
+        public int rowCount() {
+            return rowCount;
+        }
+
         @Override
         public BatchDomain domain() {
             return BatchDomain.OFFLINE_ROW;

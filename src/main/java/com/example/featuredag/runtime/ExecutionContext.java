@@ -1,5 +1,6 @@
 package com.example.featuredag.runtime;
 
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.physical.ExecutionEnvironment;
 
 import java.util.ArrayList;
@@ -41,8 +42,8 @@ public final class ExecutionContext {
     void prepareStorage(int nodes, int liveSlots) {
         expectedLiveSlots = liveSlots;
         if (indexedSlots != null) resultSlots();
-        if (resultSlots == null) resultSlots = LinkedHashMap.newLinkedHashMap(liveSlots);
-        if (nodeStates == null) nodeStates = LinkedHashMap.newLinkedHashMap(nodes);
+        if (resultSlots == null) resultSlots = Jdk8Compat.<String, ValueHandle>newLinkedHashMap(liveSlots);
+        if (nodeStates == null) nodeStates = Jdk8Compat.<String, RuntimeNodeState>newLinkedHashMap(nodes);
     }
 
     /** C9：仅计划的地址表可并发共享，实际槽数组随请求创建。 */
@@ -54,7 +55,7 @@ public final class ExecutionContext {
         expectedLiveSlots = indexes.size();
         slotIndexes = indexes;
         indexedSlots = new ValueHandle[indexes.size()];
-        if (nodeStates == null) nodeStates = LinkedHashMap.newLinkedHashMap(indexes.size());
+        if (nodeStates == null) nodeStates = Jdk8Compat.<String, RuntimeNodeState>newLinkedHashMap(indexes.size());
     }
 
     void storeResult(String slot, int index, ValueHandle value) {
@@ -91,7 +92,7 @@ public final class ExecutionContext {
 
     void setMissingRows(String slot, MissingRows rows) {
         if (rows != null) {
-            if (missingSlots == null) missingSlots = LinkedHashMap.newLinkedHashMap(expectedLiveSlots);
+            if (missingSlots == null) missingSlots = Jdk8Compat.<String, MissingRows>newLinkedHashMap(expectedLiveSlots);
             missingSlots.put(slot, rows);
         } else if (missingSlots != null) {
             missingSlots.remove(slot);
@@ -154,19 +155,16 @@ public final class ExecutionContext {
         this.environment = Objects.requireNonNull(environment, "environment");
         this.sharedSourceValues = freezeInputMap(sharedSourceValues, ownedDecodedInputs);
         this.candidateColumns = candidateColumns;
-        this.candidates = candidateColumns != null ? candidateColumns : candidates.stream()
-                .map(candidate -> freezeInputMap(candidate, ownedDecodedInputs))
-                .toList();
-        this.offlineRows = offlineRows.stream()
-                .map(row -> freezeInputMap(row, ownedDecodedInputs))
-                .toList();
+        this.candidates = candidateColumns != null ? candidateColumns : Jdk8Compat.<Map<String, Object>>toList(
+                candidates.stream().map(candidate -> freezeInputMap(candidate, ownedDecodedInputs)));
+        this.offlineRows = Jdk8Compat.<Map<String, Object>>toList(
+                offlineRows.stream().map(row -> freezeInputMap(row, ownedDecodedInputs)));
         this.offlineBatch = offlineBatch;
-        this.onlineGroupExecutionIds = List.copyOf(onlineGroupExecutionIds);
-        this.onlineSharedGroups = onlineSharedGroups.stream()
+        this.onlineGroupExecutionIds = Jdk8Compat.<String>copyOfList(onlineGroupExecutionIds);
+        this.onlineSharedGroups = Jdk8Compat.<Map<String, Object>>toList(onlineSharedGroups.stream()
                 // 单请求的共享输入与唯一 group 是同一张 Map，只需冻结一次。
                 .map(group -> group == sharedSourceValues ? this.sharedSourceValues
-                        : freezeInputMap(group, ownedDecodedInputs))
-                .toList();
+                        : freezeInputMap(group, ownedDecodedInputs)));
         this.candidateGroupOffsets = candidateGroupOffsets.clone();
         this.onlineBatch = onlineBatch;
         validateOnlineBatchLayout();
@@ -174,7 +172,7 @@ public final class ExecutionContext {
     }
 
     private static Map<String, Object> freezeInputMap(Map<String, Object> values, boolean owned) {
-        return Collections.unmodifiableMap(owned ? values : new LinkedHashMap<>(values));
+        return Collections.unmodifiableMap(owned ? values : new LinkedHashMap<String, Object>(values));
     }
 
     /**
@@ -189,7 +187,8 @@ public final class ExecutionContext {
             List<Map<String, Object>> candidates) {
         Objects.requireNonNull(candidates, "candidates");
         return new ExecutionContext(requestId, ExecutionEnvironment.ONLINE,
-                shared, candidates, List.of(), false, List.of(requestId), List.of(shared),
+                shared, candidates, Jdk8Compat.<Map<String, Object>>listOf(), false,
+                Jdk8Compat.listOf(requestId), Jdk8Compat.listOf(shared),
                 new int[] {0, candidates.size()}, false, true);
     }
 
@@ -203,18 +202,23 @@ public final class ExecutionContext {
             Map<String, List<?>> columns,
             int candidateCount) {
         return new ExecutionContext(requestId, ExecutionEnvironment.ONLINE,
-                shared, List.of(), List.of(), false, List.of(requestId), List.of(shared),
+                shared, Jdk8Compat.<Map<String, Object>>listOf(), Jdk8Compat.<Map<String, Object>>listOf(),
+                false, Jdk8Compat.listOf(requestId), Jdk8Compat.listOf(shared),
                 new int[] {0, candidateCount}, false, true,
                 new ColumnarCandidateValues(columns, candidateCount));
     }
 
     /** 顶层批元素不可变；逐个值句柄只扫描一次，不能依赖算子纯度推断成功。 */
     EvaluationFailure firstBatchFailure(ValueHandle handle) {
+        return checkBatchFailure(handle);
+    }
+
+    private EvaluationFailure checkBatchFailure(ValueHandle handle) {
         List<?> values;
-        if (handle instanceof CandidateVectorValue vector) values = vector.values();
-        else if (handle instanceof OfflineBatchValue batch) values = batch.values();
-        else if (handle instanceof RequestBatchValue batch) values = batch.values();
-        else if (handle instanceof CandidateBatchValue batch) values = batch.values();
+        if (handle instanceof CandidateVectorValue) values = ((CandidateVectorValue) handle).values();
+        else if (handle instanceof OfflineBatchValue) values = ((OfflineBatchValue) handle).values();
+        else if (handle instanceof RequestBatchValue) values = ((RequestBatchValue) handle).values();
+        else if (handle instanceof CandidateBatchValue) values = ((CandidateBatchValue) handle).values();
         else return null;
         if (batchFailureChecks == null) batchFailureChecks = new IdentityHashMap<>();
         Object checked = batchFailureChecks.get(handle);
@@ -222,7 +226,8 @@ public final class ExecutionContext {
             return checked == NO_BATCH_FAILURE ? null : (EvaluationFailure) checked;
         }
         for (Object value : values) {
-            if (value instanceof EvaluationFailure failure) {
+            if (value instanceof EvaluationFailure) {
+                EvaluationFailure failure = (EvaluationFailure) value;
                 batchFailureChecks.put(handle, failure);
                 return failure;
             }
@@ -235,8 +240,8 @@ public final class ExecutionContext {
         // 离线单行沿用共享源值容器，但不启用批标记，因此算子无批句柄输入时走 Single Kernel。
         return new ExecutionContext(
                 executionId, ExecutionEnvironment.OFFLINE,
-                rowValues, List.of(), List.of(), false,
-                List.of(), List.of(), new int[] {0}, false);
+                rowValues, Jdk8Compat.<Map<String, Object>>listOf(), Jdk8Compat.<Map<String, Object>>listOf(), false,
+                Jdk8Compat.<String>listOf(), Jdk8Compat.<Map<String, Object>>listOf(), new int[] {0}, false);
     }
 
     public static ExecutionContext offlineBatch(
@@ -246,8 +251,8 @@ public final class ExecutionContext {
         // 离线整批以行列表为唯一变化维度，SOURCE_BINDING 会产出 OfflineBatchValue。
         return new ExecutionContext(
                 executionId, ExecutionEnvironment.OFFLINE,
-                Map.of(), List.of(), rows, true,
-                List.of(), List.of(), new int[] {0}, false);
+                Jdk8Compat.<String, Object>mapOf(), Jdk8Compat.<Map<String, Object>>listOf(), rows, true,
+                Jdk8Compat.<String>listOf(), Jdk8Compat.<Map<String, Object>>listOf(), new int[] {0}, false);
     }
 
     /** C1/C10：接管解码器新建的独占行 Map；调用方交接后不得修改这些 Map。 */
@@ -255,16 +260,16 @@ public final class ExecutionContext {
             String executionId, List<Map<String, Object>> rows) {
         Objects.requireNonNull(rows, "rows");
         return new ExecutionContext(executionId, ExecutionEnvironment.OFFLINE,
-                Map.of(), List.of(), rows, true,
-                List.of(), List.of(), new int[] {0}, false, true);
+                Jdk8Compat.<String, Object>mapOf(), Jdk8Compat.<Map<String, Object>>listOf(), rows, true,
+                Jdk8Compat.<String>listOf(), Jdk8Compat.<Map<String, Object>>listOf(), new int[] {0}, false, true);
     }
 
     /** C1/C10：单行解码也使用同一所有权交接契约。 */
     public static ExecutionContext offlineRowFromOwnedDecodedValues(
             String executionId, Map<String, Object> row) {
         return new ExecutionContext(executionId, ExecutionEnvironment.OFFLINE,
-                row, List.of(), List.of(), false,
-                List.of(), List.of(), new int[] {0}, false, true);
+                row, Jdk8Compat.<Map<String, Object>>listOf(), Jdk8Compat.<Map<String, Object>>listOf(), false,
+                Jdk8Compat.<String>listOf(), Jdk8Compat.<Map<String, Object>>listOf(), new int[] {0}, false, true);
     }
 
     public static ExecutionContext onlineRequest(
@@ -275,8 +280,8 @@ public final class ExecutionContext {
         // 单个在线请求也保存一组 offsets，使专用执行器可复用与在线分组批一致的候选定位语义。
         return new ExecutionContext(
                 requestId, ExecutionEnvironment.ONLINE,
-                userAndSceneValues, candidates, List.of(), false,
-                List.of(requestId), List.of(userAndSceneValues),
+                userAndSceneValues, candidates, Jdk8Compat.<Map<String, Object>>listOf(), false,
+                Jdk8Compat.listOf(requestId), Jdk8Compat.listOf(userAndSceneValues),
                 new int[] {0, candidates.size()}, false);
     }
 
@@ -304,7 +309,7 @@ public final class ExecutionContext {
         }
         return new ExecutionContext(
                 batchExecutionId, ExecutionEnvironment.ONLINE,
-                Map.of(), flattenedCandidates, List.of(), false,
+                Jdk8Compat.<String, Object>mapOf(), flattenedCandidates, Jdk8Compat.<Map<String, Object>>listOf(), false,
                 groupExecutionIds, sharedGroups, offsets, true);
     }
 
@@ -336,7 +341,7 @@ public final class ExecutionContext {
     public Map<String, ValueHandle> resultSlots() {
         // 扩展执行器或低层调用者取得可变 Map 后，后续读写统一使用该 Map，避免两份状态。
         if (indexedSlots != null) {
-            resultSlots = LinkedHashMap.newLinkedHashMap(indexedSlots.length);
+            resultSlots = Jdk8Compat.<String, ValueHandle>newLinkedHashMap(indexedSlots.length);
             slotIndexes.forEach((slot, index) -> {
                 ValueHandle value = indexedSlots[index];
                 if (value != null) resultSlots.put(slot, value);
@@ -360,7 +365,7 @@ public final class ExecutionContext {
     /**
      * @deprecated 仅为源兼容保留。直接访问不会生成缓存统计，核心执行器应使用 runtimeCache()。
      */
-    @Deprecated(forRemoval = false)
+    @Deprecated
     public Map<Object, Object> cacheRegistry() { return runtimeCache.valuesView(); }
     public Map<String, RuntimeNodeState> nodeStates() {
         if (nodeStates == null) nodeStates = new LinkedHashMap<>();

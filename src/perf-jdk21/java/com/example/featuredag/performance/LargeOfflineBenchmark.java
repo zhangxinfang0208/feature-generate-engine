@@ -40,7 +40,7 @@ public final class LargeOfflineBenchmark {
         double initMs = (System.nanoTime() - initStart) / 1e6;
         Files.writeString(output.resolve("features.json"), workload.config());
         Files.writeString(output.resolve("physical-plan.txt"), engine.describePhysicalPlan());
-        for (int i = 0; i < pool; i++) verify(workload, engine, i);
+        for (int i = 0; i < pool; i++) LargeOfflineWorkload.verify(workload, engine, i);
         System.out.println("OFFLINE " + mode + "/" + scope + " batch=" + batchSize + "; warmup=" + warmup + "s");
         long deadline = System.nanoTime() + Duration.ofSeconds(warmup).toNanos();
         int index = 0;
@@ -78,7 +78,7 @@ public final class LargeOfflineBenchmark {
             afterGc = gc();
             if (recording != null) { recording.stop(); recording.dump(output.resolve("measurement.jfr")); }
         }
-        verify(workload, engine, 0);
+        LargeOfflineWorkload.verify(workload, engine, 0);
         StringBuilder csv = new StringBuilder("batch,rows,latency_ms\n");
         long totalNanos = 0;
         for (int i = 0; i < count; i++) {
@@ -132,22 +132,6 @@ public final class LargeOfflineBenchmark {
                         ? (borrowed ? OfflineGenerateRequest.borrowed("measured", workload.rows(index).get(row))
                                 : new OfflineGenerateRequest("measured", workload.rows(index).get(row)))
                         : (borrowed ? workload.borrowedSingles(index).get(row) : workload.singles(index).get(row)));
-            }
-        }
-    }
-
-    static void verify(LargeOfflineWorkload workload, FeatureDagEngine engine, int index) {
-        var actual = engine.generateBatch(workload.batch(index)).rows();
-        if (!actual.equals(engine.generateBatch(workload.borrowedBatch(index)).rows())) throw new AssertionError("Borrowed batch mismatch");
-        if (actual.size() != workload.rows(index).size()) throw new AssertionError("Row count mismatch");
-        for (int row = 0; row < actual.size(); row++) {
-            var expected = workload.expected(workload.rows(index).get(row));
-            if (!expected.equals(actual.get(row))) throw new AssertionError("Batch oracle mismatch: " + index + "/" + row);
-            if (!expected.equals(engine.generate(workload.singles(index).get(row)).featureValues())) {
-                throw new AssertionError("Single oracle mismatch: " + index + "/" + row);
-            }
-            if (!expected.equals(engine.generate(workload.borrowedSingles(index).get(row)).featureValues())) {
-                throw new AssertionError("Borrowed single oracle mismatch");
             }
         }
     }

@@ -7,6 +7,7 @@ import com.example.featuredag.definition.FeatureRole;
 import com.example.featuredag.definition.OutputPolicy;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.expression.ExpressionParser;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.LogicalDagBuilder;
 import com.example.featuredag.physical.ExecutionEnvironment;
@@ -33,42 +34,42 @@ public final class NumericSequenceOperatorsTest {
     public void inferenceReturnsSequenceWhenAnyNumericOperandIsSequence() {
         OperatorRegistry registry = OperatorRegistry.standard();
         TestInput intSequence = new TestInput(
-                DataType.INT, Set.of(EntityScope.USER), ValueShape.SEQUENCE);
+                DataType.INT, Jdk8Compat.setOf(EntityScope.USER), ValueShape.SEQUENCE);
         TestInput doubleScalar = new TestInput(
-                DataType.DOUBLE, Set.of(EntityScope.ITEM), ValueShape.SCALAR);
+                DataType.DOUBLE, Jdk8Compat.setOf(EntityScope.ITEM), ValueShape.SCALAR);
 
         for (String name : new String[] {"min", "max", "add", "sub", "mul", "div"}) {
             OperatorInference sequenceLeft = registry.infer(
-                    name, List.of(intSequence, doubleScalar));
+                    name, Jdk8Compat.<OperatorInputMetadata>listOf(intSequence, doubleScalar));
             assertEquals(name, DataType.DOUBLE, sequenceLeft.outputType());
             assertEquals(name, ValueShape.SEQUENCE, sequenceLeft.valueShape());
             assertEquals(
                     name,
-                    Set.of(EntityScope.USER, EntityScope.ITEM),
+                    Jdk8Compat.setOf(EntityScope.USER, EntityScope.ITEM),
                     sequenceLeft.entityScopes());
 
             OperatorInference sequenceRight = registry.infer(
-                    name, List.of(doubleScalar, intSequence));
+                    name, Jdk8Compat.<OperatorInputMetadata>listOf(doubleScalar, intSequence));
             assertEquals(name, ValueShape.SEQUENCE, sequenceRight.valueShape());
             assertTrue(name + " sequence view", registry.require(name).supportsSequenceView());
         }
 
         assertEquals(
                 ValueShape.SCALAR,
-                registry.infer("add", List.of(doubleScalar, doubleScalar)).valueShape());
+                registry.infer("add", Jdk8Compat.<OperatorInputMetadata>listOf(doubleScalar, doubleScalar)).valueShape());
     }
 
     @Test
     public void inferenceRejectsNonNumericSequenceElements() {
         OperatorRegistry registry = OperatorRegistry.standard();
         TestInput stringSequence = new TestInput(
-                DataType.STRING, Set.of(EntityScope.USER), ValueShape.SEQUENCE);
+                DataType.STRING, Jdk8Compat.setOf(EntityScope.USER), ValueShape.SEQUENCE);
         TestInput intScalar = new TestInput(
-                DataType.INT, Set.of(EntityScope.USER), ValueShape.SCALAR);
+                DataType.INT, Jdk8Compat.setOf(EntityScope.USER), ValueShape.SCALAR);
 
         IllegalArgumentException rejected = assertThrows(
                 IllegalArgumentException.class,
-                () -> registry.infer("add", List.of(stringSequence, intScalar)));
+                () -> registry.infer("add", Jdk8Compat.<OperatorInputMetadata>listOf(stringSequence, intScalar)));
         assertTrue(rejected.getMessage(), rejected.getMessage().contains("numeric input"));
     }
 
@@ -76,13 +77,13 @@ public final class NumericSequenceOperatorsTest {
     public void inferenceRejectsUnsupportedNumericValueShape() {
         OperatorRegistry registry = OperatorRegistry.standard();
         TestInput numericObject = new TestInput(
-                DataType.INT, Set.of(EntityScope.USER), ValueShape.OBJECT);
+                DataType.INT, Jdk8Compat.setOf(EntityScope.USER), ValueShape.OBJECT);
         TestInput intScalar = new TestInput(
-                DataType.INT, Set.of(EntityScope.USER), ValueShape.SCALAR);
+                DataType.INT, Jdk8Compat.setOf(EntityScope.USER), ValueShape.SCALAR);
 
         IllegalArgumentException rejected = assertThrows(
                 IllegalArgumentException.class,
-                () -> registry.infer("max", List.of(numericObject, intScalar)));
+                () -> registry.infer("max", Jdk8Compat.<OperatorInputMetadata>listOf(numericObject, intScalar)));
         assertTrue(rejected.getMessage(), rejected.getMessage().contains("value shape"));
     }
 
@@ -91,33 +92,33 @@ public final class NumericSequenceOperatorsTest {
         OperatorRegistry registry = OperatorRegistry.standard();
 
         assertEquals(
-                List.of(11L, 12L),
-                registry.evaluate("add", List.of(List.of(1, 2), 10)));
+                Jdk8Compat.listOf(11L, 12L),
+                registry.evaluate("add", Jdk8Compat.<Object>listOf(Jdk8Compat.listOf(1, 2), 10)));
         assertEquals(
-                List.of(9L, 7L),
-                registry.evaluate("sub", List.of(10, List.of(1, 3))));
+                Jdk8Compat.listOf(9L, 7L),
+                registry.evaluate("sub", Jdk8Compat.<Object>listOf(10, Jdk8Compat.listOf(1, 3))));
         assertEquals(
-                List.of(8L, 15L),
+                Jdk8Compat.listOf(8L, 15L),
                 registry.evaluate(
                         "mul",
-                        List.of(
-                                new TestOperatorSequence(List.of(2, 3)),
-                                List.of(4, 5))));
+                        Jdk8Compat.<Object>listOf(
+                                new TestOperatorSequence(Jdk8Compat.listOf(2, 3)),
+                                Jdk8Compat.listOf(4, 5))));
         assertEquals(
-                List.of(2.5, 0.0),
-                registry.evaluate("div", List.of(List.of(10, 8), List.of(4, 0))));
+                Jdk8Compat.listOf(2.5, 0.0),
+                registry.evaluate("div", Jdk8Compat.<Object>listOf(Jdk8Compat.listOf(10, 8), Jdk8Compat.listOf(4, 0))));
         assertEquals(
-                List.of(2, 1),
-                registry.evaluate("min", List.of(List.of(3, 1), 2)));
+                Jdk8Compat.listOf(2, 1),
+                registry.evaluate("min", Jdk8Compat.<Object>listOf(Jdk8Compat.listOf(3, 1), 2)));
         assertEquals(
-                List.of(3, 4),
-                registry.evaluate("max", List.of(List.of(3, 1), List.of(2, 4))));
+                Jdk8Compat.listOf(3, 4),
+                registry.evaluate("max", Jdk8Compat.<Object>listOf(Jdk8Compat.listOf(3, 1), Jdk8Compat.listOf(2, 4))));
         assertEquals(
-                List.of(0, 1),
-                registry.evaluate("min", List.of(List.of(3, 1), 2, List.of(0, 5))));
+                Jdk8Compat.listOf(0, 1),
+                registry.evaluate("min", Jdk8Compat.<Object>listOf(Jdk8Compat.listOf(3, 1), 2, Jdk8Compat.listOf(0, 5))));
         assertEquals(
-                List.of(),
-                registry.evaluate("add", List.of(List.of(), 2)));
+                Jdk8Compat.listOf(),
+                registry.evaluate("add", Jdk8Compat.<Object>listOf(Jdk8Compat.listOf(), 2)));
     }
 
     @Test
@@ -127,13 +128,13 @@ public final class NumericSequenceOperatorsTest {
         IllegalArgumentException mismatch = assertThrows(
                 IllegalArgumentException.class,
                 () -> registry.evaluate(
-                        "add", List.of(List.of(1, 2), List.of(3))));
+                        "add", Jdk8Compat.<Object>listOf(Jdk8Compat.listOf(1, 2), Jdk8Compat.listOf(3))));
         assertTrue(mismatch.getMessage(), mismatch.getMessage().contains("equal length"));
 
         IllegalArgumentException variadicMismatch = assertThrows(
                 IllegalArgumentException.class,
                 () -> registry.evaluate(
-                        "max", List.of(List.of(1, 2), 3, List.of(4))));
+                        "max", Jdk8Compat.<Object>listOf(Jdk8Compat.listOf(1, 2), 3, Jdk8Compat.listOf(4))));
         assertTrue(
                 variadicMismatch.getMessage(),
                 variadicMismatch.getMessage().contains("equal length"));
@@ -141,7 +142,7 @@ public final class NumericSequenceOperatorsTest {
         IllegalArgumentException badElement = assertThrows(
                 IllegalArgumentException.class,
                 () -> registry.evaluate(
-                        "div", List.of(Arrays.<Object>asList(4, "x"), 2)));
+                        "div", Jdk8Compat.<Object>listOf(Arrays.<Object>asList(4, "x"), 2)));
         assertTrue(badElement.getMessage(), badElement.getMessage().contains("sequence index 1"));
     }
 
@@ -152,7 +153,7 @@ public final class NumericSequenceOperatorsTest {
         IllegalArgumentException failure = assertThrows(
                 IllegalArgumentException.class,
                 () -> registry.evaluate(
-                        "add", List.of(new ThrowingOperatorSequence(), 1)));
+                        "add", Jdk8Compat.<Object>listOf(new ThrowingOperatorSequence(), 1)));
         assertTrue(failure.getMessage(), failure.getMessage().contains("sequence index 1"));
         assertTrue(failure.getMessage(), failure.getMessage().contains("cannot read element"));
     }
@@ -162,20 +163,20 @@ public final class NumericSequenceOperatorsTest {
         OperatorRegistry registry = OperatorRegistry.standard();
         BatchOperatorCall call = new BatchOperatorCall(
                 new FixedBatchLayout(BatchDomain.OFFLINE_ROW, 2),
-                List.of(
-                        new ListBatchColumn(List.of(List.of(1, 2), List.of(3, 4))),
-                        new ListBatchColumn(List.of(10, 20))));
+                Jdk8Compat.<BatchColumn>listOf(
+                        new ListBatchColumn(Jdk8Compat.<Object>listOf(Jdk8Compat.listOf(1, 2), Jdk8Compat.listOf(3, 4))),
+                        new ListBatchColumn(Jdk8Compat.listOf(10, 20))));
 
         BatchOperatorResult result = registry.evaluateBatch(
                 "add", call, BatchKernelKind.SCALAR_ADAPTER);
-        assertEquals(List.of(11L, 12L), result.values().valueAt(0));
-        assertEquals(List.of(23L, 24L), result.values().valueAt(1));
+        assertEquals(Jdk8Compat.listOf(11L, 12L), result.values().valueAt(0));
+        assertEquals(Jdk8Compat.listOf(23L, 24L), result.values().valueAt(1));
 
         BatchOperatorCall mismatch = new BatchOperatorCall(
                 new FixedBatchLayout(BatchDomain.OFFLINE_ROW, 2),
-                List.of(
-                        new ListBatchColumn(List.of(List.of(1), List.of(2, 3))),
-                        new ListBatchColumn(List.of(List.of(4), List.of(5)))));
+                Jdk8Compat.<BatchColumn>listOf(
+                        new ListBatchColumn(Jdk8Compat.<Object>listOf(Jdk8Compat.listOf(1), Jdk8Compat.listOf(2, 3))),
+                        new ListBatchColumn(Jdk8Compat.<Object>listOf(Jdk8Compat.listOf(4), Jdk8Compat.listOf(5)))));
         BatchOperatorEvaluationException failure = assertThrows(
                 BatchOperatorEvaluationException.class,
                 () -> registry.evaluateBatch(
@@ -208,7 +209,7 @@ public final class NumericSequenceOperatorsTest {
 
         OperatorRegistry registry = OperatorRegistry.standard();
         LogicalDag dag = new LogicalDagBuilder(new ExpressionParser(), registry)
-                .build(List.of(numbers, offset, resultFeature), Set.of("result"));
+                .build(Jdk8Compat.listOf(numbers, offset, resultFeature), Jdk8Compat.setOf("result"));
         assertEquals(ValueShape.SEQUENCE, dag.featureOutput("result").valueShape());
         PhysicalPlan plan = new PhysicalPlanner(registry).plan(
                 new LogicalDagOptimizer(registry).analyze(dag),
@@ -218,24 +219,65 @@ public final class NumericSequenceOperatorsTest {
                 plan,
                 ExecutionContext.offlineRow(
                         "numeric-sequence-operators",
-                        Map.of("numbers", List.of(0.0, 2.0, 6.0), "offset", 2.0)));
+                        Jdk8Compat.<String, Object>mapOf("numbers", Jdk8Compat.listOf(0.0, 2.0, 6.0), "offset", 2.0)));
 
-        assertEquals(List.of(1.0, 3.0, 5.0), result.feature("result").raw());
+        assertEquals(Jdk8Compat.listOf(1.0, 3.0, 5.0), result.feature("result").raw());
     }
 
-    private record TestInput(
-            DataType outputType,
-            Set<EntityScope> entityScopes,
-            ValueShape valueShape) implements OperatorInputMetadata {
+    private static final class TestInput implements OperatorInputMetadata {
+        private final DataType outputType;
+        private final Set<EntityScope> entityScopes;
+        private final ValueShape valueShape;
+
+        private TestInput(
+                DataType outputType,
+                Set<EntityScope> entityScopes,
+                ValueShape valueShape) {
+            this.outputType = outputType;
+            this.entityScopes = entityScopes;
+            this.valueShape = valueShape;
+        }
+
+        @Override
+        public DataType outputType() {
+            return outputType;
+        }
+
+        @Override
+        public Set<EntityScope> entityScopes() {
+            return entityScopes;
+        }
+
+        @Override
+        public ValueShape valueShape() {
+            return valueShape;
+        }
+
         @Override
         public String sourceFeatureName() {
             return "test-source";
         }
     }
 
-    private record FixedBatchLayout(
-            BatchDomain domain,
-            int rowCount) implements BatchLayout {
+    private static final class FixedBatchLayout implements BatchLayout {
+        private final BatchDomain domain;
+        private final int rowCount;
+
+        private FixedBatchLayout(BatchDomain domain, int rowCount) {
+            this.domain = domain;
+            this.rowCount = rowCount;
+        }
+
+        @Override
+        public BatchDomain domain() {
+            return domain;
+        }
+
+        @Override
+        public int rowCount() {
+            return rowCount;
+        }
+
         @Override
         public int groupIndexAt(int rowIndex) {
             return -1;
@@ -251,7 +293,7 @@ public final class NumericSequenceOperatorsTest {
         private final List<?> values;
 
         private TestOperatorSequence(List<?> values) {
-            this.values = List.copyOf(values);
+            this.values = Jdk8Compat.<Object>copyOfList(values);
         }
 
         @Override

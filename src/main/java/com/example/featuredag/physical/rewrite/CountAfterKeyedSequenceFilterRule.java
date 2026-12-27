@@ -1,6 +1,7 @@
 package com.example.featuredag.physical.rewrite;
 
 import com.example.featuredag.definition.EntityScope;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.logical.FeatureOutputNode;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.LogicalNode;
@@ -19,7 +20,6 @@ import com.example.featuredag.planning.OptimizedLogicalPlan;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 
 /** 把“序列基数聚合(按 key 过滤序列)”改写为通用按 key 索引计数执行器。 */
@@ -40,7 +40,8 @@ public final class CountAfterKeyedSequenceFilterRule implements PhysicalRewriteR
 
         LogicalDag dag = optimized.dag();
         LogicalNode root = dag.node(rootNodeId);
-        if (!(root instanceof OperatorNode aggregate)) return Optional.empty();
+        if (!(root instanceof OperatorNode)) return Optional.empty();
+        OperatorNode aggregate = (OperatorNode) root;
 
         // C10：通过算子声明的语义识别“序列基数”，不依赖 count_distinct 等业务名称。
         SequenceCardinalitySemantic cardinality = operatorRegistry
@@ -55,14 +56,15 @@ public final class CountAfterKeyedSequenceFilterRule implements PhysicalRewriteR
         OperatorNode filter;
         List<String> intermediateNodeIds = new ArrayList<>();
         // 允许聚合直接消费过滤节点，也允许中间隔一个特征输出边界；后者同样必须被安全消费。
-        if (aggregateInput instanceof OperatorNode directFilter) {
-            filter = directFilter;
-        } else if (aggregateInput instanceof FeatureOutputNode featureOutput) {
+        if (aggregateInput instanceof OperatorNode) {
+            filter = (OperatorNode) aggregateInput;
+        } else if (aggregateInput instanceof FeatureOutputNode) {
+            FeatureOutputNode featureOutput = (FeatureOutputNode) aggregateInput;
             // 默认值是特征边界语义；融合若跳过该边界会使空过滤结果无法兜底。
             if (featureOutput.defaultValue() != null) return Optional.empty();
             LogicalNode producer = dag.node(featureOutput.producerNodeId());
-            if (!(producer instanceof OperatorNode producerOperator)) return Optional.empty();
-            filter = producerOperator;
+            if (!(producer instanceof OperatorNode)) return Optional.empty();
+            filter = (OperatorNode) producer;
             intermediateNodeIds.add(featureOutput.nodeId());
         } else {
             return Optional.empty();
@@ -112,14 +114,14 @@ public final class CountAfterKeyedSequenceFilterRule implements PhysicalRewriteR
                 1L,
                 aggregate.nodeId(),
                 consumedNodeIds,
-                List.of(sequenceInput.nodeId(), keyInput.nodeId()),
+                Jdk8Compat.listOf(sequenceInput.nodeId(), keyInput.nodeId()),
                 PhysicalExecutorIds.SEQUENCE_KEY_COUNT,
                 ExecutionStage.CANDIDATE_BATCH,
                 ExecutionMode.CANDIDATE_KEY,
                 CachePolicy.CANDIDATE_KEY,
                 MaterializationPolicy.LAZY,
                 true,
-                Map.of("keyDomain", filterSemantic.keyDomain().value())));
+                Jdk8Compat.<String, Object>mapOf("keyDomain", filterSemantic.keyDomain().value())));
     }
 
     private static boolean safeToConsume(OptimizedLogicalPlan optimized, String nodeId) {

@@ -20,16 +20,100 @@ import java.util.Set;
  */
 public final class SequenceKeyCountExecutor implements PhysicalExecutor {
     // groupIndex 与具体 SequenceValue 一起进入 key，防止在线批中不同请求或不同序列视图互相污染。
-    private record SequenceIndexCacheKey(
-            int groupIndex,
-            SequenceKeyDomain keyDomain,
-            SequenceValue sequence) {}
+    private static final class SequenceIndexCacheKey {
+        private final int groupIndex;
+        private final SequenceKeyDomain keyDomain;
+        private final SequenceValue sequence;
 
-    private record SequenceKeyCountCacheKey(
-            int groupIndex,
-            SequenceKeyDomain keyDomain,
-            SequenceValue sequence,
-            Object key) {}
+        public SequenceIndexCacheKey(
+                int groupIndex,
+                SequenceKeyDomain keyDomain,
+                SequenceValue sequence) {
+            this.groupIndex = groupIndex;
+            this.keyDomain = keyDomain;
+            this.sequence = sequence;
+        }
+
+        public int groupIndex() { return groupIndex; }
+        public SequenceKeyDomain keyDomain() { return keyDomain; }
+        public SequenceValue sequence() { return sequence; }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (this == obj) return true;
+            if (!(obj instanceof SequenceIndexCacheKey)) return false;
+            SequenceIndexCacheKey other = (SequenceIndexCacheKey) obj;
+            return groupIndex == other.groupIndex
+                    && Objects.equals(keyDomain, other.keyDomain)
+                    && Objects.equals(sequence, other.sequence);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Integer.hashCode(groupIndex);
+            result = 31 * result + Objects.hashCode(keyDomain);
+            result = 31 * result + Objects.hashCode(sequence);
+            return result;
+        }
+
+        @Override
+        public String toString() {
+            return "SequenceIndexCacheKey[groupIndex=" + groupIndex
+                    + ", keyDomain=" + keyDomain
+                    + ", sequence=" + sequence + "]";
+        }
+    }
+
+    private static final class SequenceKeyCountCacheKey {
+        private final int groupIndex;
+        private final SequenceKeyDomain keyDomain;
+        private final SequenceValue sequence;
+        private final Object key;
+
+        public SequenceKeyCountCacheKey(
+                int groupIndex,
+                SequenceKeyDomain keyDomain,
+                SequenceValue sequence,
+                Object key) {
+            this.groupIndex = groupIndex;
+            this.keyDomain = keyDomain;
+            this.sequence = sequence;
+            this.key = key;
+        }
+
+        public int groupIndex() { return groupIndex; }
+        public SequenceKeyDomain keyDomain() { return keyDomain; }
+        public SequenceValue sequence() { return sequence; }
+        public Object key() { return key; }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (this == obj) return true;
+            if (!(obj instanceof SequenceKeyCountCacheKey)) return false;
+            SequenceKeyCountCacheKey other = (SequenceKeyCountCacheKey) obj;
+            return groupIndex == other.groupIndex
+                    && Objects.equals(keyDomain, other.keyDomain)
+                    && Objects.equals(sequence, other.sequence)
+                    && Objects.equals(key, other.key);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Integer.hashCode(groupIndex);
+            result = 31 * result + Objects.hashCode(keyDomain);
+            result = 31 * result + Objects.hashCode(sequence);
+            result = 31 * result + Objects.hashCode(key);
+            return result;
+        }
+
+        @Override
+        public String toString() {
+            return "SequenceKeyCountCacheKey[groupIndex=" + groupIndex
+                    + ", keyDomain=" + keyDomain
+                    + ", sequence=" + sequence
+                    + ", key=" + key + "]";
+        }
+    }
 
     private final SequenceIndexRegistry indexRegistry;
 
@@ -38,7 +122,8 @@ public final class SequenceKeyCountExecutor implements PhysicalExecutor {
     }
 
     @Override
-    public void validate(PhysicalNode node) {
+    public void
+    validate(PhysicalNode node) {
         // 初始化阶段提前验证 key 域已有索引实现，避免请求执行到一半才发现专用执行器不可用。
         indexRegistry.require(keyDomain(node));
     }
@@ -73,16 +158,17 @@ public final class SequenceKeyCountExecutor implements PhysicalExecutor {
             }
             return new CandidateVectorValue(failures);
         }
-        if (!(sequenceRaw instanceof SequenceValue sequence)) {
+        if (!(sequenceRaw instanceof SequenceValue)) {
             throw new IllegalArgumentException("First input must be SequenceValue");
         }
+        SequenceValue sequence = (SequenceValue) sequenceRaw;
         List<Object> rawKeys = toCandidateValues(
                 keyHandle, context.candidateCount());
-        List<Object> normalizedKeys = new ArrayList<>(
-                java.util.Collections.nCopies(rawKeys.size(), null));
+        List<Object> normalizedKeys = new ArrayList<Object>(
+                java.util.Collections.<Object>nCopies(rawKeys.size(), null));
         boolean[] healthyKeys = new boolean[rawKeys.size()];
-        List<Object> result = new ArrayList<>(
-                java.util.Collections.nCopies(rawKeys.size(), null));
+        List<Object> result = new ArrayList<Object>(
+                java.util.Collections.<Object>nCopies(rawKeys.size(), null));
         Set<Object> uniqueKeys = new LinkedHashSet<>();
         for (int candidateIndex = 0; candidateIndex < rawKeys.size(); candidateIndex++) {
             if (missing != null && missing.contains(candidateIndex)) continue;
@@ -113,10 +199,11 @@ public final class SequenceKeyCountExecutor implements PhysicalExecutor {
         RuntimeCache.CacheLookup cachedIndex = context.runtimeCache().lookup(
                 CacheKind.SEQUENCE_INDEX, indexCacheKey, state);
         if (cachedIndex.hit()) {
-            if (!(cachedIndex.value() instanceof IndexValue cached)) {
+            Object cachedValue = cachedIndex.value();
+            if (!(cachedValue instanceof IndexValue)) {
                 throw new IllegalStateException("Sequence index cache contains an incompatible value");
             }
-            index = cached;
+            index = (IndexValue) cachedValue;
         } else {
             try {
                 index = provider.build(sequence);
@@ -181,8 +268,8 @@ public final class SequenceKeyCountExecutor implements PhysicalExecutor {
             SequenceIndexProvider provider,
             ValueHandle sequenceHandle,
             ValueHandle keyHandle) {
-        List<Object> result = new ArrayList<>(
-                java.util.Collections.nCopies(context.candidateCount(), null));
+        List<Object> result = new ArrayList<Object>(
+                java.util.Collections.<Object>nCopies(context.candidateCount(), null));
         int totalUniqueKeys = 0;
         MissingRows missing = context.missingRows(node.outputSlot());
         // 每个组拥有独立共享序列和候选区间，缓存 key 也带 groupIndex，组间不会错误复用。
@@ -199,14 +286,15 @@ public final class SequenceKeyCountExecutor implements PhysicalExecutor {
                 }
                 continue;
             }
-            if (!(sequenceRaw instanceof SequenceValue sequence)) {
+            if (!(sequenceRaw instanceof SequenceValue)) {
                 throw new IllegalArgumentException(
                         "First input must be SequenceValue for online batch group "
                                 + groupIndex + " ("
                                 + context.onlineGroupExecutionId(groupIndex) + ")");
             }
-            List<Object> normalizedKeys = new ArrayList<>(
-                    java.util.Collections.nCopies(end - start, null));
+            SequenceValue sequence = (SequenceValue) sequenceRaw;
+            List<Object> normalizedKeys = new ArrayList<Object>(
+                    java.util.Collections.<Object>nCopies(end - start, null));
             boolean[] healthyKeys = new boolean[end - start];
             Set<Object> uniqueKeys = new LinkedHashSet<>();
             for (int candidateIndex = start; candidateIndex < end; candidateIndex++) {
@@ -238,11 +326,12 @@ public final class SequenceKeyCountExecutor implements PhysicalExecutor {
             RuntimeCache.CacheLookup cachedIndex = context.runtimeCache().lookup(
                     CacheKind.SEQUENCE_INDEX, indexCacheKey, state);
             if (cachedIndex.hit()) {
-                if (!(cachedIndex.value() instanceof IndexValue cached)) {
+                Object cachedValue = cachedIndex.value();
+                if (!(cachedValue instanceof IndexValue)) {
                     throw new IllegalStateException(
                             "Sequence index cache contains an incompatible value");
                 }
-                index = cached;
+                index = (IndexValue) cachedValue;
             } else {
                 try {
                     index = provider.build(sequence);
@@ -305,7 +394,7 @@ public final class SequenceKeyCountExecutor implements PhysicalExecutor {
 
     private static Object requestValue(ValueHandle handle, int groupIndex) {
         // 序列输入允许请求批或全批广播值，禁止误用候选/离线句柄破坏“一组一序列”的前提。
-        if (handle instanceof RequestBatchValue batch) return batch.valueAt(groupIndex);
+        if (handle instanceof RequestBatchValue) return ((RequestBatchValue) handle).valueAt(groupIndex);
         if (handle instanceof CandidateBatchValue || handle instanceof CandidateVectorValue
                 || handle instanceof OfflineBatchValue) {
             throw new IllegalArgumentException(
@@ -319,8 +408,8 @@ public final class SequenceKeyCountExecutor implements PhysicalExecutor {
             int candidateIndex,
             int groupIndex) {
         // key 通常来自 CandidateBatchValue；请求级或标量 key 也可按组/全批广播。
-        if (handle instanceof CandidateBatchValue batch) return batch.valueAt(candidateIndex);
-        if (handle instanceof RequestBatchValue batch) return batch.valueAt(groupIndex);
+        if (handle instanceof CandidateBatchValue) return ((CandidateBatchValue) handle).valueAt(candidateIndex);
+        if (handle instanceof RequestBatchValue) return ((RequestBatchValue) handle).valueAt(groupIndex);
         if (handle instanceof CandidateVectorValue || handle instanceof OfflineBatchValue) {
             throw new IllegalArgumentException(
                     "Candidate input has incompatible runtime value handle");
@@ -337,7 +426,7 @@ public final class SequenceKeyCountExecutor implements PhysicalExecutor {
     }
 
     private static List<Object> toCandidateValues(ValueHandle handle, int candidateCount) {
-        if (handle instanceof CandidateVectorValue vector) return vector.values();
+        if (handle instanceof CandidateVectorValue) return ((CandidateVectorValue) handle).values();
         // 非候选句柄按候选数广播，兼容常量或请求级 key，同时保持输出行数不变。
         List<Object> result = new ArrayList<>(candidateCount);
         for (int index = 0; index < candidateCount; index++) result.add(handle.raw());
@@ -345,7 +434,7 @@ public final class SequenceKeyCountExecutor implements PhysicalExecutor {
     }
 
     private static EvaluationFailure inheritedFailure(Object value) {
-        return value instanceof EvaluationFailure failure ? failure : null;
+        return value instanceof EvaluationFailure ? (EvaluationFailure) value : null;
     }
 
     private static List<Object> repeatedFailure(int count, EvaluationFailure failure) {

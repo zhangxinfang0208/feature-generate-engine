@@ -1,6 +1,7 @@
 package com.example.featuredag.physical;
 
 import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.internal.Jdk8Compat;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -41,13 +42,13 @@ public final class PhysicalNode {
             MaterializationPolicy materializationPolicy,
             Map<String, Object> executorConfig) {
         this.physicalNodeId = Objects.requireNonNull(physicalNodeId, "physicalNodeId");
-        this.logicalNodeIds = List.copyOf(logicalNodeIds);
+        this.logicalNodeIds = Jdk8Compat.copyOfList(logicalNodeIds);
         this.executorType = Objects.requireNonNull(executorType, "executorType");
         this.executorId = Objects.requireNonNull(executorId, "executorId");
         this.executionStage = Objects.requireNonNull(executionStage, "executionStage");
         this.executionMode = Objects.requireNonNull(executionMode, "executionMode");
         this.logicalValueShape = Objects.requireNonNull(logicalValueShape, "logicalValueShape");
-        this.inputSlots = List.copyOf(inputSlots);
+        this.inputSlots = Jdk8Compat.copyOfList(inputSlots);
         this.outputSlot = Objects.requireNonNull(outputSlot, "outputSlot");
         this.cachePolicy = Objects.requireNonNull(cachePolicy, "cachePolicy");
         this.materializationPolicy = Objects.requireNonNull(materializationPolicy, "materializationPolicy");

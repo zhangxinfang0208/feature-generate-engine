@@ -87,59 +87,58 @@ public final class HitOperatorModelFeatureSetTest {
 
     private static String modelJson(String outputExpression, boolean namedIntermediate) {
         String intermediate = namedIntermediate
-                ? """
-                    ,{
-                      "name": "sliced_seq_kv",
-                      "type": "EVENT_SEQUENCE",
-                      "definition_type": "DERIVED",
-                      "expression": "slice_by_indices(seq_kv, selected_indices)",
-                      "value_shape": "SEQUENCE",
-                      "output_policy": "INTERNAL_ONLY"
-                    }
-                    """
+                ? ",{\n"
+                        + "  \"name\": \"sliced_seq_kv\",\n"
+                        + "  \"type\": \"EVENT_SEQUENCE\",\n"
+                        + "  \"definition_type\": \"DERIVED\",\n"
+                        + "  \"expression\": \"slice_by_indices(seq_kv, selected_indices)\",\n"
+                        + "  \"value_shape\": \"SEQUENCE\",\n"
+                        + "  \"output_policy\": \"INTERNAL_ONLY\"\n"
+                        + "}\n"
                 : "";
-        return """
-                {
-                  "feature_set_name": "hit-model-test",
-                  "version": "1.0",
-                  "features": [
-                    {
-                      "name": "seq_kv",
-                      "raw_name": "seq_kv",
-                      "type": "EVENT_SEQUENCE",
-                      "definition_type": "BASE",
-                      "value_shape": "SEQUENCE",
-                      "entity_scopes": ["USER"]
-                    },
-                    {
-                      "name": "selected_indices",
-                      "raw_name": "selected_indices",
-                      "type": "INT",
-                      "definition_type": "BASE",
-                      "value_shape": "SEQUENCE",
-                      "entity_scopes": ["USER"]
-                    },
-                    {
-                      "name": "seq_key",
-                      "raw_name": "seq_key",
-                      "type": "STRING",
-                      "definition_type": "BASE",
-                      "value_shape": "SEQUENCE",
-                      "entity_scopes": ["USER"]
-                    }
-                    %s,
-                    {
-                      "name": "hit_output",
-                      "type": "EVENT_SEQUENCE",
-                      "definition_type": "DERIVED",
-                      "expression": "%s",
-                      "value_shape": "SEQUENCE",
-                      "output_policy": "OUTPUT",
-                      "order": 1
-                    }
-                  ]
-                }
-                """.formatted(intermediate, outputExpression);
+        return String.format(
+                "{\n"
+                        + "  \"feature_set_name\": \"hit-model-test\",\n"
+                        + "  \"version\": \"1.0\",\n"
+                        + "  \"features\": [\n"
+                        + "    {\n"
+                        + "      \"name\": \"seq_kv\",\n"
+                        + "      \"raw_name\": \"seq_kv\",\n"
+                        + "      \"type\": \"EVENT_SEQUENCE\",\n"
+                        + "      \"definition_type\": \"BASE\",\n"
+                        + "      \"value_shape\": \"SEQUENCE\",\n"
+                        + "      \"entity_scopes\": [\"USER\"]\n"
+                        + "    },\n"
+                        + "    {\n"
+                        + "      \"name\": \"selected_indices\",\n"
+                        + "      \"raw_name\": \"selected_indices\",\n"
+                        + "      \"type\": \"INT\",\n"
+                        + "      \"definition_type\": \"BASE\",\n"
+                        + "      \"value_shape\": \"SEQUENCE\",\n"
+                        + "      \"entity_scopes\": [\"USER\"]\n"
+                        + "    },\n"
+                        + "    {\n"
+                        + "      \"name\": \"seq_key\",\n"
+                        + "      \"raw_name\": \"seq_key\",\n"
+                        + "      \"type\": \"STRING\",\n"
+                        + "      \"definition_type\": \"BASE\",\n"
+                        + "      \"value_shape\": \"SEQUENCE\",\n"
+                        + "      \"entity_scopes\": [\"USER\"]\n"
+                        + "    }\n"
+                        + "    %s,\n"
+                        + "    {\n"
+                        + "      \"name\": \"hit_output\",\n"
+                        + "      \"type\": \"EVENT_SEQUENCE\",\n"
+                        + "      \"definition_type\": \"DERIVED\",\n"
+                        + "      \"expression\": \"%s\",\n"
+                        + "      \"value_shape\": \"SEQUENCE\",\n"
+                        + "      \"output_policy\": \"OUTPUT\",\n"
+                        + "      \"order\": 1\n"
+                        + "    }\n"
+                        + "  ]\n"
+                        + "}\n",
+                intermediate,
+                outputExpression);
     }
 
     private static InitOptions offlineOptions(String planId) {

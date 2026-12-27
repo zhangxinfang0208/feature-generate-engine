@@ -20,10 +20,10 @@ import static org.junit.Assert.*;
 public class TimeBucketFusionTest {
     private static final String A = "find_indices(tag,k)";
     private static final String B = "find_indices(pos,k)";
-    private static final List<Map<String, List<?>>> ROWS = Arrays.asList(
-            Collections.singletonMap("k", Collections.singletonList("A")),
-            Collections.singletonMap("k", Collections.singletonList("B")),
-            Collections.singletonMap("k", Collections.singletonList("A")));
+    private static final List<Map<String, List<?>>> ROWS = Arrays.<Map<String, List<?>>>asList(
+            Collections.<String, List<?>>singletonMap("k", Collections.singletonList("A")),
+            Collections.<String, List<?>>singletonMap("k", Collections.singletonList("B")),
+            Collections.<String, List<?>>singletonMap("k", Collections.singletonList("A")));
 
     private static String base(String name, String type, String scope, String shape) {
         return "{\"name\":\"" + name + "\",\"definition_type\":\"BASE\",\"type\":\"" + type
@@ -194,11 +194,11 @@ public class TimeBucketFusionTest {
         for (double x : new double[] {-0.0, 1.0, -5.0, .25, 0x1.0p52, 0x1.0p53, 1.0e20}) {
             for (long n : new long[] {0, 1, -1, 1L << 52, Long.MAX_VALUE, Long.MIN_VALUE}) {
                 Double expected = BigDecimal.valueOf(x).add(BigDecimal.valueOf(n)).doubleValue();
-                assertEquals(expected, op.evaluate(Arrays.asList(x,n)));
-                assertEquals(expected, op.evaluate(Arrays.asList(n,x)));
+                assertEquals(expected, op.evaluate(Arrays.<Object>asList(x, n)));
+                assertEquals(expected, op.evaluate(Arrays.<Object>asList(n, x)));
             }
         }
-        assertThrows(IllegalArgumentException.class, () -> op.evaluate(Arrays.asList(Double.NaN, 1)));
-        assertThrows(IllegalArgumentException.class, () -> op.evaluate(Arrays.asList(Long.MAX_VALUE, 1L)));
+        assertThrows(IllegalArgumentException.class, () -> op.evaluate(Arrays.<Object>asList(Double.NaN, 1)));
+        assertThrows(IllegalArgumentException.class, () -> op.evaluate(Arrays.<Object>asList(Long.MAX_VALUE, 1L)));
     }
 }

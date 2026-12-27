@@ -36,7 +36,7 @@ public class SequenceTransformFusionTest {
             Arrays.asList(3600L, 7200L, 3601L, 7199L), 7200000L);
 
     private static Map<String, List<?>> shared(List<Long> times, Long now) {
-        Map<String, List<?>> values = new LinkedHashMap<>();
+        Map<String, List<?>> values = new LinkedHashMap<String, List<?>>();
         values.put("a", Arrays.asList(7L, 2L, 7L, 7L));
         values.put("b", Arrays.asList("p", "q", "q", "p"));
         if (times != null) values.put("ts", times);
@@ -45,7 +45,7 @@ public class SequenceTransformFusionTest {
     }
 
     private static Map<String, List<?>> items(List<Long> x, List<String> y) {
-        Map<String, List<?>> values = new LinkedHashMap<>();
+        Map<String, List<?>> values = new LinkedHashMap<String, List<?>>();
         values.put("x", x);
         values.put("y", y);
         return values;
@@ -122,18 +122,18 @@ public class SequenceTransformFusionTest {
         Map<String, List<?>> columns = fused.generateColumnarResult(input).candidateFeatureColumns();
         assertEquals(engine(config, false, true).generateColumnarResult(input).candidateFeatureColumns(), columns);
         List<String> repeated = Arrays.asList("7#p#1.0", "7#p#1.0");
-        assertEquals(Arrays.asList(repeated, Collections.singletonList("2#q#0.0"),
-                Collections.emptyList(), repeated, Collections.singletonList("bad-z")), columns.get("z"));
+        assertEquals(Arrays.<List<?>>asList(repeated, Collections.singletonList("2#q#0.0"),
+                Collections.<String>emptyList(), repeated, Collections.singletonList("bad-z")), columns.get("z"));
     }
 
     @Test public void groupedOnlinePreservesEmptyGroupsRepeatedKeysAndRowFailures() {
         Map<String, List<?>> shortTimes = shared(Arrays.asList(3600L, 3601L), 7200000L);
-        List<Map<String, List<?>>> candidates = Arrays.asList(
+        List<Map<String, List<?>>> candidates = Arrays.<Map<String, List<?>>>asList(
                 items(Collections.singletonList(7L), Collections.singletonList("p")),
                 items(Collections.singletonList(2L), Collections.singletonList("q")));
         OnlineBatchGenerateRequest batch = new OnlineBatchGenerateRequest("b", Arrays.asList(
                 new OnlineRequestGroup("short", shortTimes, candidates),
-                new OnlineRequestGroup("empty", SHARED, Collections.emptyList()),
+                new OnlineRequestGroup("empty", SHARED, Collections.<Map<String, List<?>>>emptyList()),
                 new OnlineRequestGroup("full", SHARED, candidates)));
         for (boolean propagate : Arrays.asList(false, true)) {
             FeatureDagEngine plain = engine(outputs(), false, propagate);
@@ -182,15 +182,17 @@ public class SequenceTransformFusionTest {
     @Test public void sharedPositionsAndCandidatePositionsBroadcastAcrossGroups() {
         String expression = "get_seq_length(intersection(find_indices(a,now),find_indices(b,y)))";
         FeatureDagEngine fused = engine(String.format(CONFIG, feature("n", expression, true)), true, true);
-        List<Map<String, List<?>>> rows = Arrays.asList(
-                Collections.singletonMap("y", Collections.singletonList("p")),
-                Collections.singletonMap("y", Collections.singletonList("q")));
+        List<Map<String, List<?>>> rows = Arrays.<Map<String, List<?>>>asList(
+                Collections.<String, List<?>>singletonMap("y", Collections.singletonList("p")),
+                Collections.<String, List<?>>singletonMap("y", Collections.singletonList("q")));
         OnlineBatchGenerateRequest batch = new OnlineBatchGenerateRequest("b", Arrays.asList(
                 new OnlineRequestGroup("first", shared(null, 7L), rows),
                 new OnlineRequestGroup("missing", shared(null, null), rows),
                 new OnlineRequestGroup("last", shared(null, 2L), rows)));
         List<?> values = fused.generateBatch(batch).groupResults().stream()
-                .flatMap(group -> group.candidateFeatureValues().stream()).map(m -> m.get("n").get(0)).collect(Collectors.toList());
+                .flatMap(group -> group.candidateFeatureValues().stream())
+                .<Object>map(m -> m.get("n").get(0))
+                .collect(Collectors.toList());
         assertEquals(Arrays.asList(2, 1, -1, -1, 0, 1), values);
     }
 

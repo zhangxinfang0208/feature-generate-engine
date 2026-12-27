@@ -3,6 +3,7 @@ package com.example.featuredag.api;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.EntityScope;
 import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.SourceNode;
 import com.example.featuredag.operator.SequenceList;
@@ -12,9 +13,11 @@ import com.example.featuredag.runtime.SequenceBlock;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.RandomAccess;
 
 /**
@@ -24,11 +27,52 @@ import java.util.RandomAccess;
  * 分组 Batch 保留相同拆分规则，并由执行上下文维护 group/candidate 边界。
  */
 final class FeatureInputDecoder {
-    private record SourceSpec(
-            String sourceBinding,
-            DataType dataType,
-            ValueShape shape,
-            boolean itemScoped) {}
+    private static final class SourceSpec {
+        private final String sourceBinding;
+        private final DataType dataType;
+        private final ValueShape shape;
+        private final boolean itemScoped;
+
+        private SourceSpec(
+                String sourceBinding,
+                DataType dataType,
+                ValueShape shape,
+                boolean itemScoped) {
+            this.sourceBinding = sourceBinding;
+            this.dataType = dataType;
+            this.shape = shape;
+            this.itemScoped = itemScoped;
+        }
+
+        public String sourceBinding() { return sourceBinding; }
+        public DataType dataType() { return dataType; }
+        public ValueShape shape() { return shape; }
+        public boolean itemScoped() { return itemScoped; }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof SourceSpec)) return false;
+            SourceSpec that = (SourceSpec) o;
+            return itemScoped == that.itemScoped
+                    && Objects.equals(sourceBinding, that.sourceBinding)
+                    && Objects.equals(dataType, that.dataType)
+                    && Objects.equals(shape, that.shape);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(sourceBinding, dataType, shape, itemScoped);
+        }
+
+        @Override
+        public String toString() {
+            return "SourceSpec[sourceBinding=" + sourceBinding
+                    + ", dataType=" + dataType
+                    + ", shape=" + shape
+                    + ", itemScoped=" + itemScoped + "]";
+        }
+    }
 
     private enum InputMode { COPY, READ_ONLY, ONLINE_VIEW }
 
@@ -39,10 +83,12 @@ final class FeatureInputDecoder {
 
     private FeatureInputDecoder(List<SourceSpec> sources, boolean borrowOnlineSequences) {
         this.onlineMode = borrowOnlineSequences ? InputMode.ONLINE_VIEW : InputMode.COPY;
-        this.sources = List.copyOf(sources);
+        this.sources = Jdk8Compat.copyOfList(sources);
         // C1/C10：实体域来自已验证的逻辑源节点，初始化时固化在线解码分组。
-        this.sharedSources = this.sources.stream().filter(source -> !source.itemScoped()).toList();
-        this.itemSources = this.sources.stream().filter(SourceSpec::itemScoped).toList();
+        this.sharedSources = Jdk8Compat.<SourceSpec>toList(
+                this.sources.stream().filter(source -> !source.itemScoped()));
+        this.itemSources = Jdk8Compat.<SourceSpec>toList(
+                this.sources.stream().filter(SourceSpec::itemScoped));
     }
 
     static FeatureInputDecoder from(LogicalDag dag) {
@@ -50,13 +96,12 @@ final class FeatureInputDecoder {
     }
 
     static FeatureInputDecoder from(LogicalDag dag, boolean borrowOnlineSequences) {
-        List<SourceSpec> sources = dag.orderedNodes().stream()
+        List<SourceSpec> sources = Jdk8Compat.<SourceSpec>toList(dag.orderedNodes().stream()
                 .filter(SourceNode.class::isInstance)
                 .map(SourceNode.class::cast)
                 // 解码规则直接取自已验证的逻辑源节点，避免 API 层重新解释原始配置。
                 .map(source -> new SourceSpec(source.sourceBinding(), source.outputType(),
-                        source.valueShape(), source.entityScopes().contains(EntityScope.ITEM)))
-                .toList();
+                        source.valueShape(), source.entityScopes().contains(EntityScope.ITEM))));
         return new FeatureInputDecoder(sources, borrowOnlineSequences);
     }
 
@@ -66,7 +111,8 @@ final class FeatureInputDecoder {
 
     List<Map<String, Object>> decodeOfflineBatch(
             List<Map<String, List<?>>> externalRows) {
-        return externalRows.stream().map(row -> decode(row, sources)).toList();
+        return Jdk8Compat.<Map<String, Object>>toList(
+                externalRows.stream().map(row -> decode(row, sources)));
     }
 
     /** C1：仅接收离线请求已快照冻结或显式借用的稳定输入。 */
@@ -75,7 +121,8 @@ final class FeatureInputDecoder {
     }
 
     List<Map<String, Object>> decodeOfflineBatchReadOnly(List<Map<String, List<?>>> rows) {
-        return rows.stream().map(row -> decode(row, sources, InputMode.READ_ONLY)).toList();
+        return Jdk8Compat.<Map<String, Object>>toList(
+                rows.stream().map(row -> decode(row, sources, InputMode.READ_ONLY)));
     }
 
     Map<String, Object> decodeOnlineShared(Map<String, List<?>> external) {
@@ -115,7 +162,7 @@ final class FeatureInputDecoder {
                 continue;
             }
             // 同时支持链表。一次遍历原列，保留 DECODE 阶段的候选下标错误定位。
-            var cells = column.iterator();
+            Iterator<?> cells = column.iterator();
             decoded.put(source.sourceBinding(), new DecodedCandidateColumn(candidateCount, index -> {
                 try {
                     return decodeColumnCell(source, cells.next(), index);
@@ -132,10 +179,10 @@ final class FeatureInputDecoder {
         // null 单元对应行式输入中缺失的 key，默认值仍由 SOURCE_BINDING 处理。
         if (value == null) return null;
         if (source.shape() == ValueShape.SEQUENCE || source.shape() == ValueShape.CANDIDATE_VECTOR) {
-            if (!(value instanceof List<?> values)) {
+            if (!(value instanceof List<?>)) {
                 throw new IllegalArgumentException("Expected a List cell for " + source.shape());
             }
-            return decodeValue(source, values, onlineMode);
+            return decodeValue(source, (List<?>) value, onlineMode);
         }
         return source.dataType() == DataType.BIGINT
                 ? decodeBigintValue(source.sourceBinding(), value, candidateIndex) : value;
@@ -143,21 +190,20 @@ final class FeatureInputDecoder {
 
     List<Map<String, Object>> decodeOnlineSharedBatch(
             List<OnlineRequestGroup> groups) {
-        return groups.stream()
-                .map(group -> decodeOnlineShared(group.sharedValues()))
-                .toList();
+        return Jdk8Compat.<Map<String, Object>>toList(groups.stream()
+                .map(group -> decodeOnlineShared(group.sharedValues())));
     }
 
     List<Map<String, Object>> decodeOnlineCandidates(
             List<Map<String, List<?>>> externalCandidates) {
-        return externalCandidates.stream().map(values -> decode(values, itemSources)).toList();
+        return Jdk8Compat.<Map<String, Object>>toList(
+                externalCandidates.stream().map(values -> decode(values, itemSources)));
     }
 
     List<List<Map<String, Object>>> decodeOnlineCandidateBatch(
             List<OnlineRequestGroup> groups) {
-        return groups.stream()
-                .map(group -> decodeOnlineCandidates(group.candidates()))
-                .toList();
+        return Jdk8Compat.<List<Map<String, Object>>>toList(groups.stream()
+                .map(group -> decodeOnlineCandidates(group.candidates())));
     }
 
     private static Map<String, Object> decode(
@@ -221,7 +267,7 @@ final class FeatureInputDecoder {
                     "Feature " + source.sourceBinding()
                             + " expects a non-empty List for " + source.shape());
         }
-        Object value = values.getFirst();
+        Object value = Jdk8Compat.first(values);
         return source.dataType() == DataType.BIGINT
                 ? decodeBigintValue(source.sourceBinding(), value, 0)
                 : value;
@@ -245,9 +291,10 @@ final class FeatureInputDecoder {
     }
 
     private static Long decodeBigintValue(String sourceBinding, Object value, int index) {
-        if (!(value instanceof Number number)) {
+        if (!(value instanceof Number)) {
             throw invalidBigint(sourceBinding, index, value);
         }
+        Number number = (Number) value;
         // C6：这些整数载体均可精确落入 BIGINT；Long 直接复用，其余数值仍执行精确校验。
         if (value instanceof Long) return (Long) value;
         if (value instanceof Integer || value instanceof Short || value instanceof Byte) {

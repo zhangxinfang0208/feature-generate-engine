@@ -1,5 +1,7 @@
 package com.example.featuredag.runtime;
 
+import com.example.featuredag.internal.Jdk8Compat;
+
 import java.util.AbstractList;
 import java.util.AbstractMap;
 import java.util.Collections;
@@ -32,8 +34,8 @@ final class ColumnarCandidateValues extends AbstractList<Map<String, Object>> im
     @Override public int size() { return candidateCount; }
 
     @Override public Map<String, Object> get(int index) {
-        Objects.checkIndex(index, candidateCount);
-        return Collections.unmodifiableMap(new AbstractMap<>() {
+        Jdk8Compat.checkIndex(index, candidateCount);
+        return Collections.unmodifiableMap(new AbstractMap<String, Object>() {
             @Override public Object get(Object key) {
                 List<?> column = columns.get(key);
                 return column == null ? null : column.get(index);
@@ -43,7 +45,7 @@ final class ColumnarCandidateValues extends AbstractList<Map<String, Object>> im
 
             @Override public Set<Entry<String, Object>> entrySet() {
                 // 仅在扩展显式遍历行时物化该行；普通列式执行不进入此分支。
-                Map<String, Object> row = new LinkedHashMap<>();
+                Map<String, Object> row = new LinkedHashMap<String, Object>();
                 columns.forEach((name, values) -> {
                     Object value = values.get(index);
                     if (value != null) row.put(name, value);

@@ -7,6 +7,7 @@ import com.example.featuredag.definition.FeatureRole;
 import com.example.featuredag.definition.OutputPolicy;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.expression.ExpressionParser;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.LogicalDagBuilder;
 import com.example.featuredag.operator.BatchKernelKind;
@@ -26,7 +27,6 @@ import com.example.featuredag.physical.rewrite.PhysicalRewriteRegistry;
 import org.junit.Test;
 
 import java.util.List;
-import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -60,12 +60,12 @@ public final class FailureRecoveryPlanningTest {
     @Test
     public void sharedProducerRequiresRecoveryWhenAnyOwningFeatureHasDefault() {
         OperatorRegistry registry = OperatorRegistry.standard();
-        List<FeatureDefinition> definitions = List.of(
+        List<FeatureDefinition> definitions = Jdk8Compat.listOf(
                 FeatureDefinition.raw("score", DataType.DOUBLE, EntityScope.USER, null),
                 derivedToInt("recovered", -1),
                 derivedToInt("fail_fast", null));
         LogicalDag dag = new LogicalDagBuilder(new ExpressionParser(), registry)
-                .build(definitions, Set.of("recovered", "fail_fast"));
+                .build(definitions, Jdk8Compat.setOf("recovered", "fail_fast"));
         String sharedProducerId = dag.featureOutput("recovered").producerNodeId();
         assertEquals(sharedProducerId, dag.featureOutput("fail_fast").producerNodeId());
 
@@ -91,10 +91,10 @@ public final class FailureRecoveryPlanningTest {
 
     private static LogicalDag buildToIntDag(OperatorRegistry registry, boolean withDefault) {
         return new LogicalDagBuilder(new ExpressionParser(), registry).build(
-                List.of(
+                Jdk8Compat.listOf(
                         FeatureDefinition.raw("score", DataType.DOUBLE, EntityScope.USER, null),
                         derivedToInt("result", withDefault ? -1 : null)),
-                Set.of("result"));
+                Jdk8Compat.setOf("result"));
     }
 
     private static FeatureDefinition derivedToInt(String name, Object defaultValue) {
@@ -109,7 +109,7 @@ public final class FailureRecoveryPlanningTest {
     }
 
     private static PhysicalPlan physicalPlan(OperatorRegistry registry, boolean withDefault) {
-        List<FeatureDefinition> definitions = List.of(
+        List<FeatureDefinition> definitions = Jdk8Compat.listOf(
                 FeatureDefinition.raw("score", DataType.DOUBLE, EntityScope.USER, null),
                 FeatureDefinition.builder()
                         .name("result")
@@ -120,7 +120,7 @@ public final class FailureRecoveryPlanningTest {
                         .outputPolicy(OutputPolicy.OUTPUT)
                         .build());
         LogicalDag dag = new LogicalDagBuilder(new ExpressionParser(), registry)
-                .build(definitions, Set.of("result"));
+                .build(definitions, Jdk8Compat.setOf("result"));
         OptimizedLogicalPlan optimized = new LogicalDagOptimizer(registry).analyze(dag);
         return new PhysicalPlanner(registry, new PhysicalRewriteRegistry())
                 .plan(optimized, ExecutionEnvironment.OFFLINE, "recovery-plan");

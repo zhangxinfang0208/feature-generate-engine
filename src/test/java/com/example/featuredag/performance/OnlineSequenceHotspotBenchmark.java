@@ -5,6 +5,7 @@ import com.example.featuredag.api.InitOptions;
 import com.example.featuredag.api.OnlineBatchGenerateRequest;
 import com.example.featuredag.api.OnlineBatchGenerateResult;
 import com.example.featuredag.api.OnlineRequestGroup;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.physical.ExecutionEnvironment;
 import com.sun.management.ThreadMXBean;
 
@@ -12,12 +13,12 @@ import java.lang.management.ManagementFactory;
 import java.lang.management.GarbageCollectorMXBean;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.StringJoiner;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
 /** Grouped online generateBatch benchmark. Inputs and the independent output oracle are outside timing. */
 public final class OnlineSequenceHotspotBenchmark {
@@ -29,25 +30,24 @@ public final class OnlineSequenceHotspotBenchmark {
     private static final String EXPRESSION = "zip_concat(zip_concat(to_bigint(slice_by_indices(ids,IDX)),"
             + "slice_by_indices(tags,IDX)),calc_delta_seq(slice_by_indices(times,IDX),div(now_ms,1000),"
             + "{\\\"divisor\\\":3600,\\\"need_ceil\\\":1}))";
-    private static final String CONFIG = """
-            {"feature_set_name":"sequence_hotspots","version":"1","features":[
-              {"definition_type":"BASE","name":"tags","type":"BIGINT","value_shape":"SEQUENCE","entity_scopes":["USER"]},
-              {"definition_type":"BASE","name":"ids","type":"BIGINT","value_shape":"SEQUENCE","entity_scopes":["USER"]},
-              {"definition_type":"BASE","name":"times","type":"DOUBLE","value_shape":"SEQUENCE","entity_scopes":["USER"]},
-              {"definition_type":"BASE","name":"now_ms","type":"BIGINT","entity_scopes":["SCENE"]},
-              {"definition_type":"BASE","name":"item_tag","type":"STRING","entity_scopes":["ITEM"]},
-              {"definition_type":"DERIVED","name":"out","type":"STRING","value_shape":"SEQUENCE",
-               "expression":"%s","dft":"fallback","output_policy":"OUTPUT"}]}
-            """.formatted(EXPRESSION.replace("IDX", SELECT));
+    private static final String CONFIG = String.format(
+            "{\"feature_set_name\":\"sequence_hotspots\",\"version\":\"1\",\"features\":[\n"
+            + "  {\"definition_type\":\"BASE\",\"name\":\"tags\",\"type\":\"BIGINT\",\"value_shape\":\"SEQUENCE\",\"entity_scopes\":[\"USER\"]},\n"
+            + "  {\"definition_type\":\"BASE\",\"name\":\"ids\",\"type\":\"BIGINT\",\"value_shape\":\"SEQUENCE\",\"entity_scopes\":[\"USER\"]},\n"
+            + "  {\"definition_type\":\"BASE\",\"name\":\"times\",\"type\":\"DOUBLE\",\"value_shape\":\"SEQUENCE\",\"entity_scopes\":[\"USER\"]},\n"
+            + "  {\"definition_type\":\"BASE\",\"name\":\"now_ms\",\"type\":\"BIGINT\",\"entity_scopes\":[\"SCENE\"]},\n"
+            + "  {\"definition_type\":\"BASE\",\"name\":\"item_tag\",\"type\":\"STRING\",\"entity_scopes\":[\"ITEM\"]},\n"
+            + "  {\"definition_type\":\"DERIVED\",\"name\":\"out\",\"type\":\"STRING\",\"value_shape\":\"SEQUENCE\",\n"
+            + "   \"expression\":\"%s\",\"dft\":\"fallback\",\"output_policy\":\"OUTPUT\"}]}\n",
+            EXPRESSION.replace("IDX", SELECT));
 
-    private static final String HIT_CONFIG = """
-            {"feature_set_name":"hit_flags","version":"1","features":[
-              {"definition_type":"BASE","name":"tags","type":"INT","value_shape":"SEQUENCE","entity_scopes":["USER"]},
-              {"definition_type":"BASE","name":"a","type":"INT","entity_scopes":["ITEM"]},
-              {"definition_type":"BASE","name":"b","type":"INT","entity_scopes":["ITEM"]},
-              {"definition_type":"DERIVED","name":"out","type":"STRING","dft":"fallback","output_policy":"OUTPUT",
-               "expression":"concat(min(get_seq_length(find_indices(tags,a)),1),min(get_seq_length(find_indices(tags,b)),1),{\\"delimiter\\":\\"_\\"})"}]}
-            """;
+    private static final String HIT_CONFIG =
+            "{\"feature_set_name\":\"hit_flags\",\"version\":\"1\",\"features\":[\n"
+            + "  {\"definition_type\":\"BASE\",\"name\":\"tags\",\"type\":\"INT\",\"value_shape\":\"SEQUENCE\",\"entity_scopes\":[\"USER\"]},\n"
+            + "  {\"definition_type\":\"BASE\",\"name\":\"a\",\"type\":\"INT\",\"entity_scopes\":[\"ITEM\"]},\n"
+            + "  {\"definition_type\":\"BASE\",\"name\":\"b\",\"type\":\"INT\",\"entity_scopes\":[\"ITEM\"]},\n"
+            + "  {\"definition_type\":\"DERIVED\",\"name\":\"out\",\"type\":\"STRING\",\"dft\":\"fallback\",\"output_policy\":\"OUTPUT\",\n"
+            + "   \"expression\":\"concat(min(get_seq_length(find_indices(tags,a)),1),min(get_seq_length(find_indices(tags,b)),1),{\\\"delimiter\\\":\\\"_\\\"})\"}]}\n";
 
     // 相同流水线，将用户创意序列换成带小数的 Double，显式触发 Double → to_bigint。
     private static final String DOUBLE_CONFIG = CONFIG.replace(
@@ -55,7 +55,23 @@ public final class OnlineSequenceHotspotBenchmark {
 
     private enum Scenario { CLEAN, MISSING50, INVALID50, HIT_CLEAN, HIT_MISSING50, DOUBLE_CAST, WIDE_ZIP }
 
-    private record Fixture(OnlineBatchGenerateRequest request, List<List<String>> expected) {}
+    private static final class Fixture {
+        private final OnlineBatchGenerateRequest request;
+        private final List<List<String>> expected;
+
+        Fixture(OnlineBatchGenerateRequest request, List<List<String>> expected) {
+            this.request = request;
+            this.expected = expected;
+        }
+
+        OnlineBatchGenerateRequest request() {
+            return request;
+        }
+
+        List<List<String>> expected() {
+            return expected;
+        }
+    }
 
     // Query tags 0, 1, 2 and 3 have respectively 0, 1, 2 and 16 matches.
     private static long historyTag(int i) {
@@ -80,17 +96,19 @@ public final class OnlineSequenceHotspotBenchmark {
         List<List<String>> expected = new ArrayList<>();
         for (int g = 0; g < GROUPS; g++) {
             long now = NOW + g * 3600L;
-            Map<String, List<?>> shared = Map.of("tags", tags, "ids", ids, "times", times,
-                    "now_ms", List.of(now * 1000));
+            Map<String, List<?>> shared = Jdk8Compat.<String, List<?>>mapOf(
+                    "tags", tags, "ids", ids, "times", times,
+                    "now_ms", Jdk8Compat.listOf(Long.valueOf(now * 1000)));
             List<Map<String, List<?>>> items = new ArrayList<>();
             for (int j = 0; j < ITEMS; j++) {
                 int row = g * ITEMS + j;
                 int tag = (row + seed) % 4;
                 boolean bad = (scenario == Scenario.MISSING50 || scenario == Scenario.INVALID50) && ((row / 4 + row % 4 + seed) % 2 == 0);
                 if (bad && scenario == Scenario.MISSING50) {
-                    items.add(Map.of());
+                    items.add(Collections.<String, List<?>>emptyMap());
                 } else {
-                    items.add(Map.of("item_tag", List.of(bad ? "bad-ts" : Integer.toString(tag))));
+                    items.add(Jdk8Compat.<String, List<?>>mapOf(
+                            "item_tag", Jdk8Compat.listOf(bad ? "bad-ts" : Integer.toString(tag))));
                 }
                 List<String> values = new ArrayList<>();
                 if (bad) {
@@ -117,15 +135,18 @@ public final class OnlineSequenceHotspotBenchmark {
         for (int column = 0; column < ZIP_COLUMNS; column++) {
             String name = "v" + column;
             arguments.add(name);
-            features.add("""
-                    {"definition_type":"BASE","name":"%s","type":"DOUBLE",
-                     "value_shape":"SEQUENCE","entity_scopes":["ITEM"]}""".formatted(name));
+            features.add(String.format(
+                    "{\"definition_type\":\"BASE\",\"name\":\"%s\",\"type\":\"DOUBLE\",\n"
+                    + " \"value_shape\":\"SEQUENCE\",\"entity_scopes\":[\"ITEM\"]}",
+                    name));
         }
-        features.add("""
-                {"definition_type":"DERIVED","name":"out","type":"STRING","value_shape":"SEQUENCE",
-                 "expression":"zip_concat(%s)","output_policy":"OUTPUT"}""".formatted(arguments));
-        return """
-                {"feature_set_name":"wide_zip","version":"1","features":[%s]}""".formatted(features);
+        features.add(String.format(
+                "{\"definition_type\":\"DERIVED\",\"name\":\"out\",\"type\":\"STRING\",\"value_shape\":\"SEQUENCE\",\n"
+                + " \"expression\":\"zip_concat(%s)\",\"output_policy\":\"OUTPUT\"}",
+                arguments));
+        return String.format(
+                "{\"feature_set_name\":\"wide_zip\",\"version\":\"1\",\"features\":[%s]}",
+                features);
     }
 
     private static Fixture wideZipFixture(int seed) {
@@ -142,13 +163,15 @@ public final class OnlineSequenceHotspotBenchmark {
                     double value = 1_795_000_000.125 + row * ZIP_COLUMNS + column;
                     first.add(Double.toString(value));
                     second.add(Double.toString(-value));
-                    inputs.put("v" + column, row % 2 == 0 ? List.of(value) : List.of(value, -value));
+                    inputs.put("v" + column, row % 2 == 0
+                            ? Jdk8Compat.listOf(Double.valueOf(value))
+                            : Jdk8Compat.listOf(Double.valueOf(value), Double.valueOf(-value)));
                 }
                 items.add(inputs);
-                expected.add(row % 2 == 0 ? List.of(first.toString())
-                        : List.of(first.toString(), second.toString()));
+                expected.add(row % 2 == 0 ? Jdk8Compat.listOf(first.toString())
+                        : Jdk8Compat.listOf(first.toString(), second.toString()));
             }
-            groups.add(new OnlineRequestGroup("task-" + group, Map.of(), items));
+            groups.add(new OnlineRequestGroup("task-" + group, Collections.<String, List<?>>emptyMap(), items));
         }
         return new Fixture(new OnlineBatchGenerateRequest("zip-" + seed, groups), expected);
     }
@@ -165,14 +188,16 @@ public final class OnlineSequenceHotspotBenchmark {
                 int a = row % 270;
                 int b = (row * 17) % 270;
                 if (missing && row % 2 == 0) {
-                    items.add(Map.of("b", List.of(b)));
-                    expected.add(List.of("fallback"));
+                    items.add(Jdk8Compat.<String, List<?>>mapOf("b", Jdk8Compat.listOf(Integer.valueOf(b))));
+                    expected.add(Jdk8Compat.listOf("fallback"));
                 } else {
-                    items.add(Map.of("a", List.of(a), "b", List.of(b)));
-                    expected.add(List.of((tags.contains(a) ? "1" : "0") + "_" + (tags.contains(b) ? "1" : "0")));
+                    items.add(Jdk8Compat.<String, List<?>>mapOf(
+                            "a", Jdk8Compat.listOf(Integer.valueOf(a)),
+                            "b", Jdk8Compat.listOf(Integer.valueOf(b))));
+                    expected.add(Jdk8Compat.listOf((tags.contains(a) ? "1" : "0") + "_" + (tags.contains(b) ? "1" : "0")));
                 }
             }
-            groups.add(new OnlineRequestGroup("task-" + g, Map.of("tags", tags), items));
+            groups.add(new OnlineRequestGroup("task-" + g, Jdk8Compat.<String, List<?>>mapOf("tags", tags), items));
         }
         return new Fixture(new OnlineBatchGenerateRequest("hit-" + seed, groups), expected);
     }
@@ -180,10 +205,10 @@ public final class OnlineSequenceHotspotBenchmark {
     private static void verify(Fixture fixture, OnlineBatchGenerateResult result) {
         if (result.groupResults().size() != GROUPS) throw new AssertionError("group count");
         for (int g = 0; g < GROUPS; g++) {
-            var rows = result.groupResults().get(g).candidateFeatureValues();
+            List<Map<String, List<?>>> rows = result.groupResults().get(g).candidateFeatureValues();
             if (rows.size() != ITEMS) throw new AssertionError("candidate count");
             for (int j = 0; j < ITEMS; j++) {
-                var expected = fixture.expected().get(g * ITEMS + j);
+                List<String> expected = fixture.expected().get(g * ITEMS + j);
                 if (!expected.equals(rows.get(j).get("out"))) {
                     throw new AssertionError("group " + g + " item " + j + ": expected "
                             + expected + ", got " + rows.get(j));
@@ -201,10 +226,10 @@ public final class OnlineSequenceHotspotBenchmark {
         String config = hit ? HIT_CONFIG : CONFIG;
         if (scenario == Scenario.DOUBLE_CAST) config = DOUBLE_CONFIG;
         if (scenario == Scenario.WIDE_ZIP) config = wideZipConfig();
-        var engine = FeatureDagEngine.init(config,
+        FeatureDagEngine engine = FeatureDagEngine.init(config,
                 InitOptions.builder().environment(ExecutionEnvironment.ONLINE)
-                .propagateMissingInputs(true).targetFeatures(Set.of("out")).build());
-        var pool = new ArrayList<Fixture>();
+                .propagateMissingInputs(true).targetFeatures(Jdk8Compat.setOf("out")).build());
+        List<Fixture> pool = new ArrayList<Fixture>();
         for (int seed = 0; seed < 4; seed++) {
             Fixture fixture;
             if (hit) fixture = hitFixture(scenario == Scenario.HIT_MISSING50, seed);
@@ -224,14 +249,15 @@ public final class OnlineSequenceHotspotBenchmark {
         long[] gcCounts = collectors.stream().mapToLong(GarbageCollectorMXBean::getCollectionCount).toArray();
         long[] gcTimes = collectors.stream().mapToLong(GarbageCollectorMXBean::getCollectionTime).toArray();
         long[] latencies = new long[requests];
-        long cpu = bean.getCurrentThreadCpuTime(), allocated = bean.getCurrentThreadAllocatedBytes();
+        long threadId = Thread.currentThread().getId();
+        long cpu = bean.getCurrentThreadCpuTime(), allocated = bean.getThreadAllocatedBytes(threadId);
         for (int i = 0; i < requests; i++) {
             long start = System.nanoTime();
             engine.generateBatch(pool.get(i % pool.size()).request());
             latencies[i] = System.nanoTime() - start;
         }
         cpu = bean.getCurrentThreadCpuTime() - cpu;
-        allocated = bean.getCurrentThreadAllocatedBytes() - allocated;
+        allocated = bean.getThreadAllocatedBytes(threadId) - allocated;
         for (int i = 0; i < collectors.size(); i++) {
             GarbageCollectorMXBean gc = collectors.get(i);
             gcCounts[i] = gc.getCollectionCount() - gcCounts[i];

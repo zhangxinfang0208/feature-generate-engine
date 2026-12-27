@@ -2,6 +2,7 @@ package com.example.featuredag.api;
 
 import com.example.featuredag.definition.*;
 import com.example.featuredag.expression.ExpressionParser;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.logical.LogicalDagBuilder;
 import com.example.featuredag.operator.OperatorRegistry;
 import com.example.featuredag.physical.ExecutionEnvironment;
@@ -11,9 +12,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.*;
 
@@ -25,26 +28,27 @@ public class OnlineBorrowedInputTest {
 
     @Test
     public void snapshotIsolationBorrowedIdentityAndDetachedOutputs() {
-        var engine = engine(OfflineBorrowedInputTest.CONFIG);
-        List<Integer> sequence = new ArrayList<>(List.of(1, 2, 1));
-        Map<String, List<?>> shared = new LinkedHashMap<>();
+        FeatureDagEngine engine = engine(OfflineBorrowedInputTest.CONFIG);
+        List<Integer> sequence = new ArrayList<Integer>(Jdk8Compat.listOf(1, 2, 1));
+        Map<String, List<?>> shared = new LinkedHashMap<String, List<?>>();
         shared.put("x", sequence);
-        shared.put("b", List.of(7));
-        List<Integer> target = new ArrayList<>(List.of(1));
-        Map<String, List<?>> item = new LinkedHashMap<>();
+        shared.put("b", Jdk8Compat.listOf(7));
+        List<Integer> target = new ArrayList<Integer>(Jdk8Compat.listOf(1));
+        Map<String, List<?>> item = new LinkedHashMap<String, List<?>>();
         item.put("t", target);
-        List<Map<String, List<?>>> items = new ArrayList<>(List.of(item));
-        var snapshot = new OnlineGenerateRequest("snapshot", shared, items);
-        var borrowed = OnlineGenerateRequest.borrowed("borrowed", shared, items);
+        List<Map<String, List<?>>> items = new ArrayList<Map<String, List<?>>>(
+                Jdk8Compat.<Map<String, List<?>>>listOf(item));
+        OnlineGenerateRequest snapshot = new OnlineGenerateRequest("snapshot", shared, items);
+        OnlineGenerateRequest borrowed = OnlineGenerateRequest.borrowed("borrowed", shared, items);
         assertSame(sequence, borrowed.sharedValues().get("x"));
-        assertSame(target, borrowed.candidates().getFirst().get("t"));
+        assertSame(target, Jdk8Compat.first(borrowed.candidates()).get("t"));
         GenerateResult actual = engine.generate(borrowed);
         GenerateResult expected = engine.generate(snapshot);
         assertEquals(expected.featureValues(), actual.featureValues());
         assertEquals(expected.candidateFeatureValues(), actual.candidateFeatureValues());
-        assertEquals(List.of(1, 1), actual.candidateFeatureValues().getFirst().get("picked"));
-        assertEquals(List.of(1, 2, 1), sequence);
-        assertEquals(List.of(1), target);
+        assertEquals(Jdk8Compat.listOf(1, 1), Jdk8Compat.first(actual.candidateFeatureValues()).get("picked"));
+        assertEquals(Jdk8Compat.listOf(1, 2, 1), sequence);
+        assertEquals(Jdk8Compat.listOf(1), target);
         sequence.clear();
         target.clear();
         shared.clear();
@@ -52,29 +56,35 @@ public class OnlineBorrowedInputTest {
         items.clear();
         assertEquals(expected.featureValues(), engine.generate(snapshot).featureValues());
         assertEquals(expected.candidateFeatureValues(), engine.generate(snapshot).candidateFeatureValues());
-        assertEquals(List.of(1, 1), actual.candidateFeatureValues().getFirst().get("picked"));
+        assertEquals(Jdk8Compat.listOf(1, 1), Jdk8Compat.first(actual.candidateFeatureValues()).get("picked"));
         assertThrows(UnsupportedOperationException.class, actual.featureValues()::clear);
         assertThrows(UnsupportedOperationException.class, actual.candidateFeatureValues()::clear);
         assertThrows(UnsupportedOperationException.class,
-                actual.candidateFeatureValues().getFirst().get("picked")::clear);
+                Jdk8Compat.first(actual.candidateFeatureValues()).get("picked")::clear);
         assertThrows(UnsupportedOperationException.class, borrowed.sharedValues()::clear);
         assertThrows(UnsupportedOperationException.class, borrowed.candidates()::clear);
     }
 
     @Test
     public void candidateOrderAndConcurrentReadOnlyRequestsRemainIsolated() throws Exception {
-        var engine = engine(OfflineBorrowedInputTest.CONFIG);
-        Map<String, List<?>> shared = Map.of("x", List.of(1, 2, 1), "b", List.of(7));
-        var first = OnlineGenerateRequest.borrowed("first", shared,
-                List.of(Map.of("t", List.of(1)), Map.of("t", List.of(2))));
-        var second = OnlineGenerateRequest.borrowed("second", shared,
-                List.of(Map.of("t", List.of(2)), Map.of("t", List.of(1))));
-        var expectedFirst = engine.generate(first).candidateFeatureValues();
-        var expectedSecond = engine.generate(second).candidateFeatureValues();
-        assertEquals(List.of(1, 1), expectedFirst.get(0).get("picked"));
-        assertEquals(List.of(2), expectedFirst.get(1).get("picked"));
-        try (var pool = Executors.newFixedThreadPool(4)) {
-            List<Callable<Void>> calls = new ArrayList<>();
+        FeatureDagEngine engine = engine(OfflineBorrowedInputTest.CONFIG);
+        Map<String, List<?>> shared = Jdk8Compat.<String, List<?>>mapOf(
+                "x", Jdk8Compat.listOf(1, 2, 1), "b", Jdk8Compat.listOf(7));
+        OnlineGenerateRequest first = OnlineGenerateRequest.borrowed("first", shared,
+                Jdk8Compat.<Map<String, List<?>>>listOf(
+                        Jdk8Compat.<String, List<?>>mapOf("t", Jdk8Compat.listOf(1)),
+                        Jdk8Compat.<String, List<?>>mapOf("t", Jdk8Compat.listOf(2))));
+        OnlineGenerateRequest second = OnlineGenerateRequest.borrowed("second", shared,
+                Jdk8Compat.<Map<String, List<?>>>listOf(
+                        Jdk8Compat.<String, List<?>>mapOf("t", Jdk8Compat.listOf(2)),
+                        Jdk8Compat.<String, List<?>>mapOf("t", Jdk8Compat.listOf(1))));
+        List<Map<String, List<?>>> expectedFirst = engine.generate(first).candidateFeatureValues();
+        List<Map<String, List<?>>> expectedSecond = engine.generate(second).candidateFeatureValues();
+        assertEquals(Jdk8Compat.listOf(1, 1), expectedFirst.get(0).get("picked"));
+        assertEquals(Jdk8Compat.listOf(2), expectedFirst.get(1).get("picked"));
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        try {
+            List<Callable<Void>> calls = new ArrayList<Callable<Void>>();
             for (int i = 0; i < 16; i++) {
                 boolean even = i % 2 == 0;
                 calls.add(() -> {
@@ -83,51 +93,78 @@ public class OnlineBorrowedInputTest {
                     return null;
                 });
             }
-            for (var future : pool.invokeAll(calls)) future.get();
+            for (Future<Void> future : pool.invokeAll(calls)) future.get();
+        } finally {
+            pool.shutdown();
+            try {
+                if (!pool.awaitTermination(30, TimeUnit.SECONDS)) {
+                    pool.shutdownNow();
+                }
+            } catch (InterruptedException e) {
+                pool.shutdownNow();
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
     @Test
     public void borrowedBigintSequencesConvertExactlyAndRejectFractions() {
-        var engine = engine(OfflineBorrowedInputTest.CONFIG.replace("\"type\":\"INT\"", "\"type\":\"BIGINT\""));
-        for (List<?> sequence : List.of(List.of(1L, 2L, 1L), List.of(1L, 2, 1.0))) {
-            var request = OnlineGenerateRequest.borrowed("bigint",
-                    Map.of("x", sequence, "b", List.of(7)), List.of(Map.of("t", List.of(1))));
-            assertEquals(List.of(1L, 1L), engine.generate(request).candidateFeatureValues().getFirst().get("picked"));
+        FeatureDagEngine engine = engine(OfflineBorrowedInputTest.CONFIG.replace("\"type\":\"INT\"", "\"type\":\"BIGINT\""));
+        for (List<?> sequence : Jdk8Compat.<List<?>>listOf(
+                Jdk8Compat.listOf(1L, 2L, 1L),
+                Jdk8Compat.<Object>listOf(1L, 2, 1.0))) {
+            OnlineGenerateRequest request = OnlineGenerateRequest.borrowed("bigint",
+                    Jdk8Compat.<String, List<?>>mapOf("x", sequence, "b", Jdk8Compat.listOf(7)),
+                    Jdk8Compat.<Map<String, List<?>>>listOf(
+                            Jdk8Compat.<String, List<?>>mapOf("t", Jdk8Compat.listOf(1))));
+            assertEquals(Jdk8Compat.listOf(1L, 1L),
+                    Jdk8Compat.first(engine.generate(request).candidateFeatureValues()).get("picked"));
         }
-        var invalid = OnlineGenerateRequest.borrowed("invalid",
-                Map.of("x", List.of(1L, 2.5), "b", List.of(7)), List.of(Map.of("t", List.of(1))));
+        OnlineGenerateRequest invalid = OnlineGenerateRequest.borrowed("invalid",
+                Jdk8Compat.<String, List<?>>mapOf("x", Jdk8Compat.<Object>listOf(1L, 2.5), "b", Jdk8Compat.listOf(7)),
+                Jdk8Compat.<Map<String, List<?>>>listOf(
+                        Jdk8Compat.<String, List<?>>mapOf("t", Jdk8Compat.listOf(1))));
         assertThrows(FeatureGenerationException.class, () -> engine.generate(invalid));
     }
 
     @Test
     public void borrowedBoundaryStillValidatesNulls() {
-        Map<String, List<?>> bad = new LinkedHashMap<>();
+        Map<String, List<?>> bad = new LinkedHashMap<String, List<?>>();
         bad.put("x", null);
-        assertThrows(NullPointerException.class, () -> OnlineGenerateRequest.borrowed("id", bad, List.of()));
-        assertThrows(NullPointerException.class, () -> OnlineGenerateRequest.borrowed("id", Map.of(), List.of(bad)));
-        assertThrows(NullPointerException.class, () -> OnlineGenerateRequest.borrowed("id", Map.of(), null));
-        assertThrows(IllegalArgumentException.class, () -> OnlineGenerateRequest.borrowed(" ", Map.of(), List.of()));
+        assertThrows(NullPointerException.class,
+                () -> OnlineGenerateRequest.borrowed("id", bad, Jdk8Compat.<Map<String, List<?>>>listOf()));
+        assertThrows(NullPointerException.class,
+                () -> OnlineGenerateRequest.borrowed("id", Jdk8Compat.<String, List<?>>mapOf(),
+                        Jdk8Compat.<Map<String, List<?>>>listOf(bad)));
+        assertThrows(NullPointerException.class,
+                () -> OnlineGenerateRequest.borrowed("id", Jdk8Compat.<String, List<?>>mapOf(), null));
+        assertThrows(IllegalArgumentException.class,
+                () -> OnlineGenerateRequest.borrowed(" ", Jdk8Compat.<String, List<?>>mapOf(),
+                        Jdk8Compat.<Map<String, List<?>>>listOf()));
     }
 
     @Test
     public void readOnlyDecoderAvoidsCopyAndProtectsRuntimeView() {
-        var shared = FeatureDefinition.builder().name("shared").role(FeatureRole.RAW)
+        FeatureDefinition shared = FeatureDefinition.builder().name("shared").role(FeatureRole.RAW)
                 .dataType(DataType.INT).addEntityScope(EntityScope.USER).sourceBinding("shared")
                 .declaredValueShape(ValueShape.SEQUENCE).build();
-        var item = FeatureDefinition.builder().name("item").role(FeatureRole.RAW)
+        FeatureDefinition item = FeatureDefinition.builder().name("item").role(FeatureRole.RAW)
                 .dataType(DataType.INT).addEntityScope(EntityScope.ITEM).sourceBinding("item")
                 .declaredValueShape(ValueShape.SEQUENCE).build();
-        var decoder = FeatureInputDecoder.from(new LogicalDagBuilder(new ExpressionParser(), OperatorRegistry.standard())
-                .build(List.of(shared, item), Set.of("shared", "item")));
-        List<Integer> input = new ArrayList<>(List.of(1, 2));
-        List<?> sharedView = (List<?>) decoder.decodeOnlineSharedReadOnly(Map.of("shared", input)).get("shared");
-        List<?> itemView = (List<?>) decoder.decodeOnlineCandidatesReadOnly(List.of(Map.of("item", input))).getFirst().get("item");
+        FeatureInputDecoder decoder = FeatureInputDecoder.from(
+                new LogicalDagBuilder(new ExpressionParser(), OperatorRegistry.standard())
+                        .build(Jdk8Compat.listOf(shared, item), Jdk8Compat.setOf("shared", "item")));
+        List<Integer> input = new ArrayList<Integer>(Jdk8Compat.listOf(1, 2));
+        List<?> sharedView = (List<?>) decoder.decodeOnlineSharedReadOnly(
+                Jdk8Compat.<String, List<?>>mapOf("shared", input)).get("shared");
+        List<?> itemView = (List<?>) Jdk8Compat.first(decoder.decodeOnlineCandidatesReadOnly(
+                Jdk8Compat.<Map<String, List<?>>>listOf(
+                        Jdk8Compat.<String, List<?>>mapOf("item", input)))).get("item");
         assertThrows(UnsupportedOperationException.class, sharedView::clear);
         assertThrows(UnsupportedOperationException.class, itemView::clear);
         // 仅在解码器单测中改变底层列表，验证为视图；实际 generate 执行期间禁止修改。
         input.set(0, 9);
-        assertEquals(9, sharedView.getFirst());
-        assertEquals(9, itemView.getFirst());
+        assertEquals(9, Jdk8Compat.first(sharedView));
+        assertEquals(9, Jdk8Compat.first(itemView));
     }
 }

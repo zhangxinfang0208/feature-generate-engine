@@ -7,6 +7,7 @@ import com.example.featuredag.definition.FeatureRole;
 import com.example.featuredag.definition.OutputPolicy;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.expression.ExpressionParser;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.logical.DagBuildException;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.LogicalDagBuilder;
@@ -23,7 +24,6 @@ import org.junit.Test;
 
 import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
@@ -58,49 +58,50 @@ public final class ArithmeticOperatorsTest {
     public void arithmeticInference() {
         OperatorRegistry registry = OperatorRegistry.standard();
         TestInput intInput = new TestInput(
-                DataType.INT, Set.of(EntityScope.USER), ValueShape.SCALAR);
+                DataType.INT, Jdk8Compat.setOf(EntityScope.USER), ValueShape.SCALAR);
         TestInput bigintInput = new TestInput(
-                DataType.BIGINT, Set.of(EntityScope.USER), ValueShape.SCALAR);
+                DataType.BIGINT, Jdk8Compat.setOf(EntityScope.USER), ValueShape.SCALAR);
         TestInput doubleInput = new TestInput(
-                DataType.DOUBLE, Set.of(EntityScope.ITEM), ValueShape.SCALAR);
+                DataType.DOUBLE, Jdk8Compat.setOf(EntityScope.ITEM), ValueShape.SCALAR);
 
         // add/sub/mul：按 DOUBLE > BIGINT > INT 提升；实体域取输入并集。
         for (String name : new String[] {"add", "sub", "mul"}) {
             assertEquals(
                     DataType.INT,
-                    registry.infer(name, List.of(intInput, intInput)).outputType());
+                    registry.infer(name, Jdk8Compat.listOf(intInput, intInput)).outputType());
             assertEquals(
                     DataType.BIGINT,
-                    registry.infer(name, List.of(intInput, bigintInput)).outputType());
-            OperatorInference promoted = registry.infer(name, List.of(intInput, doubleInput));
+                    registry.infer(name, Jdk8Compat.listOf(intInput, bigintInput)).outputType());
+            OperatorInference promoted = registry.infer(
+                    name, Jdk8Compat.listOf(intInput, doubleInput));
             assertEquals(DataType.DOUBLE, promoted.outputType());
             assertEquals(ValueShape.SCALAR, promoted.valueShape());
-            assertEquals(Set.of(EntityScope.USER, EntityScope.ITEM), promoted.entityScopes());
+            assertEquals(Jdk8Compat.setOf(EntityScope.USER, EntityScope.ITEM), promoted.entityScopes());
         }
 
         // div：整型相除的截断商会吞掉比率信息，固定推断 DOUBLE。
         assertEquals(
                 DataType.DOUBLE,
-                registry.infer("div", List.of(intInput, intInput)).outputType());
+                registry.infer("div", Jdk8Compat.listOf(intInput, intInput)).outputType());
         assertEquals(
                 DataType.DOUBLE,
-                registry.infer("div", List.of(doubleInput, intInput)).outputType());
+                registry.infer("div", Jdk8Compat.listOf(doubleInput, intInput)).outputType());
 
         // 参数个数在注册表层校验：二元算子至少两个参数。
         assertThrows(
                 IllegalArgumentException.class,
-                () -> registry.infer("add", List.of(intInput)));
+                () -> registry.infer("add", Jdk8Compat.listOf(intInput)));
         assertThrows(
                 IllegalArgumentException.class,
-                () -> registry.evaluate("div", List.of(1)));
+                () -> registry.evaluate("div", Jdk8Compat.<Object>listOf(1)));
 
         // 事件序列不做隐式数值投影：构图期即拒绝（C6）。
         TestInput eventSequence = new TestInput(
-                DataType.EVENT_SEQUENCE, Set.of(EntityScope.USER), ValueShape.SEQUENCE);
+                DataType.EVENT_SEQUENCE, Jdk8Compat.setOf(EntityScope.USER), ValueShape.SEQUENCE);
         for (String name : new String[] {"add", "sub", "mul", "div"}) {
             IllegalArgumentException rejected = assertThrows(
                     IllegalArgumentException.class,
-                    () -> registry.infer(name, List.of(eventSequence, intInput)));
+                    () -> registry.infer(name, Jdk8Compat.listOf(eventSequence, intInput)));
             assertTrue(name + ": " + rejected.getMessage(),
                     rejected.getMessage().contains("event sequences"));
         }
@@ -110,43 +111,43 @@ public final class ArithmeticOperatorsTest {
     public void addSubMulEvaluation() {
         OperatorRegistry registry = OperatorRegistry.standard();
         // 整型载体统一产出 Long：结果由算子新建而非透传输入，宽载体避免 int 边界过早失败。
-        assertEquals(Long.valueOf(5L), registry.evaluate("add", List.of(2, 3)));
-        assertEquals(Long.valueOf(5L), registry.evaluate("add", List.of(2, 3L)));
-        assertEquals(Long.valueOf(-3L), registry.evaluate("sub", List.of(2, 5)));
-        assertEquals(Long.valueOf(12L), registry.evaluate("mul", List.of(3, 4)));
+        assertEquals(Long.valueOf(5L), registry.evaluate("add", Jdk8Compat.<Object>listOf(2, 3)));
+        assertEquals(Long.valueOf(5L), registry.evaluate("add", Jdk8Compat.<Object>listOf(2, 3L)));
+        assertEquals(Long.valueOf(-3L), registry.evaluate("sub", Jdk8Compat.<Object>listOf(2, 5)));
+        assertEquals(Long.valueOf(12L), registry.evaluate("mul", Jdk8Compat.<Object>listOf(3, 4)));
 
         // 任一浮点载体产出 Double；精确十进制消除 0.1 + 0.2 的二进制尾差。
-        assertEquals(Double.valueOf(2.5), registry.evaluate("add", List.of(2, 0.5)));
-        assertEquals(Double.valueOf(0.3), registry.evaluate("add", List.of(0.1, 0.2)));
-        assertEquals(Double.valueOf(2.5), registry.evaluate("sub", List.of(5, 2.5)));
-        assertEquals(Double.valueOf(10.0), registry.evaluate("mul", List.of(2.5, 4)));
-        assertEquals(Double.valueOf(-7.0), registry.evaluate("mul", List.of(-2, 3.5)));
+        assertEquals(Double.valueOf(2.5), registry.evaluate("add", Jdk8Compat.<Object>listOf(2, 0.5)));
+        assertEquals(Double.valueOf(0.3), registry.evaluate("add", Jdk8Compat.<Object>listOf(0.1, 0.2)));
+        assertEquals(Double.valueOf(2.5), registry.evaluate("sub", Jdk8Compat.<Object>listOf(5, 2.5)));
+        assertEquals(Double.valueOf(10.0), registry.evaluate("mul", Jdk8Compat.<Object>listOf(2.5, 4)));
+        assertEquals(Double.valueOf(-7.0), registry.evaluate("mul", Jdk8Compat.<Object>listOf(-2, 3.5)));
 
         // 精确十进制在 2^53 之上仍能区分大小：整数乘法不丢最低有效位。
         assertEquals(
                 Long.valueOf(9007199254740993L),
-                registry.evaluate("mul", List.of(9007199254740993L, 1L)));
+                registry.evaluate("mul", Jdk8Compat.<Object>listOf(9007199254740993L, 1L)));
     }
 
     @Test
     public void divisionEvaluationWithZeroProtection() {
         OperatorRegistry registry = OperatorRegistry.standard();
         // 整型相除不做截断商：10/4 = 2.5 而非 2。
-        assertEquals(Double.valueOf(2.5), registry.evaluate("div", List.of(10, 4)));
-        assertEquals(Double.valueOf(-2.5), registry.evaluate("div", List.of(-10, 4)));
-        assertEquals(Double.valueOf(1.0 / 3.0), registry.evaluate("div", List.of(1, 3)));
+        assertEquals(Double.valueOf(2.5), registry.evaluate("div", Jdk8Compat.<Object>listOf(10, 4)));
+        assertEquals(Double.valueOf(-2.5), registry.evaluate("div", Jdk8Compat.<Object>listOf(-10, 4)));
+        assertEquals(Double.valueOf(1.0 / 3.0), registry.evaluate("div", Jdk8Compat.<Object>listOf(1, 3)));
 
         // 防除 0：分母为 0（含 0、0.0、-0.0、Long 0）一律返回 0.0，比率语义「无分母流量即比率为 0」。
-        assertEquals(Double.valueOf(0.0), registry.evaluate("div", List.of(5, 0)));
-        assertEquals(Double.valueOf(0.0), registry.evaluate("div", List.of(5, 0.0)));
-        assertEquals(Double.valueOf(0.0), registry.evaluate("div", List.of(5, -0.0)));
-        assertEquals(Double.valueOf(0.0), registry.evaluate("div", List.of(0, 0)));
-        assertEquals(Double.valueOf(0.0), registry.evaluate("div", List.of(-7, 0L)));
+        assertEquals(Double.valueOf(0.0), registry.evaluate("div", Jdk8Compat.<Object>listOf(5, 0)));
+        assertEquals(Double.valueOf(0.0), registry.evaluate("div", Jdk8Compat.<Object>listOf(5, 0.0)));
+        assertEquals(Double.valueOf(0.0), registry.evaluate("div", Jdk8Compat.<Object>listOf(5, -0.0)));
+        assertEquals(Double.valueOf(0.0), registry.evaluate("div", Jdk8Compat.<Object>listOf(0, 0)));
+        assertEquals(Double.valueOf(0.0), registry.evaluate("div", Jdk8Compat.<Object>listOf(-7, 0L)));
 
         // 商超出 double 表示范围视为溢出，而非返回 ±Infinity。
         IllegalArgumentException quotientOverflow = assertThrows(
                 IllegalArgumentException.class,
-                () -> registry.evaluate("div", List.of(1e300, 1e-300)));
+                () -> registry.evaluate("div", Jdk8Compat.<Object>listOf(1e300, 1e-300)));
         assertTrue(quotientOverflow.getMessage().contains("overflow"));
     }
 
@@ -156,11 +157,11 @@ public final class ArithmeticOperatorsTest {
         // 整型路径溢出直接失败不回绕（与 to_bigint 失败语义一致）。
         IllegalArgumentException sumOverflow = assertThrows(
                 IllegalArgumentException.class,
-                () -> registry.evaluate("add", List.of(Long.MAX_VALUE, 1L)));
+                () -> registry.evaluate("add", Jdk8Compat.<Object>listOf(Long.MAX_VALUE, 1L)));
         assertTrue(sumOverflow.getMessage().contains("overflow"));
         IllegalArgumentException productOverflow = assertThrows(
                 IllegalArgumentException.class,
-                () -> registry.evaluate("mul", List.of(1e300, 1e300)));
+                () -> registry.evaluate("mul", Jdk8Compat.<Object>listOf(1e300, 1e300)));
         assertTrue(productOverflow.getMessage().contains("overflow"));
 
         // 字符串不做隐式数值转换；null 与非有限值在求值期拒绝。
@@ -181,9 +182,9 @@ public final class ArithmeticOperatorsTest {
         OperatorRegistry registry = OperatorRegistry.standard();
         BatchOperatorCall addCall = new BatchOperatorCall(
                 new FixedBatchLayout(BatchDomain.OFFLINE_ROW, 3),
-                List.of(
-                        new ListBatchColumn(List.of(2, 10, 7)),
-                        new ListBatchColumn(List.of(3, 4, 2.5))));
+                Jdk8Compat.<BatchColumn>listOf(
+                        new ListBatchColumn(Jdk8Compat.<Object>listOf(2, 10, 7)),
+                        new ListBatchColumn(Jdk8Compat.<Object>listOf(3, 4, 2.5))));
         BatchOperatorResult addResult =
                 registry.evaluateBatch("add", addCall, BatchKernelKind.SCALAR_ADAPTER);
         assertEquals(3, addResult.values().size());
@@ -194,9 +195,9 @@ public final class ArithmeticOperatorsTest {
         // 防除 0 在批路径逐行生效，行数与行序保持。
         BatchOperatorCall divCall = new BatchOperatorCall(
                 new FixedBatchLayout(BatchDomain.OFFLINE_ROW, 3),
-                List.of(
-                        new ListBatchColumn(List.of(10, 1, 5)),
-                        new ListBatchColumn(List.of(4, 0, 2))));
+                Jdk8Compat.<BatchColumn>listOf(
+                        new ListBatchColumn(Jdk8Compat.<Object>listOf(10, 1, 5)),
+                        new ListBatchColumn(Jdk8Compat.<Object>listOf(4, 0, 2))));
         BatchOperatorResult divResult =
                 registry.evaluateBatch("div", divCall, BatchKernelKind.SCALAR_ADAPTER);
         assertEquals(Double.valueOf(2.5), divResult.values().valueAt(0));
@@ -214,8 +215,8 @@ public final class ArithmeticOperatorsTest {
         // 批失败携带紧凑行号，供运行时映射回原请求/候选位置。
         BatchOperatorCall badCall = new BatchOperatorCall(
                 new FixedBatchLayout(BatchDomain.OFFLINE_ROW, 2),
-                List.of(
-                        new ListBatchColumn(List.of(1, 5)),
+                Jdk8Compat.<BatchColumn>listOf(
+                        new ListBatchColumn(Jdk8Compat.<Object>listOf(1, 5)),
                         new ListBatchColumn(Arrays.<Object>asList("not-a-number", 2))));
         BatchOperatorEvaluationException failure = assertThrows(
                 BatchOperatorEvaluationException.class,
@@ -228,7 +229,7 @@ public final class ArithmeticOperatorsTest {
         // case1 同类目 ctr/cvr：创意/应用/媒体三个维度。上游按 365D 窗口收口并把事件序列
         // 投影为维度值序列；ctr/cvr 统一采用 div 内建防除 0 的推荐写法，不再手工 +epsilon。
         OperatorRegistry registry = OperatorRegistry.standard();
-        List<FeatureDefinition> definitions = List.of(
+        List<FeatureDefinition> definitions = Jdk8Compat.<FeatureDefinition>listOf(
                 categorySequence("creative_industry_impressions"),
                 categorySequence("creative_industry_clicks"),
                 categorySequence("creative_industry_conversions"),
@@ -250,7 +251,7 @@ public final class ArithmeticOperatorsTest {
                 cvrFeature("media_cvr", "media_conversions", "media_clicks", "抖音"));
 
         LogicalDag dag = new LogicalDagBuilder(new ExpressionParser(), registry)
-                .build(definitions, Set.of(
+                .build(definitions, Jdk8Compat.setOf(
                         "creative_industry_ctr", "creative_industry_cvr",
                         "app_category_ctr", "app_category_cvr",
                         "media_ctr", "media_cvr"));
@@ -279,17 +280,17 @@ public final class ArithmeticOperatorsTest {
                 plan,
                 ExecutionContext.offlineRow(
                         "ctr-cvr-case",
-                        Map.of(
+                        Jdk8Compat.<String, Object>mapOf(
                                 "creative_industry_impressions",
-                                List.of("美妆", "美妆", "3C", "美妆", "美妆"),
-                                "creative_industry_clicks", List.of("美妆", "美妆", "3C"),
-                                "creative_industry_conversions", List.of("美妆"),
-                                "app_category_impressions", List.of("电商", "电商", "游戏", "电商"),
-                                "app_category_clicks", List.of("电商", "游戏"),
-                                "app_category_conversions", List.of("电商"),
-                                "media_impressions", List.of(),
-                                "media_clicks", List.of(),
-                                "media_conversions", List.of("抖音"))));
+                                Jdk8Compat.listOf("美妆", "美妆", "3C", "美妆", "美妆"),
+                                "creative_industry_clicks", Jdk8Compat.listOf("美妆", "美妆", "3C"),
+                                "creative_industry_conversions", Jdk8Compat.listOf("美妆"),
+                                "app_category_impressions", Jdk8Compat.listOf("电商", "电商", "游戏", "电商"),
+                                "app_category_clicks", Jdk8Compat.listOf("电商", "游戏"),
+                                "app_category_conversions", Jdk8Compat.listOf("电商"),
+                                "media_impressions", Jdk8Compat.<String>listOf(),
+                                "media_clicks", Jdk8Compat.<String>listOf(),
+                                "media_conversions", Jdk8Compat.listOf("抖音"))));
         assertEquals(Long.valueOf(500L), result.feature("creative_industry_ctr").raw());
         assertEquals(Long.valueOf(500L), result.feature("creative_industry_cvr").raw());
         assertEquals(Long.valueOf(333L), result.feature("app_category_ctr").raw());
@@ -301,7 +302,7 @@ public final class ArithmeticOperatorsTest {
     @Test
     public void divTypeDeclarationMismatchRejectedByC6() {
         // div 固定推断 DOUBLE：声明 INT 时构图期失败（INT→DOUBLE 的放宽只对声明方向生效）。
-        List<FeatureDefinition> mismatched = List.of(
+        List<FeatureDefinition> mismatched = Jdk8Compat.listOf(
                 FeatureDefinition.raw("clicks", DataType.INT, EntityScope.USER, 1),
                 FeatureDefinition.raw("impressions", DataType.INT, EntityScope.USER, 1),
                 FeatureDefinition.derived(
@@ -310,7 +311,7 @@ public final class ArithmeticOperatorsTest {
                 DagBuildException.class,
                 () -> new LogicalDagBuilder(
                         new ExpressionParser(), OperatorRegistry.standard())
-                        .build(mismatched, Set.of("bad_ratio")));
+                        .build(mismatched, Jdk8Compat.setOf("bad_ratio")));
     }
 
     /** 同类目 ctr/cvr 的输入：USER 域 STRING 维度值序列（365D 窗口与事件投影由上游完成）。 */
@@ -359,19 +360,60 @@ public final class ArithmeticOperatorsTest {
     }
 
     /** 算子推断所需的最小输入元数据：类型、实体域和值形状。 */
-    private record TestInput(
-            DataType outputType,
-            Set<EntityScope> entityScopes,
-            ValueShape valueShape) implements OperatorInputMetadata {
+    private static final class TestInput implements OperatorInputMetadata {
+        private final DataType outputType;
+        private final Set<EntityScope> entityScopes;
+        private final ValueShape valueShape;
+
+        private TestInput(
+                DataType outputType,
+                Set<EntityScope> entityScopes,
+                ValueShape valueShape) {
+            this.outputType = outputType;
+            this.entityScopes = entityScopes;
+            this.valueShape = valueShape;
+        }
+
+        @Override
+        public DataType outputType() {
+            return outputType;
+        }
+
+        @Override
+        public Set<EntityScope> entityScopes() {
+            return entityScopes;
+        }
+
+        @Override
+        public ValueShape valueShape() {
+            return valueShape;
+        }
+
         @Override
         public String sourceFeatureName() {
             return "test-source";
         }
     }
 
-    private record FixedBatchLayout(
-            BatchDomain domain,
-            int rowCount) implements BatchLayout {
+    private static final class FixedBatchLayout implements BatchLayout {
+        private final BatchDomain domain;
+        private final int rowCount;
+
+        private FixedBatchLayout(BatchDomain domain, int rowCount) {
+            this.domain = domain;
+            this.rowCount = rowCount;
+        }
+
+        @Override
+        public BatchDomain domain() {
+            return domain;
+        }
+
+        @Override
+        public int rowCount() {
+            return rowCount;
+        }
+
         @Override
         public int groupIndexAt(int rowIndex) {
             return domain == BatchDomain.ONLINE_CANDIDATE ? rowIndex / 2 : -1;

@@ -6,6 +6,7 @@ import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.api.FeatureDagEngine;
 import com.example.featuredag.api.InitOptions;
 import com.example.featuredag.api.OfflineGenerateRequest;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.physical.ExecutionEnvironment;
 import org.junit.Test;
 
@@ -28,47 +29,49 @@ public final class FirstElementOperatorTest {
         assertTrue(operator.supportsSequenceView());
         assertEquals(BatchKernelKind.SCALAR_ADAPTER, registry.batchKernelKind("first_element"));
         assertThrows(IllegalArgumentException.class,
-                () -> registry.evaluate("first_element", List.of()));
+                () -> registry.evaluate("first_element", Jdk8Compat.<Object>listOf()));
         assertThrows(IllegalArgumentException.class,
-                () -> registry.evaluate("first_element", List.of(List.of(1), List.of(2))));
+                () -> registry.evaluate("first_element", Jdk8Compat.<Object>listOf(
+                        Jdk8Compat.listOf(1), Jdk8Compat.listOf(2))));
     }
 
     @Test
     public void returnsFirstElementWithoutChangingItsCarrierOrInput() {
-        for (Object first : List.of("A", 7, 1791281209L, 1.5, true)) {
-            List<Object> sequence = Arrays.asList(first, "unused");
+        for (Object first : Jdk8Compat.<Object>listOf("A", 7, 1791281209L, 1.5, true)) {
+            List<Object> sequence = Arrays.<Object>asList(first, "unused");
             assertSame(first, evaluate(sequence));
-            assertEquals(Arrays.asList(first, "unused"), sequence);
+            assertEquals(Arrays.<Object>asList(first, "unused"), sequence);
         }
-        assertNull(evaluate(Arrays.asList(null, "B")));
+        assertNull(evaluate(Arrays.<Object>asList(null, "B")));
     }
 
     @Test
     public void infersScalarWithOriginalElementTypeAndScope() {
-        for (DataType type : List.of(DataType.STRING, DataType.INT, DataType.BIGINT,
+        for (DataType type : Jdk8Compat.listOf(DataType.STRING, DataType.INT, DataType.BIGINT,
                 DataType.DOUBLE, DataType.BOOLEAN)) {
             OperatorInference result = registry.infer("first_element",
-                    List.of(new Input(type, ValueShape.SEQUENCE)));
+                    Jdk8Compat.listOf(new Input(type, ValueShape.SEQUENCE)));
             assertEquals(type, result.outputType());
             assertEquals(ValueShape.SCALAR, result.valueShape());
-            assertEquals(Set.of(EntityScope.USER), result.entityScopes());
+            assertEquals(Jdk8Compat.setOf(EntityScope.USER), result.entityScopes());
         }
-        for (Input invalid : List.of(new Input(DataType.STRING, ValueShape.SCALAR),
+        for (Input invalid : Jdk8Compat.listOf(new Input(DataType.STRING, ValueShape.SCALAR),
                 new Input(DataType.INT, ValueShape.CANDIDATE_VECTOR),
                 new Input(DataType.EVENT_SEQUENCE, ValueShape.SEQUENCE))) {
             assertThrows(IllegalArgumentException.class,
-                    () -> registry.infer("first_element", List.of(invalid)));
+                    () -> registry.infer("first_element", Jdk8Compat.listOf(invalid)));
         }
     }
 
     @Test
     public void rejectsEmptyNullAndNonSequenceValues() {
-        for (Object invalid : Arrays.asList(List.of(), null, "A", 3,
-                List.of(Map.of("key", "value")), List.of(List.of(1)))) {
+        for (Object invalid : Arrays.<Object>asList(Jdk8Compat.listOf(), null, "A", 3,
+                Jdk8Compat.listOf(Jdk8Compat.<String, Object>mapOf("key", "value")),
+                Jdk8Compat.listOf(Jdk8Compat.listOf(1)))) {
             assertThrows(IllegalArgumentException.class, () -> evaluate(invalid));
         }
         assertEquals(DataType.UNKNOWN, registry.infer("first_element",
-                List.of(new Input(DataType.OBJECT, ValueShape.SEQUENCE))).outputType());
+                Jdk8Compat.listOf(new Input(DataType.OBJECT, ValueShape.SEQUENCE))).outputType());
     }
 
     @Test
@@ -91,48 +94,66 @@ public final class FirstElementOperatorTest {
             public int indexInGroupAt(int row) { return row; }
         };
         BatchOperatorResult result = registry.evaluateBatch("first_element", new BatchOperatorCall(
-                layout, List.of(new ListBatchColumn(List.of(view, List.of("B", "C"), List.of("D"))))));
+                layout, Jdk8Compat.<BatchColumn>listOf(new ListBatchColumn(
+                        Jdk8Compat.<Object>listOf(
+                                view, Jdk8Compat.listOf("B", "C"), Jdk8Compat.listOf("D"))))));
         assertEquals(3, result.values().size());
         assertEquals("selected-first", result.values().valueAt(0));
         assertEquals("B", result.values().valueAt(1));
         assertEquals("D", result.values().valueAt(2));
         BatchOperatorEvaluationException failure = assertThrows(BatchOperatorEvaluationException.class,
                 () -> registry.evaluateBatch("first_element", new BatchOperatorCall(layout,
-                        List.of(new ListBatchColumn(List.of(List.of("A"), List.of(), List.of("C")))))));
+                        Jdk8Compat.<BatchColumn>listOf(new ListBatchColumn(
+                                Jdk8Compat.<Object>listOf(
+                                        Jdk8Compat.listOf("A"),
+                                        Jdk8Compat.listOf(),
+                                        Jdk8Compat.listOf("C")))))));
         assertEquals(1, failure.rowIndex());
     }
 
     @Test
     public void executesLiteralNamedSequenceAndNestedSelectionThroughPublicApi() {
-        String config = """
-                {"feature_set_name":"first-element","version":"1","features":[
-                  {"name":"auid_hwdsp_clk_ts_seq_time_365d","type":"BIGINT","definition_type":"BASE",
-                   "entity_scopes":["USER"],"value_shape":"SEQUENCE"},
-                  {"name":"first_ts","type":"BIGINT","definition_type":"DERIVED",
-                   "expression":"first_element(auid_hwdsp_clk_ts_seq_time_365d)","dft":-1},
-                  {"name":"first_string","type":"STRING","definition_type":"DERIVED",
-                   "expression":"first_element(['A', 'B'])"},
-                  {"name":"selected_ts","type":"BIGINT","definition_type":"DERIVED",
-                   "expression":"first_element(slice_by_indices(auid_hwdsp_clk_ts_seq_time_365d, [1, 0]))","dft":-1}
-                ]}
-                """;
+        String config = "{\"feature_set_name\":\"first-element\",\"version\":\"1\",\"features\":[\n"
+                + "  {\"name\":\"auid_hwdsp_clk_ts_seq_time_365d\",\"type\":\"BIGINT\",\"definition_type\":\"BASE\",\n"
+                + "   \"entity_scopes\":[\"USER\"],\"value_shape\":\"SEQUENCE\"},\n"
+                + "  {\"name\":\"first_ts\",\"type\":\"BIGINT\",\"definition_type\":\"DERIVED\",\n"
+                + "   \"expression\":\"first_element(auid_hwdsp_clk_ts_seq_time_365d)\",\"dft\":-1},\n"
+                + "  {\"name\":\"first_string\",\"type\":\"STRING\",\"definition_type\":\"DERIVED\",\n"
+                + "   \"expression\":\"first_element(['A', 'B'])\"},\n"
+                + "  {\"name\":\"selected_ts\",\"type\":\"BIGINT\",\"definition_type\":\"DERIVED\",\n"
+                + "   \"expression\":\"first_element(slice_by_indices(auid_hwdsp_clk_ts_seq_time_365d, [1, 0]))\",\"dft\":-1}\n"
+                + "]}\n";
         FeatureDagEngine engine = FeatureDagEngine.init(config,
                 InitOptions.builder().environment(ExecutionEnvironment.OFFLINE).build());
         Map<String, List<?>> values = engine.generate(new OfflineGenerateRequest("row",
-                Map.of("auid_hwdsp_clk_ts_seq_time_365d", List.of(1791281209L, 1791281000L)))).featureValues();
-        assertEquals(List.of("A"), values.get("first_string"));
-        assertEquals(List.of(1791281209L), values.get("first_ts"));
-        assertEquals(List.of(1791281000L), values.get("selected_ts"));
-        assertEquals(List.of(-1L), engine.generate(new OfflineGenerateRequest("empty",
-                Map.of("auid_hwdsp_clk_ts_seq_time_365d", List.of()))).featureValues().get("first_ts"));
+                Jdk8Compat.<String, List<?>>mapOf(
+                        "auid_hwdsp_clk_ts_seq_time_365d",
+                        Jdk8Compat.listOf(1791281209L, 1791281000L)))).featureValues();
+        assertEquals(Jdk8Compat.listOf("A"), values.get("first_string"));
+        assertEquals(Jdk8Compat.listOf(1791281209L), values.get("first_ts"));
+        assertEquals(Jdk8Compat.listOf(1791281000L), values.get("selected_ts"));
+        assertEquals(Jdk8Compat.listOf(-1L), engine.generate(new OfflineGenerateRequest("empty",
+                Jdk8Compat.<String, List<?>>mapOf(
+                        "auid_hwdsp_clk_ts_seq_time_365d", Jdk8Compat.<Object>listOf())))
+                .featureValues().get("first_ts"));
     }
 
     private Object evaluate(Object sequence) {
         return registry.evaluate("first_element", Collections.singletonList(sequence));
     }
 
-    private record Input(DataType outputType, ValueShape valueShape) implements OperatorInputMetadata {
-        public Set<EntityScope> entityScopes() { return Set.of(EntityScope.USER); }
-        public String sourceFeatureName() { return null; }
+    private static final class Input implements OperatorInputMetadata {
+        private final DataType outputType;
+        private final ValueShape valueShape;
+
+        private Input(DataType outputType, ValueShape valueShape) {
+            this.outputType = outputType;
+            this.valueShape = valueShape;
+        }
+
+        @Override public DataType outputType() { return outputType; }
+        @Override public ValueShape valueShape() { return valueShape; }
+        @Override public Set<EntityScope> entityScopes() { return Jdk8Compat.setOf(EntityScope.USER); }
+        @Override public String sourceFeatureName() { return null; }
     }
 }

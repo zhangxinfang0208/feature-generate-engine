@@ -14,6 +14,7 @@ import com.example.featuredag.config.MappedFeatureSet;
 import com.example.featuredag.expression.AstCall;
 import com.example.featuredag.expression.AstNode;
 import com.example.featuredag.expression.ExpressionParser;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.LogicalDagBuilder;
 import com.example.featuredag.logical.LogicalNode;
@@ -244,7 +245,7 @@ public final class HwdspClick365dAllOperatorsTest {
     }
 
     private static Map<String, List<?>> sampleRow() {
-        String[] lines = resource(SAMPLE_RESOURCE).strip().split("\\R");
+        String[] lines = Jdk8Compat.strip(resource(SAMPLE_RESOURCE)).split("\\R");
         if (lines.length != 2) {
             throw new AssertionError("Expected one TSV header and one data row");
         }
@@ -334,7 +335,7 @@ public final class HwdspClick365dAllOperatorsTest {
             throw new AssertionError("Missing test resource: " + name);
         }
         try (InputStream input = stream) {
-            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+            return new String(Jdk8Compat.readAllBytes(input), StandardCharsets.UTF_8);
         } catch (IOException error) {
             throw new AssertionError("Failed to read test resource: " + name, error);
         }

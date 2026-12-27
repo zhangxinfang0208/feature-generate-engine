@@ -1,6 +1,6 @@
 package com.example.featuredag.runtime;
 
-public sealed interface SequenceSelection permits RangeSelection, IndexSelection, BitmapSelection {
+public interface SequenceSelection {
     int size();
     int baseIndexAt(int logicalIndex);
 }

@@ -5,6 +5,7 @@ import com.example.featuredag.definition.EntityScope;
 import com.example.featuredag.definition.FeatureDefinition;
 import com.example.featuredag.definition.OutputPolicy;
 import com.example.featuredag.expression.ExpressionParser;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.logical.DagBuildException;
 import com.example.featuredag.logical.LogicalDagBuilder;
 import org.junit.Test;
@@ -24,7 +25,7 @@ public final class StructuredEventOperatorsRejectionTest {
     @Test
     public void calcDeltaSeqAndZipConcatRejectedAtBuild() {
         OperatorRegistry registry = OperatorRegistry.standard();
-        List<FeatureDefinition> deltaDefinitions = List.of(
+        List<FeatureDefinition> deltaDefinitions = Jdk8Compat.listOf(
                 FeatureDefinition.raw(
                         "events", DataType.EVENT_SEQUENCE, EntityScope.USER, null),
                 FeatureDefinition.derived(
@@ -35,10 +36,10 @@ public final class StructuredEventOperatorsRejectionTest {
         DagBuildException deltaFailure = assertThrows(
                 DagBuildException.class,
                 () -> new LogicalDagBuilder(new ExpressionParser(), registry)
-                        .build(deltaDefinitions, Set.of("delta_bad")));
+                        .build(deltaDefinitions, Jdk8Compat.setOf("delta_bad")));
         assertTrue(deltaFailure.getMessage().contains("calc_delta_seq"));
 
-        List<FeatureDefinition> zipDefinitions = List.of(
+        List<FeatureDefinition> zipDefinitions = Jdk8Compat.listOf(
                 FeatureDefinition.raw(
                         "events", DataType.EVENT_SEQUENCE, EntityScope.USER, null),
                 FeatureDefinition.derived(
@@ -49,7 +50,7 @@ public final class StructuredEventOperatorsRejectionTest {
         DagBuildException zipFailure = assertThrows(
                 DagBuildException.class,
                 () -> new LogicalDagBuilder(new ExpressionParser(), registry)
-                        .build(zipDefinitions, Set.of("zip_bad")));
+                        .build(zipDefinitions, Jdk8Compat.setOf("zip_bad")));
         assertTrue(zipFailure.getMessage().contains("zip_concat"));
     }
 }

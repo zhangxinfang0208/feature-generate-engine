@@ -7,6 +7,7 @@ import com.example.featuredag.definition.FeatureRole;
 import com.example.featuredag.definition.OutputPolicy;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.expression.ExpressionParser;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.LogicalDagBuilder;
 import com.example.featuredag.operator.KeyedSequenceFilterSemantic;
@@ -59,7 +60,7 @@ public class CountAfterKeyedSequenceFilterRuleTest {
         OperatorRegistry registry = new OperatorRegistry()
                 .register(new FakeKeyedFilterOperator())
                 .register(new FakeCardinalityOperator());
-        List<FeatureDefinition> definitions = List.of(
+        List<FeatureDefinition> definitions = Jdk8Compat.listOf(
                 FeatureDefinition.builder()
                         .name("seq")
                         .role(FeatureRole.RAW)
@@ -75,14 +76,14 @@ public class CountAfterKeyedSequenceFilterRuleTest {
                         .dataType(DataType.OBJECT)
                         .expressionContent("myfilter(seq, cand_key)")
                         .declaredValueShape(ValueShape.SEQUENCE)
-                        .defaultValue(Map.of("fallback", true))
+                        .defaultValue(Jdk8Compat.<String, Boolean>mapOf("fallback", Boolean.TRUE))
                         .outputPolicy(OutputPolicy.INTERNAL_ONLY)
                         .build(),
                 FeatureDefinition.derived(
                         "result", DataType.INT, "myagg(filtered)", OutputPolicy.OUTPUT));
 
         LogicalDag dag = new LogicalDagBuilder(new ExpressionParser(), registry)
-                .build(definitions, Set.of("result"));
+                .build(definitions, Jdk8Compat.setOf("result"));
         OptimizedLogicalPlan optimized = new LogicalDagOptimizer(registry).analyze(dag);
         String aggregateNodeId = dag.featureOutput("result").producerNodeId();
 
@@ -107,7 +108,7 @@ public class CountAfterKeyedSequenceFilterRuleTest {
                 .register(new FakeKeyedFilterOperator())
                 .register(new FakeCardinalityOperator());
 
-        List<FeatureDefinition> definitions = List.of(
+        List<FeatureDefinition> definitions = Jdk8Compat.listOf(
                 FeatureDefinition.builder()
                         .name("seq")
                         .role(FeatureRole.RAW)
@@ -121,7 +122,7 @@ public class CountAfterKeyedSequenceFilterRuleTest {
                         "result", DataType.INT, "myagg(myfilter(seq, cand_key))", OutputPolicy.OUTPUT));
 
         LogicalDag dag = new LogicalDagBuilder(new ExpressionParser(), registry)
-                .build(definitions, Set.of("result"));
+                .build(definitions, Jdk8Compat.setOf("result"));
         OptimizedLogicalPlan optimized = new LogicalDagOptimizer(registry).analyze(dag);
         String aggregateNodeId = dag.featureOutput("result").producerNodeId();
 
@@ -140,7 +141,7 @@ public class CountAfterKeyedSequenceFilterRuleTest {
                 .expressionContent("myagg(myfilter(seq, cand_key))")
                 .outputPolicy(OutputPolicy.OUTPUT);
         if (withDefault) result.defaultValue(-1);
-        List<FeatureDefinition> definitions = List.of(
+        List<FeatureDefinition> definitions = Jdk8Compat.listOf(
                 FeatureDefinition.builder()
                         .name("seq")
                         .role(FeatureRole.RAW)
@@ -152,7 +153,7 @@ public class CountAfterKeyedSequenceFilterRuleTest {
                 FeatureDefinition.raw("cand_key", DataType.STRING, EntityScope.ITEM, null),
                 result.build());
         LogicalDag dag = new LogicalDagBuilder(new ExpressionParser(), registry)
-                .build(definitions, Set.of("result"));
+                .build(definitions, Jdk8Compat.setOf("result"));
         OptimizedLogicalPlan optimized = new LogicalDagOptimizer(registry).analyze(dag);
 
         return new PhysicalRewriteRegistry()
@@ -170,7 +171,8 @@ public class CountAfterKeyedSequenceFilterRuleTest {
 
         @Override
         public List<OperatorSemantic> semantics() {
-            return List.of(new KeyedSequenceFilterSemantic(0, 1, SequenceKeyDomains.INDUSTRY));
+            return Jdk8Compat.<OperatorSemantic>listOf(
+                    new KeyedSequenceFilterSemantic(0, 1, SequenceKeyDomains.INDUSTRY));
         }
 
         @Override
@@ -196,7 +198,7 @@ public class CountAfterKeyedSequenceFilterRuleTest {
 
         @Override
         public List<OperatorSemantic> semantics() {
-            return List.of(new SequenceCardinalitySemantic(0));
+            return Jdk8Compat.<OperatorSemantic>listOf(new SequenceCardinalitySemantic(0));
         }
 
         @Override

@@ -1,5 +1,6 @@
 package com.example.featuredag.api;
 
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.OperatorInputMetadata;
 import com.example.featuredag.operator.SequenceList;
@@ -20,115 +21,122 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.Assert.*;
 
 public class OnlineBorrowedSequenceTest {
-    private static final String CONFIG = """
-            {"feature_set_name":"borrow","version":"1","features":[
-              {"name":"s","definition_type":"BASE","type":"STRING","value_shape":"SEQUENCE","entity_scopes":["USER"]},
-              {"name":"n","definition_type":"DERIVED","type":"INT","expression":"get_seq_length(s)"},
-              {"name":"head","definition_type":"DERIVED","type":"STRING",
-               "expression":"first_element(slice_by_indices(s,[2,0,2]))"}
-            ]}
-            """;
-    private static final String OUTPUT_CONFIG = """
-            {"feature_set_name":"export","version":"1","features":[
-              {"name":"s","definition_type":"BASE","type":"STRING","value_shape":"SEQUENCE","entity_scopes":["USER"]},
-              {"name":"full","definition_type":"DERIVED","type":"STRING","expression":"s","value_shape":"SEQUENCE"},
-              {"name":"slice","definition_type":"DERIVED","type":"STRING","value_shape":"SEQUENCE",
-               "expression":"slice_by_indices(s,[2,0,2])","seq_max_length":2}
-            ]}
-            """;
+    private static final String CONFIG = "{\"feature_set_name\":\"borrow\",\"version\":\"1\",\"features\":[\n"
+            + "  {\"name\":\"s\",\"definition_type\":\"BASE\",\"type\":\"STRING\",\"value_shape\":\"SEQUENCE\",\"entity_scopes\":[\"USER\"]},\n"
+            + "  {\"name\":\"n\",\"definition_type\":\"DERIVED\",\"type\":\"INT\",\"expression\":\"get_seq_length(s)\"},\n"
+            + "  {\"name\":\"head\",\"definition_type\":\"DERIVED\",\"type\":\"STRING\",\n"
+            + "   \"expression\":\"first_element(slice_by_indices(s,[2,0,2]))\"}\n"
+            + "]}\n";
+    private static final String OUTPUT_CONFIG = "{\"feature_set_name\":\"export\",\"version\":\"1\",\"features\":[\n"
+            + "  {\"name\":\"s\",\"definition_type\":\"BASE\",\"type\":\"STRING\",\"value_shape\":\"SEQUENCE\",\"entity_scopes\":[\"USER\"]},\n"
+            + "  {\"name\":\"full\",\"definition_type\":\"DERIVED\",\"type\":\"STRING\",\"expression\":\"s\",\"value_shape\":\"SEQUENCE\"},\n"
+            + "  {\"name\":\"slice\",\"definition_type\":\"DERIVED\",\"type\":\"STRING\",\"value_shape\":\"SEQUENCE\",\n"
+            + "   \"expression\":\"slice_by_indices(s,[2,0,2])\",\"seq_max_length\":2}\n"
+            + "]}\n";
 
     private static final class Counted extends AbstractList<String> implements RandomAccess {
-        private final List<String> values = new ArrayList<>(List.of("a", "b", "c", "d"));
-        private final List<Integer> reads = new ArrayList<>();
+        private final List<String> values = new ArrayList<String>(Jdk8Compat.listOf("a", "b", "c", "d"));
+        private final List<Integer> reads = new ArrayList<Integer>();
         @Override public String get(int i) { reads.add(i); return values.get(i); }
         @Override public int size() { return values.size(); }
     }
 
     @Test
     public void borrowedRowAndColumnInputsOnlyReadTheSelectedElement() {
-        var engine = FeatureDagEngine.init(CONFIG, InitOptions.online("borrow"));
-        var values = new Counted();
-        Map<String, List<?>> shared = Map.of("s", values);
-        var expected = Map.of("n", List.of(4), "head", List.of("c"));
-        var row = OnlineGenerateRequest.borrowed("r", shared, List.of(Map.of()));
+        FeatureDagEngine engine = FeatureDagEngine.init(CONFIG, InitOptions.online("borrow"));
+        Counted values = new Counted();
+        Map<String, List<?>> shared = Jdk8Compat.<String, List<?>>mapOf("s", values);
+        Map<String, List<?>> expected = Jdk8Compat.<String, List<?>>mapOf(
+                "n", Jdk8Compat.listOf(4), "head", Jdk8Compat.listOf("c"));
+        OnlineGenerateRequest row = OnlineGenerateRequest.borrowed(
+                "r", shared, Jdk8Compat.<Map<String, List<?>>>listOf(Jdk8Compat.<String, List<?>>mapOf()));
         assertEquals(expected, engine.generate(row).featureValues());
-        assertEquals(List.of(2), values.reads);
-        var columns = OnlineColumnarGenerateRequest.borrowed("c", shared, List.of("id"), Map.of());
+        assertEquals(Jdk8Compat.listOf(2), values.reads);
+        OnlineColumnarGenerateRequest columns = OnlineColumnarGenerateRequest.borrowed(
+                "c", shared, Jdk8Compat.listOf("id"), Jdk8Compat.<String, List<?>>mapOf());
         assertEquals(expected, engine.generateColumnar(columns).featureValues());
         assertEquals(expected, engine.generateColumnarResult(columns).sharedFeatureValues());
-        assertEquals(List.of(2, 2, 2), values.reads);
+        assertEquals(Jdk8Compat.listOf(2, 2, 2), values.reads);
     }
 
     @Test
     public void borrowedSelectionsAndFullSequencesAreDetachedAtThePublicOutput() {
-        var engine = FeatureDagEngine.init(OUTPUT_CONFIG, InitOptions.online("export"));
-        var input = new ArrayList<>(List.of("a", "b", "c"));
-        var row = OnlineGenerateRequest.borrowed("r", Map.of("s", input), List.of());
-        var result = engine.generate(row).featureValues();
+        FeatureDagEngine engine = FeatureDagEngine.init(OUTPUT_CONFIG, InitOptions.online("export"));
+        List<String> input = new ArrayList<String>(Jdk8Compat.listOf("a", "b", "c"));
+        OnlineGenerateRequest row = OnlineGenerateRequest.borrowed(
+                "r", Jdk8Compat.<String, List<?>>mapOf("s", input), Jdk8Compat.<Map<String, List<?>>>listOf());
+        Map<String, List<?>> result = engine.generate(row).featureValues();
         input.clear();
-        assertEquals(List.of("a", "b", "c"), result.get("full"));
-        assertEquals(List.of("c", "a"), result.get("slice"));
+        assertEquals(Jdk8Compat.listOf("a", "b", "c"), result.get("full"));
+        assertEquals(Jdk8Compat.listOf("c", "a"), result.get("slice"));
         assertThrows(UnsupportedOperationException.class, result.get("slice")::clear);
     }
 
     @Test
     public void sharedSnapshotAndRawTraceStayValidAfterInputReuse() {
-        var trace = new AtomicReference<ExecutionResult>();
-        var engine = FeatureDagEngine.init(OUTPUT_CONFIG,
+        AtomicReference<ExecutionResult> trace = new AtomicReference<ExecutionResult>();
+        FeatureDagEngine engine = FeatureDagEngine.init(OUTPUT_CONFIG,
                 InitOptions.builder().environment(ExecutionEnvironment.ONLINE)
                         .runtimeTraceObserver((id, plan, r) -> trace.set(r)).build());
-        var values = new Counted();
-        var snapshot = new OnlineGenerateRequest("snapshot", Map.of("s", values), List.of());
-        engine.generate(OnlineGenerateRequest.borrowed("r", Map.of("s", values), List.of()));
-        var internal = trace.get().feature("slice").raw();
+        Counted values = new Counted();
+        OnlineGenerateRequest snapshot = new OnlineGenerateRequest(
+                "snapshot", Jdk8Compat.<String, List<?>>mapOf("s", values), Jdk8Compat.<Map<String, List<?>>>listOf());
+        engine.generate(OnlineGenerateRequest.borrowed(
+                "r", Jdk8Compat.<String, List<?>>mapOf("s", values), Jdk8Compat.<Map<String, List<?>>>listOf()));
+        Object internal = trace.get().feature("slice").raw();
         values.values.clear();
-        assertEquals(List.of("c", "a", "c"), internal);
-        assertEquals(List.of("c", "a"), engine.generate(snapshot).featureValues().get("slice"));
+        assertEquals(Jdk8Compat.listOf("c", "a", "c"), internal);
+        assertEquals(Jdk8Compat.listOf("c", "a"), engine.generate(snapshot).featureValues().get("slice"));
     }
 
     @Test
     public void copyingABorrowedSliceDetachesItsBackingList() {
-        var values = new ArrayList<>(List.of("a", "b", "c"));
-        var base = SequenceList.borrowed(values);
-        var selected = base.select(null, 2, i -> 2 - i);
+        List<String> values = new ArrayList<String>(Jdk8Compat.listOf("a", "b", "c"));
+        SequenceList<String> base = SequenceList.borrowed(values);
+        SequenceList<String> selected = base.select(null, 2, i -> 2 - i);
         assertThrows(UnsupportedOperationException.class, () -> base.set(0, "other"));
-        var handle = new ListSequenceValue("snapshot", selected);
-        var request = new OnlineGenerateRequest("r", Map.of("s", base, "picked", selected), List.of());
+        ListSequenceValue handle = new ListSequenceValue("snapshot", selected);
+        OnlineGenerateRequest request = new OnlineGenerateRequest(
+                "r",
+                Jdk8Compat.<String, List<?>>mapOf("s", base, "picked", selected),
+                Jdk8Compat.<Map<String, List<?>>>listOf());
         values.clear();
-        assertEquals(List.of("a", "b", "c"), request.sharedValues().get("s"));
-        assertEquals(List.of("c", "b"), request.sharedValues().get("picked"));
-        assertEquals(List.of("c", "b"), handle.values());
+        assertEquals(Jdk8Compat.listOf("a", "b", "c"), request.sharedValues().get("s"));
+        assertEquals(Jdk8Compat.listOf("c", "b"), request.sharedValues().get("picked"));
+        assertEquals(Jdk8Compat.listOf("c", "b"), handle.values());
     }
 
     @Test
     public void extensionsCannotKeepAnAliasToTheSharedList() {
-        var seen = new AtomicReference<List<?>>();
-        var extension = new AbstractBuiltinOperator("inspect", 1, 1, true, true) {
+        AtomicReference<List<?>> seen = new AtomicReference<List<?>>();
+        AbstractBuiltinOperator extension = new AbstractBuiltinOperator("inspect", 1, 1, true, true) {
             @Override public OperatorInference infer(List<OperatorInputMetadata> inputs) {
-                var input = inputs.getFirst();
+                OperatorInputMetadata input = Jdk8Compat.first(inputs);
                 return new OperatorInference(input.outputType(), input.entityScopes(), input.valueShape());
             }
             @Override public Object evaluate(List<Object> arguments) {
-                seen.set((List<?>) arguments.getFirst());
-                return arguments.getFirst();
+                seen.set((List<?>) Jdk8Compat.first(arguments));
+                return Jdk8Compat.first(arguments);
             }
         };
-        var engine = FeatureDagEngine.init(CONFIG.replace("get_seq_length(s)", "get_seq_length(inspect(s))"),
+        FeatureDagEngine engine = FeatureDagEngine.init(CONFIG.replace("get_seq_length(s)", "get_seq_length(inspect(s))"),
                 InitOptions.builder().environment(ExecutionEnvironment.ONLINE).addOperatorExtension(extension).build());
-        var input = new Counted();
-        engine.generate(OnlineGenerateRequest.borrowed("r", Map.of("s", input), List.of()));
+        Counted input = new Counted();
+        engine.generate(OnlineGenerateRequest.borrowed(
+                "r", Jdk8Compat.<String, List<?>>mapOf("s", input), Jdk8Compat.<Map<String, List<?>>>listOf()));
         input.values.clear();
-        assertEquals(List.of("a", "b", "c", "d"), seen.get());
+        assertEquals(Jdk8Compat.listOf("a", "b", "c", "d"), seen.get());
         assertThrows(UnsupportedOperationException.class, seen.get()::clear);
     }
 
     @Test
     public void sequentialListsAvoidIndexedAccessOnTheCallerCollection() {
-        var values = new LinkedList<>(List.of("a", "b", "c")) {
+        List<String> values = new LinkedList<String>(Jdk8Compat.listOf("a", "b", "c")) {
             @Override public String get(int index) { throw new AssertionError("indexed linked list"); }
         };
-        var engine = FeatureDagEngine.init(CONFIG, InitOptions.online("linked"));
-        var request = OnlineGenerateRequest.borrowed("r", Map.of("s", values), List.of());
-        assertEquals(List.of("c"), engine.generate(request).featureValues().get("head"));
+        FeatureDagEngine engine = FeatureDagEngine.init(CONFIG, InitOptions.online("linked"));
+        OnlineGenerateRequest request = OnlineGenerateRequest.borrowed(
+                "r", Jdk8Compat.<String, List<?>>mapOf("s", values), Jdk8Compat.<Map<String, List<?>>>listOf());
+        assertEquals(Jdk8Compat.listOf("c"), engine.generate(request).featureValues().get("head"));
     }
 }

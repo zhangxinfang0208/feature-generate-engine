@@ -30,11 +30,12 @@ public class SequenceTransformFailureRoutingTest {
             + "]}";
     // 命中下标 [0, 1]。只有请求级 ts 太短，两个候选自身的切片都合法。
     private static final Map<String, List<?>> SHORT = shared(Collections.singletonList(1));
-    private static final List<Map<String, List<?>>> ROWS = Arrays.asList(
-            Collections.singletonMap("ia", Arrays.asList(1, 2)), Collections.singletonMap("ia", Arrays.asList(4, 1)));
+    private static final List<Map<String, List<?>>> ROWS = Arrays.<Map<String, List<?>>>asList(
+            Collections.<String, List<?>>singletonMap("ia", Arrays.asList(1, 2)),
+            Collections.<String, List<?>>singletonMap("ia", Arrays.asList(4, 1)));
 
     private static Map<String, List<?>> shared(List<Integer> times) {
-        Map<String, List<?>> values = new LinkedHashMap<>();
+        Map<String, List<?>> values = new LinkedHashMap<String, List<?>>();
         values.put("a", Arrays.asList(1, 1));
         values.put("b", Arrays.asList(1, 1));
         values.put("ts", times);
@@ -58,7 +59,7 @@ public class SequenceTransformFailureRoutingTest {
     public SequenceTransformFailureRoutingTest(String rule, String expression, String type, String shape, Object dft) {
         this.rule = rule;
         this.config = String.format(CONFIG, type, shape, dft instanceof String ? "\"" + dft + "\"" : dft, expression);
-        this.fallback = Collections.singletonMap("z", Collections.singletonList(dft));
+        this.fallback = Collections.<String, List<?>>singletonMap("z", Collections.<Object>singletonList(dft));
     }
 
     private FeatureDagEngine engine(boolean fusion, boolean propagate) {
@@ -71,7 +72,8 @@ public class SequenceTransformFailureRoutingTest {
 
     private static OnlineColumnarGenerateRequest columns(boolean partial) {
         return new OnlineColumnarGenerateRequest("c", SHORT, Arrays.asList("1", "2"),
-                Collections.singletonMap("ia", Arrays.asList(ROWS.get(0).get("ia"), partial ? null : ROWS.get(1).get("ia"))));
+                Collections.<String, List<?>>singletonMap("ia",
+                        Arrays.<List<?>>asList(ROWS.get(0).get("ia"), partial ? null : ROWS.get(1).get("ia"))));
     }
 
     @Test public void singleRequestPreservesSharedFallbackAcrossAllEncoders() {
@@ -84,7 +86,9 @@ public class SequenceTransformFailureRoutingTest {
                 for (GenerateResult rows : Arrays.asList(engine.generate(new OnlineGenerateRequest("r", SHORT, ROWS)),
                         engine.generateColumnar(columns(false)))) {
                     assertEquals(fallback, rows.featureValues());
-                    assertEquals(Arrays.asList(Collections.emptyMap(), Collections.emptyMap()), rows.candidateFeatureValues());
+                    assertEquals(Arrays.<Map<String, List<?>>>asList(
+                            Collections.<String, List<?>>emptyMap(),
+                            Collections.<String, List<?>>emptyMap()), rows.candidateFeatureValues());
                 }
             }
         }

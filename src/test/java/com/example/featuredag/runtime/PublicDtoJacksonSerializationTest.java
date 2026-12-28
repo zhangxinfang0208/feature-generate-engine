@@ -12,6 +12,7 @@ import com.example.featuredag.logical.NodeInput;
 import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.physical.ExecutionEnvironment;
 import com.example.featuredag.physical.PhysicalPlan;
+import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.Test;
@@ -24,6 +25,7 @@ import java.util.List;
 import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -73,6 +75,9 @@ public final class PublicDtoJacksonSerializationTest {
                 "cacheStats", "inputCount", "uniqueInputCount", "fallbackUsed",
                 "operatorFailureCount", "fallbackCount", "errorType"));
         assertEquals(expectedNodeFields, fieldNames(root.get("nodes").get(0)));
+        assertEquals(diagnostics, mapper.treeToValue(root, ExecutionDiagnostics.class));
+        assertEquals(diagnostics.nodes().get(0),
+                mapper.treeToValue(root.get("nodes").get(0), NodeExecutionSnapshot.class));
     }
 
     @Test
@@ -89,6 +94,15 @@ public final class PublicDtoJacksonSerializationTest {
         assertEquals(new HashSet<String>(Arrays.asList("accepted", "dropped", "exported", "exportFailures", "pending")),
                 fieldNames(asyncNode));
         assertEquals(20L, asyncNode.get("accepted").asLong());
+        assertEquals(cacheStats, mapper.treeToValue(cacheNode, CacheStats.class));
+        assertEquals(asyncStats, mapper.treeToValue(asyncNode, AsyncObserverStats.class));
+    }
+
+    @Test
+    public void readBackStillEnforcesCounterInvariants() {
+        JsonMappingException failure = assertThrows(JsonMappingException.class, () ->
+                mapper.readValue("{\"lookups\":1,\"hits\":2,\"misses\":0,\"puts\":1}", CacheStats.class));
+        assertTrue(failure.getCause() instanceof IllegalArgumentException);
     }
 
     @Test
@@ -97,10 +111,13 @@ public final class PublicDtoJacksonSerializationTest {
                 new FeatureOutputDescriptor("f1", "s1", 1, 0, 100)));
         assertEquals("f1", descriptor.get("featureName").asText());
         assertEquals("s1", descriptor.get("storeName").asText());
+        assertEquals(new FeatureOutputDescriptor("f1", "s1", 1, 0, 100),
+                mapper.treeToValue(descriptor, FeatureOutputDescriptor.class));
 
         JsonNode span = mapper.readTree(mapper.writeValueAsString(new SourceSpan(2, 9)));
         assertEquals(2, span.get("startOffset").asInt());
         assertEquals(9, span.get("endOffset").asInt());
+        assertEquals(new SourceSpan(2, 9), mapper.treeToValue(span, SourceSpan.class));
 
         JsonNode input = mapper.readTree(mapper.writeValueAsString(new NodeInput("n1", 0, "left")));
         assertEquals("n1", input.get("nodeId").asText());

@@ -1,11 +1,13 @@
 package com.example.featuredag.expression;
 
+import java.beans.ConstructorProperties;
 import java.util.Objects;
 
 public final class SourceSpan {
     private final int startOffset;
     private final int endOffset;
 
+    @ConstructorProperties({"startOffset", "endOffset"})
     public SourceSpan(int startOffset, int endOffset) {
         if (startOffset < 0 || endOffset < startOffset) {
             throw new IllegalArgumentException("Invalid source span: " + startOffset + ".." + endOffset);

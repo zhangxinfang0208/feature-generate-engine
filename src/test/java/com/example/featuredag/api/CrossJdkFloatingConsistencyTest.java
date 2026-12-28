@@ -136,8 +136,13 @@ public final class CrossJdkFloatingConsistencyTest {
         inputs.put("tags", Arrays.asList("ad", "ctx"));
         inputs.put("scores", Arrays.asList(Double.valueOf(1.0E23), Double.valueOf(1.2345678901234568E18d)));
         GenerateResult result = engine.generate(new OfflineGenerateRequest("req-1", inputs));
-        assertEquals(Arrays.asList("ad#1.0E23", "ctx#1.2345678901234568E18"),
-                result.featureValues().get("zipped"));
+        List<String> expected = Arrays.asList("ad#1.0E23", "ctx#1.2345678901234568E18");
+        assertEquals(expected, result.featureValues().get("zipped"));
+        FeatureDagEngine online = FeatureDagEngine.init(config,
+                InitOptions.builder().environment(ExecutionEnvironment.ONLINE).build());
+        OnlineGenerateRequest request = new OnlineGenerateRequest("req-2", inputs,
+                Collections.singletonList(Collections.<String, List<?>>emptyMap()));
+        assertEquals(expected, online.generate(request).featureValues().get("zipped"));
     }
 
     @Test

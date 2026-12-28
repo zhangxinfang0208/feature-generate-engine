@@ -41,9 +41,10 @@ public final class BaseInputAdapter implements Serializable {
         if (sep.isEmpty()) throw new IllegalArgumentException("Empty sequence separator for " + name);
         separator = Pattern.compile(Pattern.quote("\\^".equals(sep) ? "^" : sep));
         // 数值 0 等合法域值仅在模型显式声明 missing_value 时作为缺失占位。
-        Object configured = properties.get("missing_value");
-        marker = configured == null && "missing".equals(feature.defaultValue())
-                && !properties.containsKey("missing_value") ? "missing" : Objects.toString(configured, null);
+        // 显式 null 禁用隐式占位。配置和输入必须使用相同的浮点文本规则。
+        Object configured = properties.getOrDefault("missing_value",
+                "missing".equals(feature.defaultValue()) ? "missing" : null);
+        marker = configured == null ? null : CanonicalFloatingDecimal.formatObject(configured);
         numericMarker = numericMarker();
         Object policy = properties.getOrDefault("invalid_input_as_missing", Boolean.FALSE);
         if (!(policy instanceof Boolean)) {
@@ -131,7 +132,7 @@ public final class BaseInputAdapter implements Serializable {
                 if (value instanceof Double && Double.isFinite(((Double) value).doubleValue())) {
                     return value;
                 }
-                double number = Double.parseDouble(String.valueOf(value));
+                double number = Double.parseDouble(CanonicalFloatingDecimal.formatObject(value));
                 if (!Double.isFinite(number)) throw new NumberFormatException("non-finite number");
                 return number;
             default:

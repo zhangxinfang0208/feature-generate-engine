@@ -5,6 +5,7 @@ import com.example.featuredag.operator.BatchDomain;
 import com.example.featuredag.physical.CachePolicy;
 import com.example.featuredag.physical.ExecutionStage;
 
+import java.beans.ConstructorProperties;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.Map;
@@ -29,6 +30,11 @@ public final class NodeExecutionSnapshot {
     private final int fallbackCount;
     private final String errorType;
 
+    @ConstructorProperties({
+            "physicalNodeId", "executorId", "operatorInvocationKind", "batchDomain", "batchRowCount",
+            "executionStage", "cachePolicy", "status", "durationNanos", "cacheStats", "inputCount",
+            "uniqueInputCount", "fallbackUsed", "operatorFailureCount", "fallbackCount", "errorType"
+    })
     public NodeExecutionSnapshot(
             String physicalNodeId,
             String executorId,

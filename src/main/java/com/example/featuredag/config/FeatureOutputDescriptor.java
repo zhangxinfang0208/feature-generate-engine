@@ -1,5 +1,6 @@
 package com.example.featuredag.config;
 
+import java.beans.ConstructorProperties;
 import java.util.Objects;
 
 public final class FeatureOutputDescriptor {
@@ -17,6 +18,7 @@ public final class FeatureOutputDescriptor {
         this(featureName, storeName, order, declarationIndex, null);
     }
 
+    @ConstructorProperties({"featureName", "storeName", "order", "declarationIndex", "sequenceMaxLength"})
     public FeatureOutputDescriptor(
             String featureName,
             String storeName,

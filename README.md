@@ -4,6 +4,13 @@
 
 项目整体以 **Java 8（JDK 1.8）** 为源码与字节码基线，同时适配离线 JDK 1.8 与在线 JDK 21 运行环境：在 JDK 1.8 下直接使用 `source/target=1.8` 构建；在 JDK 9+（含 JDK 21）下自动激活 `jdk9-plus-release-8` profile 以 `-release 8` 严格拦截高版本 API 误用。依赖 `jdk.jfr.*` 的离线剖析基准隔离在 `src/perf-jdk21/java`，需显式执行 `mvn -Pjdk21-benchmarks test-compile` 才纳入编译。首期内置算子源码位于 `operator.builtin`，不依赖 `internal` 兼容工具类，保持可独立抽取。
 
+跨 JDK 部署时，`BaseInputAdapter` 对浮点输入及数值型 `missing_value` 统一使用 JDK 21 的十进制文本规则。
+将 `Float` 输入转换为 `DOUBLE` 无法找回已丢失的精度。时间戳和大整数 ID 建议直接传入 `Long` 或精确的十进制字符串。
+
+从使用 Java record 的版本升级时，请重新编译依赖这些类型的调用方，并将 `getRecordComponents()` 等反射逻辑改为访问公开方法。
+默认 Jackson 可读写 `ExecutionDiagnostics`、`NodeExecutionSnapshot`、`CacheStats`、`AsyncObserverStats`、`FeatureOutputDescriptor` 和 `SourceSpan`。
+这些类通过 `@ConstructorProperties` 映射构造参数，使用裁剪版 JDK 运行时需保留 `java.desktop` 模块才能使用此映射。
+
 在线新增独立列式入口 `generateColumnar(OnlineColumnarGenerateRequest)`，支持
 `price: [99, 50]` 这类按候选顺序排列的特征列；旧 `generate()` / `generateBatch()`
 调用保持不变。输入、默认值和借用约束见 [列式在线输入](docs/architecture/online-columnar-input.md)。

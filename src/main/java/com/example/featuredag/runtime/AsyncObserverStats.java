@@ -1,5 +1,6 @@
 package com.example.featuredag.runtime;
 
+import java.beans.ConstructorProperties;
 import java.util.Objects;
 
 /** 有界异步观察器的运行状态，用于监控积压、丢弃和下游导出失败。 */
@@ -10,6 +11,7 @@ public final class AsyncObserverStats {
     private final long exportFailures;
     private final int pending;
 
+    @ConstructorProperties({"accepted", "dropped", "exported", "exportFailures", "pending"})
     public AsyncObserverStats(
             long accepted,
             long dropped,

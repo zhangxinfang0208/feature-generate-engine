@@ -3,6 +3,7 @@ package com.example.featuredag.runtime;
 import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.physical.ExecutionEnvironment;
 
+import java.beans.ConstructorProperties;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.List;
@@ -41,6 +42,14 @@ public final class ExecutionDiagnostics {
     private final Map<CacheKind, CacheStats> cacheStats;
     private final List<NodeExecutionSnapshot> nodes;
 
+    @ConstructorProperties({
+            "planId", "featureSetName", "version", "executionId", "environment",
+            "status", "failurePhase", "errorType", "sampled", "slow", "detailLevel",
+            "totalDurationNanos", "decodeDurationNanos", "runtimeDurationNanos", "encodeDurationNanos",
+            "groupCount", "candidateCount", "offlineRowCount",
+            "sourceSequenceCount", "sourceSequenceElementCount", "maxSourceSequenceLength",
+            "physicalNodeCount", "logicalNodeCount", "fusedPhysicalNodeCount", "cacheStats", "nodes"
+    })
     public ExecutionDiagnostics(
             String planId,
             String featureSetName,

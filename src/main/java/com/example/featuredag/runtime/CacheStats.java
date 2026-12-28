@@ -1,5 +1,6 @@
 package com.example.featuredag.runtime;
 
+import java.beans.ConstructorProperties;
 import java.util.Objects;
 
 /** 单一缓存类别在一次执行内的不可变统计快照。 */
@@ -9,6 +10,7 @@ public final class CacheStats {
     private final long misses;
     private final long puts;
 
+    @ConstructorProperties({"lookups", "hits", "misses", "puts"})
     public CacheStats(
             long lookups,
             long hits,

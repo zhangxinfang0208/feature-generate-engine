@@ -23,6 +23,29 @@ public class BaseInputAdapterTest {
         assertEquals(Jdk8Compat.listOf(0), adapter("\"name\":\"n\",\"type\":\"INT\",\"dft\":0").normalize(0L));
     }
 
+    @Test public void doubleConversionUsesCanonicalFloatTextForScalarsAndSequences() {
+        BaseInputAdapter time = adapter("\"name\":\"time\",\"type\":\"DOUBLE\"");
+        assertEquals(Jdk8Compat.listOf(1795884500.0d), time.normalize(1.795884584E9f));
+        assertEquals(Jdk8Compat.listOf(1795884584.0d), time.normalize(1795884584L));
+        BaseInputAdapter times = adapter("\"name\":\"times\",\"type\":\"DOUBLE\",\"value_shape\":\"SEQUENCE\"");
+        assertEquals(Jdk8Compat.listOf(1795884500.0d, 0.0d), times.normalize(new float[]{1.795884584E9f, 0f}));
+    }
+
+    @Test public void numericMissingMarkerMatchesCanonicalTextAndExactInteger() {
+        String id = "\"name\":\"id\",\"type\":\"BIGINT\",\"missing_value\":";
+        BaseInputAdapter numeric = adapter(id + "1.2345678901234568E18");
+        assertNull(numeric.normalize(1.2345678901234568E18d));
+        assertNull(numeric.normalize(1234567890123456800L));
+        assertEquals(Jdk8Compat.listOf(1234567890123456801L), numeric.normalize(1234567890123456801L));
+        assertNull(adapter(id + "\"1234567890123456800\"").normalize(1234567890123456800L));
+    }
+
+    @Test public void explicitNullDisablesImplicitMissingMarker() {
+        BaseInputAdapter text = adapter("\"name\":\"app\",\"type\":\"STRING\",\"dft\":\"missing\",\"missing_value\":null");
+        assertEquals(Jdk8Compat.listOf("missing"), text.normalize("missing"));
+        assertEquals(Jdk8Compat.listOf("null"), text.normalize("null"));
+    }
+
     @Test public void sequenceDistinguishesNoDataFromZeroEvents() {
         BaseInputAdapter seq = adapter("\"name\":\"seq\",\"type\":\"STRING\",\"seq_max_length\":365,\"missing_value\":\"UNKNOWN\"");
         assertNull(seq.normalize("UNKNOWN"));

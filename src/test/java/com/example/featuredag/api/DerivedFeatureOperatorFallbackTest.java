@@ -1,5 +1,6 @@
 package com.example.featuredag.api;
 
+import com.example.featuredag.internal.Jdk8Compat;
 import org.junit.Test;
 
 import java.util.List;
@@ -21,14 +22,14 @@ public final class DerivedFeatureOperatorFallbackTest {
         OfflineBatchGenerateResult result = engine.generateBatch(
                 new OfflineBatchGenerateRequest(
                         "public-batch",
-                        List.of(
-                                Map.of("score", List.of(4.0)),
-                                Map.of("score", List.of(0.0)),
-                                Map.of("score", List.of(8.0)))));
+                        Jdk8Compat.<Map<String, List<?>>>listOf(
+                                Jdk8Compat.<String, List<?>>mapOf("score", Jdk8Compat.listOf(4.0)),
+                                Jdk8Compat.<String, List<?>>mapOf("score", Jdk8Compat.listOf(0.0)),
+                                Jdk8Compat.<String, List<?>>mapOf("score", Jdk8Compat.listOf(8.0)))));
 
-        assertEquals(List.of(2.0), result.rows().get(0).get("score_log"));
-        assertEquals(List.of(99.0), result.rows().get(1).get("score_log"));
-        assertEquals(List.of(3.0), result.rows().get(2).get("score_log"));
+        assertEquals(Jdk8Compat.listOf(2.0), result.rows().get(0).get("score_log"));
+        assertEquals(Jdk8Compat.listOf(99.0), result.rows().get(1).get("score_log"));
+        assertEquals(Jdk8Compat.listOf(3.0), result.rows().get(2).get("score_log"));
     }
 
     @Test
@@ -39,7 +40,7 @@ public final class DerivedFeatureOperatorFallbackTest {
 
         try {
             engine.generate(new OfflineGenerateRequest(
-                    "invalid-log", Map.of("score", List.of(0.0))));
+                    "invalid-log", Jdk8Compat.<String, List<?>>mapOf("score", Jdk8Compat.listOf(0.0))));
             fail("Expected FeatureGenerationException");
         } catch (FeatureGenerationException failure) {
             assertEquals("score_log", failure.featureName());
@@ -51,32 +52,32 @@ public final class DerivedFeatureOperatorFallbackTest {
     }
 
     static String logConfig(String defaultProperty) {
-        return """
-                {
-                  "feature_set_name": "operator-fallback-public",
-                  "version": "1",
-                  "features": [
-                    {
-                      "name": "score",
-                      "raw_name": "score",
-                      "type": "DOUBLE",
-                      "definition_type": "BASE",
-                      "value_shape": "SCALAR",
-                      "entity_scopes": ["USER"]
-                    },
-                    {
-                      "name": "score_log",
-                      "store_name": "score_log",
-                      "type": "DOUBLE",
-                      "definition_type": "DERIVED",
-                      "value_shape": "SCALAR",
-                      "expression": "log_base(score, 2, 16)",
-                      %s
-                      "output_policy": "OUTPUT"
-                    }
-                  ]
-                }
-                """.formatted(defaultProperty);
+        return String.format(
+                "{\n"
+                        + "  \"feature_set_name\": \"operator-fallback-public\",\n"
+                        + "  \"version\": \"1\",\n"
+                        + "  \"features\": [\n"
+                        + "    {\n"
+                        + "      \"name\": \"score\",\n"
+                        + "      \"raw_name\": \"score\",\n"
+                        + "      \"type\": \"DOUBLE\",\n"
+                        + "      \"definition_type\": \"BASE\",\n"
+                        + "      \"value_shape\": \"SCALAR\",\n"
+                        + "      \"entity_scopes\": [\"USER\"]\n"
+                        + "    },\n"
+                        + "    {\n"
+                        + "      \"name\": \"score_log\",\n"
+                        + "      \"store_name\": \"score_log\",\n"
+                        + "      \"type\": \"DOUBLE\",\n"
+                        + "      \"definition_type\": \"DERIVED\",\n"
+                        + "      \"value_shape\": \"SCALAR\",\n"
+                        + "      \"expression\": \"log_base(score, 2, 16)\",\n"
+                        + "      %s\n"
+                        + "      \"output_policy\": \"OUTPUT\"\n"
+                        + "    }\n"
+                        + "  ]\n"
+                        + "}\n",
+                defaultProperty);
     }
 
     private static Throwable rootCause(Throwable error) {

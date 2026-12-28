@@ -4,6 +4,7 @@ import com.example.featuredag.api.FeatureDagEngine;
 import com.example.featuredag.api.GenerateResult;
 import com.example.featuredag.api.InitOptions;
 import com.example.featuredag.api.OfflineGenerateRequest;
+import com.example.featuredag.internal.Jdk8Compat;
 import org.junit.Test;
 
 import java.math.BigDecimal;
@@ -36,14 +37,15 @@ public final class CalculateDeltaSequenceConfigurationTest {
     @Test
     public void deltaListRemainsReadOnlyAndSerializable() throws Exception {
         List<?> result = (List<?>) OperatorRegistry.standard()
-                .evaluate("calc_delta_seq", List.of(List.of(2.5, 0), 4));
+                .evaluate("calc_delta_seq", Jdk8Compat.<Object>listOf(Jdk8Compat.<Object>listOf(2.5, 0), 4));
         assertThrows(UnsupportedOperationException.class, result::clear);
-        var bytes = new java.io.ByteArrayOutputStream();
-        try (var out = new java.io.ObjectOutputStream(bytes)) {
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        try (java.io.ObjectOutputStream out = new java.io.ObjectOutputStream(bytes)) {
             out.writeObject(result);
         }
-        try (var in = new java.io.ObjectInputStream(new java.io.ByteArrayInputStream(bytes.toByteArray()))) {
-            assertEquals(List.of(1.5, 4.0), in.readObject());
+        try (java.io.ObjectInputStream in = new java.io.ObjectInputStream(
+                new java.io.ByteArrayInputStream(bytes.toByteArray()))) {
+            assertEquals(Jdk8Compat.listOf(1.5, 4.0), in.readObject());
         }
     }
 

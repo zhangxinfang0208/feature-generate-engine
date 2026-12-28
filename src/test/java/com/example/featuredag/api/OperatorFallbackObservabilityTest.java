@@ -1,14 +1,16 @@
 package com.example.featuredag.api;
 
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.physical.ExecutionEnvironment;
 import com.example.featuredag.runtime.ExecutionDiagnostics;
 import com.example.featuredag.runtime.InMemoryRuntimeObserver;
 import com.example.featuredag.runtime.NodeExecutionSnapshot;
 import org.junit.Test;
 
-import java.lang.reflect.RecordComponent;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.util.List;
-import java.util.Map;
+import java.util.NoSuchElementException;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -30,16 +32,17 @@ public final class OperatorFallbackObservabilityTest {
                         .build());
 
         GenerateResult result = engine.generate(new OfflineGenerateRequest(
-                "observed-invalid-log", Map.of("score", List.of(0.0))));
+                "observed-invalid-log",
+                Jdk8Compat.<String, List<?>>mapOf("score", Jdk8Compat.listOf(0.0))));
 
-        assertEquals(List.of(99.0), result.featureValues().get("score_log"));
+        assertEquals(Jdk8Compat.listOf(99.0), result.featureValues().get("score_log"));
         ExecutionDiagnostics diagnostics = observer.latest();
         NodeExecutionSnapshot operator = onlyNode(diagnostics, "generic-operator");
         NodeExecutionSnapshot output = diagnostics.nodes().stream()
                 .filter(node -> "feature-output".equals(node.executorId()))
                 .filter(node -> node.fallbackCount() == 1)
                 .findFirst()
-                .orElseThrow();
+                .orElseThrow(NoSuchElementException::new);
         assertEquals(1, operator.operatorFailureCount());
         assertEquals(0, operator.fallbackCount());
         assertFalse(operator.fallbackUsed());
@@ -49,17 +52,23 @@ public final class OperatorFallbackObservabilityTest {
         assertTrue(output.fallbackUsed());
         assertNull(output.errorType());
         assertFalse(diagnostics.toString().contains("log_base value must be greater than zero"));
-        for (RecordComponent component : NodeExecutionSnapshot.class.getRecordComponents()) {
-            assertFalse(Throwable.class.isAssignableFrom(component.getType()));
+        int checkedFields = 0;
+        for (Field field : NodeExecutionSnapshot.class.getDeclaredFields()) {
+            if (field.isSynthetic() || Modifier.isStatic(field.getModifiers())) {
+                continue;
+            }
+            checkedFields++;
+            assertFalse(Throwable.class.isAssignableFrom(field.getType()));
         }
+        assertTrue(checkedFields > 0);
     }
 
     private static NodeExecutionSnapshot onlyNode(
             ExecutionDiagnostics diagnostics,
             String executorId) {
-        List<NodeExecutionSnapshot> matches = diagnostics.nodes().stream()
-                .filter(node -> executorId.equals(node.executorId()))
-                .toList();
+        List<NodeExecutionSnapshot> matches = Jdk8Compat.<NodeExecutionSnapshot>toList(
+                diagnostics.nodes().stream()
+                        .filter(node -> executorId.equals(node.executorId())));
         assertEquals(1, matches.size());
         return matches.get(0);
     }

@@ -4,6 +4,7 @@ import com.example.featuredag.operator.ComputationGranularity;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.operator.BorrowedArgumentsKernel;
+import com.example.featuredag.operator.FloatingDecimalText;
 import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.OperatorInputMetadata;
 import com.example.featuredag.operator.OperatorSemantic;
@@ -124,7 +125,7 @@ public final class GroupCountConcatOperator extends AbstractBuiltinOperator impl
 
         List<String> result = new ArrayList<String>(ordered.size());
         for (Map.Entry<Object, Integer> entry : ordered) {
-            result.add(String.valueOf(entry.getKey()) + delimiter + entry.getValue());
+            result.add(FloatingDecimalText.formatObject(entry.getKey()) + delimiter + entry.getValue());
         }
         return OperatorSupport.freezeOwnedList(result);
     }

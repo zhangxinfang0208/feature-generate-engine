@@ -1,5 +1,6 @@
 package com.example.featuredag.runtime;
 
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.operator.PositionReuseStats;
 
 import java.util.Collections;
@@ -59,8 +60,8 @@ public final class RuntimeCache {
 
     public Map<CacheKind, CacheStats> snapshot() {
         // 执行结束时才冻结统计，避免对外暴露内部可变计数器。
-        if (stats.isEmpty()) return Map.of();
-        EnumMap<CacheKind, CacheStats> result = new EnumMap<>(CacheKind.class);
+        if (stats.isEmpty()) return Jdk8Compat.<CacheKind, CacheStats>mapOf();
+        EnumMap<CacheKind, CacheStats> result = new EnumMap<CacheKind, CacheStats>(CacheKind.class);
         for (Map.Entry<CacheKind, MutableCacheStats> entry : stats.entrySet()) {
             result.put(entry.getKey(), entry.getValue().snapshot());
         }
@@ -76,5 +77,42 @@ public final class RuntimeCache {
         return stats.computeIfAbsent(kind, ignored -> new MutableCacheStats());
     }
 
-    public record CacheLookup(boolean hit, Object value) {}
+    public static final class CacheLookup {
+        private final boolean hit;
+        private final Object value;
+
+        public CacheLookup(boolean hit, Object value) {
+            this.hit = hit;
+            this.value = value;
+        }
+
+        public boolean hit() {
+            return hit;
+        }
+
+        public Object value() {
+            return value;
+        }
+
+        public boolean isHit() { return hit; }
+        public Object getValue() { return value; }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (this == obj) return true;
+            if (!(obj instanceof CacheLookup)) return false;
+            CacheLookup other = (CacheLookup) obj;
+            return hit == other.hit && Objects.equals(value, other.value);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(hit, value);
+        }
+
+        @Override
+        public String toString() {
+            return "CacheLookup[hit=" + hit + ", value=" + value + "]";
+        }
+    }
 }

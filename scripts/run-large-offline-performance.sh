@@ -12,7 +12,7 @@ SCOPES=${SCOPES:-"engine request"}
 PROFILE=${PROFILE:-false}
 INPUT_MODE=${INPUT_MODE:-borrowed}
 OUTPUT_DIRECTORY=${OUTPUT_DIRECTORY:-target/large-offline-performance}
-mvn -q -DskipTests test-compile dependency:build-classpath -Dmdep.outputFile=target/test-classpath.txt
+mvn -q -DskipTests -Pjdk21-benchmarks test-compile dependency:build-classpath -Dmdep.outputFile=target/test-classpath.txt
 CP="target/test-classes:target/classes:$(cat target/test-classpath.txt)"
 for ((run=1; run<=RUNS; run++)); do
     for scope in $SCOPES; do

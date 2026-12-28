@@ -3,7 +3,10 @@ package com.example.featuredag.config;
 import com.example.featuredag.api.FeatureDagEngine;
 import com.example.featuredag.api.InitOptions;
 import com.example.featuredag.api.OfflineBatchGenerateRequest;
+import com.example.featuredag.api.OfflineBatchGenerateResult;
 import com.example.featuredag.api.OfflineGenerateRequest;
+import com.example.featuredag.definition.EntityScope;
+import com.example.featuredag.internal.Jdk8Compat;
 import org.junit.Test;
 
 import java.util.Collections;
@@ -34,7 +37,7 @@ public class FeatureConfigNumericDefaultTest {
 
     @Test
     public void numericStringsAndBlanksNormalizeForBaseAndDerived() {
-        for (String dft : List.of("\"0\"", "\"\"", "\"  \"", "0")) {
+        for (String dft : Jdk8Compat.listOf("\"0\"", "\"\"", "\"  \"", "0")) {
             assertDefaults("INT", dft, 0);
             assertDefaults("BIGINT", dft, 0L);
             assertDefaults("DOUBLE", dft, 0.0);
@@ -49,15 +52,15 @@ public class FeatureConfigNumericDefaultTest {
 
     @Test
     public void invalidNumericStringsRetainFeatureAndTypeDiagnostics() {
-        for (String type : List.of("INT", "BIGINT", "DOUBLE")) {
-            for (String value : List.of("abc", "null", "NaN", "Infinity")) {
+        for (String type : Jdk8Compat.listOf("INT", "BIGINT", "DOUBLE")) {
+            for (String value : Jdk8Compat.listOf("abc", "null", "NaN", "Infinity")) {
                 assertInvalid(type, value);
             }
         }
-        for (String value : List.of("1.5", "2147483648", "-2147483649", "1.00000000000000000001")) {
+        for (String value : Jdk8Compat.listOf("1.5", "2147483648", "-2147483649", "1.00000000000000000001")) {
             assertInvalid("INT", value);
         }
-        for (String value : List.of("1.5", "9223372036854775808", "-9223372036854775809")) {
+        for (String value : Jdk8Compat.listOf("1.5", "9223372036854775808", "-9223372036854775809")) {
             assertInvalid("BIGINT", value);
         }
         assertInvalid("DOUBLE", "1e309");
@@ -65,7 +68,7 @@ public class FeatureConfigNumericDefaultTest {
 
     @Test
     public void nullMissingAndNonNumericTypesKeepExistingMeaning() {
-        for (String type : List.of("INT", "BIGINT", "DOUBLE")) {
+        for (String type : Jdk8Compat.listOf("INT", "BIGINT", "DOUBLE")) {
             assertDefaults(type, "null", null);
             MappedFeatureSet missing = map(config(type, "null").replace(",\"dft\":null", ""));
             missing.definitions().forEach(definition -> assertNull(definition.defaultValue()));
@@ -78,27 +81,45 @@ public class FeatureConfigNumericDefaultTest {
 
     @Test
     public void publicApiUsesTypedDefaultsInSingleBatchAndSequenceFallback() {
-        for (String type : List.of("INT", "BIGINT", "DOUBLE")) {
-            Object zero = switch (type) {
-                case "INT" -> Integer.valueOf(0);
-                case "BIGINT" -> Long.valueOf(0);
-                default -> Double.valueOf(0);
-            };
+        for (String type : Jdk8Compat.listOf("INT", "BIGINT", "DOUBLE")) {
+            Object zero;
+            switch (type) {
+                case "INT":
+                    zero = Integer.valueOf(0);
+                    break;
+                case "BIGINT":
+                    zero = Long.valueOf(0);
+                    break;
+                default:
+                    zero = Double.valueOf(0);
+                    break;
+            }
             String json = config(type, "\"\"");
             FeatureDagEngine scalar = FeatureDagEngine.init(json, InitOptions.offline("numeric-dft"));
-            assertEquals(List.of(zero), scalar.generate(new OfflineGenerateRequest(
-                    "missing", Map.of())).featureValues().get("output"));
-            Map<String, List<?>> presentRow = Map.of("source", List.of(7));
-            var batch = scalar.generateBatch(new OfflineBatchGenerateRequest("batch", List.of(Map.of(), presentRow)));
-            assertEquals(List.of(zero), batch.rows().get(0).get("output"));
+            assertEquals(
+                    Jdk8Compat.listOf(zero),
+                    scalar.generate(new OfflineGenerateRequest(
+                            "missing", Jdk8Compat.<String, List<?>>mapOf()))
+                            .featureValues().get("output"));
+            Map<String, List<?>> presentRow = Jdk8Compat.<String, List<?>>mapOf(
+                    "source", Jdk8Compat.listOf(7));
+            OfflineBatchGenerateResult batch = scalar.generateBatch(new OfflineBatchGenerateRequest(
+                    "batch",
+                    Jdk8Compat.<Map<String, List<?>>>listOf(
+                            Jdk8Compat.<String, List<?>>mapOf(), presentRow)));
+            assertEquals(Jdk8Compat.listOf(zero), batch.rows().get(0).get("output"));
             assertEquals(7.0, ((Number) batch.rows().get(1).get("output").get(0)).doubleValue(), 0.0);
 
             FeatureDagEngine sequence = FeatureDagEngine.init(
                     json.replace("SCALAR", "SEQUENCE").replace(
                             "\"expression\":\"source\"", "\"expression\":\"source\",\"seq_max_length\":3"),
                     InitOptions.offline("numeric-sequence-dft"));
-            assertEquals(List.of(zero), sequence.generate(new OfflineGenerateRequest(
-                    "empty", Map.of("source", List.of()))).featureValues().get("output"));
+            assertEquals(
+                    Jdk8Compat.listOf(zero),
+                    sequence.generate(new OfflineGenerateRequest(
+                            "empty",
+                            Jdk8Compat.<String, List<?>>mapOf("source", Jdk8Compat.<Object>listOf())))
+                            .featureValues().get("output"));
         }
     }
 
@@ -115,17 +136,20 @@ public class FeatureConfigNumericDefaultTest {
     }
 
     private static MappedFeatureSet map(String json) {
-        return FeatureConfigMapper.map(FeatureConfigLoader.load(json), Set.of(), Map.of());
+        return FeatureConfigMapper.map(
+                FeatureConfigLoader.load(json),
+                Jdk8Compat.<String>setOf(),
+                Jdk8Compat.<String, Set<EntityScope>>mapOf());
     }
 
     private static String config(String type, String dft) {
-        return """
-                {"feature_set_name":"numeric-default","version":"1","features":[
-                  {"name":"source","definition_type":"BASE","type":"%s",
-                   "value_shape":"SCALAR","dft":%s},
-                  {"name":"output","definition_type":"DERIVED","type":"%s",
-                   "value_shape":"SCALAR","expression":"source","dft":%s}
-                ]}
-                """.formatted(type, dft, type, dft);
+        return String.format(
+                "{\"feature_set_name\":\"numeric-default\",\"version\":\"1\",\"features\":[\n"
+                        + "  {\"name\":\"source\",\"definition_type\":\"BASE\",\"type\":\"%s\",\n"
+                        + "   \"value_shape\":\"SCALAR\",\"dft\":%s},\n"
+                        + "  {\"name\":\"output\",\"definition_type\":\"DERIVED\",\"type\":\"%s\",\n"
+                        + "   \"value_shape\":\"SCALAR\",\"expression\":\"source\",\"dft\":%s}\n"
+                        + "]}\n",
+                type, dft, type, dft);
     }
 }

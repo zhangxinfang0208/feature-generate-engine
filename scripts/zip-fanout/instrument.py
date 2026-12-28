@@ -50,8 +50,9 @@ insert('values.put(key, value);', 'diagnosticCounts[6]++;')
 insert('return zipSequences(arguments, sequenceCount, delimiter);', 'diagnosticCounts[7]++;')
 insert('List<?>[] columns = new List<?>[sequenceCount];',
        'diagnosticCounts[4]++; if (sequenceCount == 3) diagnosticCounts[8]++;')
-insert('if (value instanceof Double) joined.append(value.toString());',
-       'if (value instanceof Double) { diagnosticCounts[2]++; diagnosticCounts[14]++; }')
+# Both the previous native formatter and the canonical formatter use this branch.
+insert('if (value instanceof Double) joined.append(',
+       'if (value instanceof Double) { diagnosticCounts[2]++; diagnosticCounts[14]++; }', prefix=True)
 if pair_fast:
     insert('return prefix + delimiter + whole + ".0";', 'diagnosticCounts[3]++;')
     insert('private static String joinDouble(String prefix, String delimiter, double value) {',

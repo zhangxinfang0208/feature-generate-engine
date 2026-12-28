@@ -1,5 +1,6 @@
 package com.example.featuredag.config;
 
+import com.example.featuredag.internal.Jdk8Compat;
 import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
@@ -47,7 +48,7 @@ public final class FeatureConfig {
     private Boolean isFeedback;
 
     @JsonProperty("entity_scopes")
-    private List<String> entityScopes = List.of();
+    private List<String> entityScopes = Jdk8Compat.listOf();
 
     @JsonProperty("value_shape")
     private String valueShape;
@@ -72,7 +73,7 @@ public final class FeatureConfig {
     public Integer order() { return order; }
     public Boolean isFeedback() { return isFeedback; }
     public List<String> entityScopes() {
-        if (entityScopes == null) return List.of();
+        if (entityScopes == null) return Jdk8Compat.listOf();
         // 容忍 null 元素：由 FeatureConfigLoader 产出带下标定位的校验错误
         return Collections.unmodifiableList(new ArrayList<>(entityScopes));
     }

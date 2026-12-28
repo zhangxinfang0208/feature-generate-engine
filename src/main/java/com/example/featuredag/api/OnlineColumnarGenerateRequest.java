@@ -1,5 +1,7 @@
 package com.example.featuredag.api;
 
+import com.example.featuredag.internal.Jdk8Compat;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -49,9 +51,9 @@ public final class OnlineColumnarGenerateRequest {
             Map<String, ? extends List<?>> candidateColumns,
             boolean borrowed) {
         this.executionId = requireText(executionId, "executionId");
-        this.candidateIds = List.copyOf(Objects.requireNonNull(candidateIds, "candidateIds"));
+        this.candidateIds = Jdk8Compat.copyOfList(Objects.requireNonNull(candidateIds, "candidateIds"));
         for (int index = 0; index < this.candidateIds.size(); index++) {
-            if (this.candidateIds.get(index).isBlank()) {
+            if (Jdk8Compat.isBlank(this.candidateIds.get(index))) {
                 throw new IllegalArgumentException("candidateIds[" + index + "] must not be blank");
             }
         }
@@ -91,8 +93,9 @@ public final class OnlineColumnarGenerateRequest {
     }
 
     private static Object snapshotValue(Object value) {
-        if (value instanceof List<?> list) return snapshotList(list);
-        if (value instanceof Map<?, ?> map) {
+        if (value instanceof List<?>) return snapshotList((List<?>) value);
+        if (value instanceof Map<?, ?>) {
+            Map<?, ?> map = (Map<?, ?>) value;
             Map<Object, Object> copy = new LinkedHashMap<>(FeatureValueCollections.mapCapacity(map.size()));
             map.forEach((key, nested) -> copy.put(key, snapshotValue(nested)));
             return Collections.unmodifiableMap(copy);
@@ -102,7 +105,7 @@ public final class OnlineColumnarGenerateRequest {
 
     private static String requireText(String value, String field) {
         Objects.requireNonNull(value, field);
-        if (value.isBlank()) throw new IllegalArgumentException(field + " must not be blank");
+        if (Jdk8Compat.isBlank(value)) throw new IllegalArgumentException(field + " must not be blank");
         return value;
     }
 }

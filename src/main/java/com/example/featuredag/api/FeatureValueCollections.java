@@ -1,5 +1,6 @@
 package com.example.featuredag.api;
 
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.operator.SequenceList;
 
 import java.util.ArrayList;
@@ -69,8 +70,7 @@ final class FeatureValueCollections {
             List<? extends Map<String, ? extends List<?>>> rows,
             String field) {
         Objects.requireNonNull(rows, field);
-        return rows.stream()
-                .map(FeatureValueCollections::immutableFeatureMap)
-                .toList();
+        return Jdk8Compat.<Map<String, List<?>>>toList(rows.stream()
+                .<Map<String, List<?>>>map(FeatureValueCollections::immutableFeatureMap));
     }
 }

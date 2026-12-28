@@ -3,6 +3,7 @@ package com.example.featuredag.logical;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.EntityScope;
 import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.internal.Jdk8Compat;
 
 import java.util.List;
 import java.util.Map;
@@ -32,7 +33,9 @@ public final class OperatorNode extends AbstractLogicalNode {
         super(nodeId, NodeType.OPERATOR, inputs, outputType, entityScopes, valueShape,
                 sourceFeatureName, sourceExpression);
         this.operatorName = operatorName;
-        this.operatorParams = Map.copyOf(operatorParams == null ? Map.of() : operatorParams);
+        this.operatorParams = operatorParams == null
+                ? Jdk8Compat.<String, Object>mapOf()
+                : Jdk8Compat.<String, Object>copyOfMap(operatorParams);
         this.deterministic = deterministic;
     }
 

@@ -3,6 +3,7 @@ package com.example.featuredag.operator.builtin;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.EntityScope;
 import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.operator.FloatingDecimalText;
 import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.OperatorInputMetadata;
 import com.example.featuredag.operator.OperatorSequence;
@@ -200,12 +201,12 @@ final class OperatorSupport {
         if (number instanceof Float) {
             float floatValue = number.floatValue();
             if (!Float.isFinite(floatValue)) throw new IllegalArgumentException(messagePrefix + messageSuffix);
-            return new BigDecimal(Float.toString(floatValue));
+            return new BigDecimal(FloatingDecimalText.formatFloat(floatValue));
         }
         if (number instanceof Double) {
             double doubleValue = number.doubleValue();
             if (!Double.isFinite(doubleValue)) throw new IllegalArgumentException(messagePrefix + messageSuffix);
-            return BigDecimal.valueOf(doubleValue);
+            return new BigDecimal(FloatingDecimalText.formatDouble(doubleValue));
         }
         try {
             return new BigDecimal(number.toString());

@@ -3,6 +3,7 @@ package com.example.featuredag.logical;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.EntityScope;
 import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.internal.Jdk8Compat;
 
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -35,10 +36,12 @@ public abstract class AbstractLogicalNode implements LogicalNode {
             String sourceExpression) {
         this.nodeId = Objects.requireNonNull(nodeId, "nodeId");
         this.nodeType = Objects.requireNonNull(nodeType, "nodeType");
-        this.inputs = List.copyOf(inputs == null ? List.of() : inputs);
+        this.inputs = inputs == null
+                ? Jdk8Compat.<NodeInput>listOf()
+                : Jdk8Compat.<NodeInput>copyOfList(inputs);
         this.outputType = Objects.requireNonNull(outputType, "outputType");
-        this.entityScopes = Collections.unmodifiableSet(new LinkedHashSet<>(
-                entityScopes == null ? Set.of() : entityScopes));
+        this.entityScopes = Collections.unmodifiableSet(new LinkedHashSet<EntityScope>(
+                entityScopes == null ? Jdk8Compat.<EntityScope>setOf() : entityScopes));
         this.valueShape = Objects.requireNonNull(valueShape, "valueShape");
         this.sourceFeatureName = sourceFeatureName;
         this.sourceExpression = sourceExpression;

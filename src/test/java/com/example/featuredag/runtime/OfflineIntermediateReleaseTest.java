@@ -1,11 +1,11 @@
 package com.example.featuredag.runtime;
 
 import com.example.featuredag.api.*;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.operator.OperatorRegistry;
 import com.example.featuredag.physical.PhysicalPlan;
 import org.junit.Test;
 
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -15,25 +15,28 @@ public class OfflineIntermediateReleaseTest {
     @Test
     public void releasedAndRetainedExecutionHaveIdenticalOutputsAndRootValues() {
         AtomicReference<PhysicalPlan> captured = new AtomicReference<>();
-        var engine = FeatureDagEngine.init(OfflineBorrowedInputTest.CONFIG, InitOptions.builder()
+        FeatureDagEngine engine = FeatureDagEngine.init(OfflineBorrowedInputTest.CONFIG, InitOptions.builder()
                 .environment(com.example.featuredag.physical.ExecutionEnvironment.OFFLINE)
                 .runtimeTraceObserver((id, plan, result) -> captured.set(plan)).build());
-        engine.generateBatch(OfflineBatchGenerateRequest.borrowed("plan", List.of(OfflineBorrowedInputTest.row())));
+        engine.generateBatch(OfflineBatchGenerateRequest.borrowed(
+                "plan", Jdk8Compat.listOf(OfflineBorrowedInputTest.row())));
         PhysicalPlan plan = captured.get();
-        var retainedContext = ExecutionContext.offlineBatch("retain",
-                List.of(Map.of("x", List.of(1, 2, 1), "t", 1, "b", 7L)));
-        var releasedContext = ExecutionContext.offlineBatch("release",
-                List.of(Map.of("x", List.of(1, 2, 1), "t", 1, "b", 7L)));
-        var runtime = new DagRuntime(OperatorRegistry.standard());
-        var publicStates = retainedContext.nodeStates();
-        var publicSlots = retainedContext.resultSlots();
-        var retained = runtime.execute(plan, retainedContext);
+        ExecutionContext retainedContext = ExecutionContext.offlineBatch("retain",
+                Jdk8Compat.listOf(Jdk8Compat.<String, Object>mapOf(
+                        "x", Jdk8Compat.listOf(1, 2, 1), "t", 1, "b", 7L)));
+        ExecutionContext releasedContext = ExecutionContext.offlineBatch("release",
+                Jdk8Compat.listOf(Jdk8Compat.<String, Object>mapOf(
+                        "x", Jdk8Compat.listOf(1, 2, 1), "t", 1, "b", 7L)));
+        DagRuntime runtime = new DagRuntime(OperatorRegistry.standard());
+        Map<String, RuntimeNodeState> publicStates = retainedContext.nodeStates();
+        Map<String, ValueHandle> publicSlots = retainedContext.resultSlots();
+        ExecutionResult retained = runtime.execute(plan, retainedContext);
         assertSame(publicStates, retainedContext.nodeStates());
         assertSame(publicSlots, retainedContext.resultSlots());
         assertEquals(plan.nodes().size(), publicStates.size());
         assertTrue(plan.peakLiveSlots() >= plan.outputFeatureSlots().values().stream().distinct().count());
         assertTrue(plan.peakLiveSlots() <= plan.nodes().size());
-        var released = runtime.execute(plan, releasedContext, false);
+        ExecutionResult released = runtime.execute(plan, releasedContext, false);
         ExternalValueMaterializer materializer = new ExternalValueMaterializer();
         for (String feature : plan.outputFeatureSlots().keySet()) {
             assertEquals(materializer.materialize(retained.feature(feature)), materializer.materialize(released.feature(feature)));

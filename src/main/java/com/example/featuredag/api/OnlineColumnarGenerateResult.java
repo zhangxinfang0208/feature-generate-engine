@@ -1,5 +1,7 @@
 package com.example.featuredag.api;
 
+import com.example.featuredag.internal.Jdk8Compat;
+
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -15,7 +17,7 @@ public final class OnlineColumnarGenerateResult {
     OnlineColumnarGenerateResult(String executionId, List<String> candidateIds,
             Map<String, List<?>> shared, Map<String, List<?>> columns) {
         this.executionId = executionId;
-        this.candidateIds = List.copyOf(candidateIds);
+        this.candidateIds = Jdk8Compat.copyOfList(candidateIds);
         this.sharedFeatureValues = Collections.unmodifiableMap(shared);
         this.candidateFeatureColumns = Collections.unmodifiableMap(columns);
     }

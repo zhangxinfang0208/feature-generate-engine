@@ -1,5 +1,7 @@
 package com.example.featuredag.api;
 
+import com.example.featuredag.internal.Jdk8Compat;
+
 import java.util.List;
 import java.util.Objects;
 
@@ -19,7 +21,7 @@ public final class FeatureGenerationException extends RuntimeException {
                 detail,
                 planId,
                 executionId,
-                featureName == null ? List.of() : List.of(featureName),
+                featureName == null ? Jdk8Compat.<String>listOf() : Jdk8Compat.listOf(featureName),
                 cause);
     }
 
@@ -42,8 +44,8 @@ public final class FeatureGenerationException extends RuntimeException {
         super(format(detail, planId, executionId, featureNames), cause);
         this.planId = planId;
         this.executionId = executionId;
-        this.featureNames = List.copyOf(Objects.requireNonNull(featureNames, "featureNames"));
-        this.featureName = this.featureNames.size() == 1 ? this.featureNames.getFirst() : null;
+        this.featureNames = Jdk8Compat.copyOfList(Objects.requireNonNull(featureNames, "featureNames"));
+        this.featureName = this.featureNames.size() == 1 ? Jdk8Compat.first(this.featureNames) : null;
     }
 
     public String planId() { return planId; }
@@ -57,7 +59,7 @@ public final class FeatureGenerationException extends RuntimeException {
         if (featureNames.isEmpty()) {
             featureContext = "feature=null";
         } else if (featureNames.size() == 1) {
-            featureContext = "feature=" + featureNames.getFirst();
+            featureContext = "feature=" + Jdk8Compat.first(featureNames);
         } else {
             featureContext = "features=" + featureNames;
         }

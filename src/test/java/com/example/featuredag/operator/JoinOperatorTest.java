@@ -7,6 +7,7 @@ import com.example.featuredag.api.OfflineGenerateRequest;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.EntityScope;
 import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.physical.ExecutionEnvironment;
 import org.junit.Test;
 
@@ -53,7 +54,7 @@ public final class JoinOperatorTest {
 
         assertEquals(DataType.STRING, inference.outputType());
         assertEquals(ValueShape.SCALAR, inference.valueShape());
-        assertEquals(Set.of(EntityScope.USER, EntityScope.ITEM), inference.entityScopes());
+        assertEquals(Jdk8Compat.setOf(EntityScope.USER, EntityScope.ITEM), inference.entityScopes());
     }
 
     @Test

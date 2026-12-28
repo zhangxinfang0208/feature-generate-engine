@@ -3,6 +3,7 @@ package com.example.featuredag.operator.builtin;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.operator.ArgumentRole;
+import com.example.featuredag.operator.FloatingDecimalText;
 import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.OperatorInputMetadata;
 import com.example.featuredag.operator.PositionReusableOperator;
@@ -66,7 +67,7 @@ public final class ListConcatOperator extends AbstractElementWiseOperator<String
             throw new IllegalArgumentException(
                     "list_concat does not support event suffix element");
         }
-        return delimiter + String.valueOf(suffix);
+        return delimiter + FloatingDecimalText.formatObject(suffix);
     }
 
     @Override protected Object evaluatePrepared(List<Object> arguments, String suffix) {
@@ -82,7 +83,7 @@ public final class ListConcatOperator extends AbstractElementWiseOperator<String
         if (element instanceof Map<?, ?>) {
             throw new IllegalArgumentException("list_concat does not support event element at index " + index);
         }
-        return String.valueOf(element) + suffix;
+        return FloatingDecimalText.formatObject(element) + suffix;
     }
 
     @Override protected RuntimeException elementError(int index, RuntimeException error) {

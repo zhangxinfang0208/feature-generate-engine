@@ -37,7 +37,11 @@ python3 -c 'import numpy'
 } > "$out/environment.txt"
 # Build the two tested trees and the test harness separately. Do not use an
 # instrumented operator or an engine implementation on the runner's classpath.
-(cd "$root" && mvn -q -DskipTests test-compile dependency:build-classpath \
+harness_profiles=()
+if [[ ${PROFILE:-0} == 1 && ${SMOKE:-0} != 1 ]]; then
+    harness_profiles=(-Pjdk21-benchmarks)
+fi
+(cd "$root" && mvn -q -DskipTests "${harness_profiles[@]}" test-compile dependency:build-classpath \
     -Dmdep.outputFile=target/zip-fanout.cp)
 for tree in "$base" "$patch"; do (cd "$tree" && mvn -q -DskipTests compile);done
 cp="$root/target/test-classes:$(cat "$root/target/zip-fanout.cp")"

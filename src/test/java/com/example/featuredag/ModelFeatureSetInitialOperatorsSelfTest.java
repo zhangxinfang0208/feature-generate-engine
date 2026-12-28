@@ -17,6 +17,7 @@ import com.example.featuredag.definition.FeatureRole;
 import com.example.featuredag.definition.OutputPolicy;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.expression.ExpressionParser;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.LogicalDagBuilder;
 import com.example.featuredag.logical.LogicalNode;
@@ -40,9 +41,9 @@ import java.util.Set;
 public final class ModelFeatureSetInitialOperatorsSelfTest {
     private static final String RESOURCE = "/model-feature-set-initial-operators.json";
     private static final int BASE_FEATURE_COUNT = 7;
-    private static final Set<String> UNUSED_BASE_FEATURES = Set.of(
+    private static final Set<String> UNUSED_BASE_FEATURES = Jdk8Compat.setOf(
             "unused_campaign_id", "unused_request_hour", "unused_history_seq");
-    private static final Set<String> INITIAL_OPERATOR_NAMES = Set.of(
+    private static final Set<String> INITIAL_OPERATOR_NAMES = Jdk8Compat.setOf(
             "discrete",
             "log_base",
             "slice_by_indices",
@@ -77,9 +78,9 @@ public final class ModelFeatureSetInitialOperatorsSelfTest {
             FeatureConfig derived = config.features().get(index);
             assert "DERIVED".equals(derived.definitionType()) : derived.name();
             assert "OUTPUT".equals(derived.outputPolicy()) : derived.name();
-            assert !derived.valueShape().isBlank() : derived.name();
-            assert derived.entityScopes().equals(List.of("USER")) : derived.name();
-            assert !derived.expression().isBlank() : derived.name();
+            assert !Jdk8Compat.isBlank(derived.valueShape()) : derived.name();
+            assert derived.entityScopes().equals(Jdk8Compat.listOf("USER")) : derived.name();
+            assert !Jdk8Compat.isBlank(derived.expression()) : derived.name();
         }
         assert "/context_feature".equals(
                 config.features().get(0).additionalProperties().get("catalog"));
@@ -88,13 +89,13 @@ public final class ModelFeatureSetInitialOperatorsSelfTest {
 
         MappedFeatureSet mapped = FeatureConfigMapper.map(
                 config,
-                Set.of("deeply_nested_all_operators"),
-                Map.of());
+                Jdk8Compat.setOf("deeply_nested_all_operators"),
+                Jdk8Compat.<String, Set<EntityScope>>mapOf());
         Map<String, FeatureDefinition> definitions = definitionsByName(mapped.definitions());
         for (int index = 0; index < BASE_FEATURE_COUNT; index++) {
             FeatureDefinition base = definitions.get(config.features().get(index).name());
             assert base.role() == FeatureRole.RAW : base.name();
-            assert base.entityScopes().equals(Set.of(EntityScope.USER)) : base.name();
+            assert base.entityScopes().equals(Jdk8Compat.setOf(EntityScope.USER)) : base.name();
             assert base.outputPolicy() == OutputPolicy.OUTPUT : base.name();
         }
         assert definitions.get("ad_type").declaredValueShape() == null;
@@ -109,8 +110,8 @@ public final class ModelFeatureSetInitialOperatorsSelfTest {
         FeatureSetConfig config = FeatureConfigLoader.load(configJson);
         MappedFeatureSet mapped = FeatureConfigMapper.map(
                 config,
-                Set.of("deeply_nested_all_operators"),
-                Map.of());
+                Jdk8Compat.setOf("deeply_nested_all_operators"),
+                Jdk8Compat.<String, Set<EntityScope>>mapOf());
         LogicalDag dag = new LogicalDagBuilder(
                 new ExpressionParser(), OperatorRegistry.standard())
                 .build(mapped.definitions(), mapped.targetFeatures());
@@ -126,7 +127,7 @@ public final class ModelFeatureSetInitialOperatorsSelfTest {
         }
         assert operatorNames.equals(INITIAL_OPERATOR_NAMES) : operatorNames;
         assert sourceFeatureNames.equals(
-                Set.of("ad_type", "ad_type_seq", "label_seq", "score_seq"))
+                Jdk8Compat.setOf("ad_type", "ad_type_seq", "label_seq", "score_seq"))
                 : sourceFeatureNames;
         for (String unusedFeature : UNUSED_BASE_FEATURES) {
             assert !dag.featureOutputNodeIds().containsKey(unusedFeature) : unusedFeature;
@@ -146,18 +147,18 @@ public final class ModelFeatureSetInitialOperatorsSelfTest {
                 "model-feature-deep-chain-row", firstRow()));
         Map<String, List<?>> values = result.featureValues();
 
-        assertFeature(values, "matching_indices", List.of(0, 2));
-        assertFeature(values, "matching_ad_types", List.of("A", "A"));
-        assertFeature(values, "matching_labels", List.of("x", "z"));
+        assertFeature(values, "matching_indices", Jdk8Compat.listOf(0, 2));
+        assertFeature(values, "matching_ad_types", Jdk8Compat.listOf("A", "A"));
+        assertFeature(values, "matching_labels", Jdk8Compat.listOf("x", "z"));
         assertFeature(
-                values, "zipped_matching_context", List.of("A|x", "A|z"));
-        assertFeature(values, "distinct_matching_context", List.of(2));
-        assertFeature(values, "match_count_bucket", List.of(2));
+                values, "zipped_matching_context", Jdk8Compat.listOf("A|x", "A|z"));
+        assertFeature(values, "distinct_matching_context", Jdk8Compat.listOf(2));
+        assertFeature(values, "match_count_bucket", Jdk8Compat.listOf(2));
         assertDoubleFeature(values, "match_count_log2", 1.0);
         assertDoubleSequence(
-                values, "adjusted_scores", List.of(-1.0, -4.0, -8.0));
-        assertFeature(values, "adjusted_scores_length", List.of(3));
-        assertFeature(values, "deeply_nested_all_operators", List.of(3));
+                values, "adjusted_scores", Jdk8Compat.listOf(-1.0, -4.0, -8.0));
+        assertFeature(values, "adjusted_scores_length", Jdk8Compat.listOf(3));
+        assertFeature(values, "deeply_nested_all_operators", Jdk8Compat.listOf(3));
     }
 
     private static void testOfflineBatchBoundaryCases(String configJson) {
@@ -172,33 +173,33 @@ public final class ModelFeatureSetInitialOperatorsSelfTest {
         OfflineBatchGenerateResult result = engine.generateBatch(
                 new OfflineBatchGenerateRequest(
                         "model-feature-batch-boundary-rows",
-                        List.of(firstRow(), noMatchRow(), fourDistinctMatchesRow())));
+                        Jdk8Compat.listOf(firstRow(), noMatchRow(), fourDistinctMatchesRow())));
         assert result.rows().size() == 3 : result.rows().size();
 
         Map<String, List<?>> noMatch = result.rows().get(1);
-        assertFeature(noMatch, "matching_indices", List.of());
-        assertFeature(noMatch, "zipped_matching_context", List.of());
-        assertFeature(noMatch, "distinct_matching_context", List.of(0));
-        assertFeature(noMatch, "match_count_bucket", List.of(1));
+        assertFeature(noMatch, "matching_indices", Jdk8Compat.<Object>listOf());
+        assertFeature(noMatch, "zipped_matching_context", Jdk8Compat.<Object>listOf());
+        assertFeature(noMatch, "distinct_matching_context", Jdk8Compat.listOf(0));
+        assertFeature(noMatch, "match_count_bucket", Jdk8Compat.listOf(1));
         assertDoubleFeature(noMatch, "match_count_log2", 0.0);
-        assertDoubleSequence(noMatch, "adjusted_scores", List.of());
-        assertFeature(noMatch, "adjusted_scores_length", List.of(0));
-        assertFeature(noMatch, "deeply_nested_all_operators", List.of(0));
+        assertDoubleSequence(noMatch, "adjusted_scores", Jdk8Compat.<Double>listOf());
+        assertFeature(noMatch, "adjusted_scores_length", Jdk8Compat.listOf(0));
+        assertFeature(noMatch, "deeply_nested_all_operators", Jdk8Compat.listOf(0));
 
         Map<String, List<?>> fourDistinct = result.rows().get(2);
         double expectedLog = Math.log(3.0) / Math.log(2.0);
         assertFeature(
-                fourDistinct, "matching_indices", List.of(0, 1, 2, 3));
-        assertFeature(fourDistinct, "distinct_matching_context", List.of(4));
-        assertFeature(fourDistinct, "match_count_bucket", List.of(3));
+                fourDistinct, "matching_indices", Jdk8Compat.listOf(0, 1, 2, 3));
+        assertFeature(fourDistinct, "distinct_matching_context", Jdk8Compat.listOf(4));
+        assertFeature(fourDistinct, "match_count_bucket", Jdk8Compat.listOf(3));
         assertDoubleFeature(fourDistinct, "match_count_log2", expectedLog);
         assertDoubleSequence(
                 fourDistinct,
                 "adjusted_scores",
-                List.of(expectedLog - 2.0, expectedLog - 5.0,
+                Jdk8Compat.listOf(expectedLog - 2.0, expectedLog - 5.0,
                         expectedLog - 9.0, expectedLog - 11.0));
-        assertFeature(fourDistinct, "adjusted_scores_length", List.of(4));
-        assertFeature(fourDistinct, "deeply_nested_all_operators", List.of(4));
+        assertFeature(fourDistinct, "adjusted_scores_length", Jdk8Compat.listOf(4));
+        assertFeature(fourDistinct, "deeply_nested_all_operators", Jdk8Compat.listOf(4));
     }
 
     private static Map<String, FeatureDefinition> definitionsByName(
@@ -238,25 +239,25 @@ public final class ModelFeatureSetInitialOperatorsSelfTest {
     private static Map<String, List<?>> firstRow() {
         return row(
                 "A",
-                List.of("A", "B", "A", "D"),
-                List.of("x", "y", "z", "w"),
-                List.of(2.0, 5.0, 9.0));
+                Jdk8Compat.listOf("A", "B", "A", "D"),
+                Jdk8Compat.listOf("x", "y", "z", "w"),
+                Jdk8Compat.listOf(2.0, 5.0, 9.0));
     }
 
     private static Map<String, List<?>> noMatchRow() {
         return row(
                 "Z",
-                List.of("A", "B"),
-                List.of("x", "y"),
-                List.of());
+                Jdk8Compat.listOf("A", "B"),
+                Jdk8Compat.listOf("x", "y"),
+                Jdk8Compat.<Double>listOf());
     }
 
     private static Map<String, List<?>> fourDistinctMatchesRow() {
         return row(
                 "A",
-                List.of("A", "A", "A", "A"),
-                List.of("w", "x", "y", "z"),
-                List.of(2.0, 5.0, 9.0, 11.0));
+                Jdk8Compat.listOf("A", "A", "A", "A"),
+                Jdk8Compat.listOf("w", "x", "y", "z"),
+                Jdk8Compat.listOf(2.0, 5.0, 9.0, 11.0));
     }
 
     private static Map<String, List<?>> row(
@@ -265,7 +266,7 @@ public final class ModelFeatureSetInitialOperatorsSelfTest {
             List<String> labels,
             List<Double> scores) {
         Map<String, List<?>> result = new LinkedHashMap<String, List<?>>();
-        result.put("ad_type", List.of(adType));
+        result.put("ad_type", Jdk8Compat.listOf(adType));
         result.put("ad_type_seq", adTypes);
         result.put("label_seq", labels);
         result.put("score_seq", scores);
@@ -312,7 +313,7 @@ public final class ModelFeatureSetInitialOperatorsSelfTest {
                 .getResourceAsStream(RESOURCE);
         if (stream == null) throw new AssertionError("Missing test resource: " + RESOURCE);
         try (InputStream input = stream) {
-            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+            return new String(Jdk8Compat.readAllBytes(input), StandardCharsets.UTF_8);
         } catch (IOException error) {
             throw new AssertionError("Failed to read test resource: " + RESOURCE, error);
         }

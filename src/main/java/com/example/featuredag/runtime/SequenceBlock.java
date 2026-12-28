@@ -1,5 +1,7 @@
 package com.example.featuredag.runtime;
 
+import com.example.featuredag.internal.Jdk8Compat;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -39,7 +41,7 @@ public final class SequenceBlock implements SequenceValue {
     @Override public int baseIndexAt(int logicalIndex) { return logicalIndex; }
 
     public Map<String, Object> rowAtBaseIndex(int index) {
-        if (index < 0 || index >= size()) throw new IndexOutOfBoundsException(index);
+        if (index < 0 || index >= size()) throw Jdk8Compat.indexOutOfBounds(index);
         return events.get(index);
     }
 

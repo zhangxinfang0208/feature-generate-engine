@@ -125,46 +125,44 @@ public final class GroupCountConcatOperatorTest {
 
     @Test
     public void executesCategoryFilterAndGroupingThroughStandardRegistry() {
-        String configJson = """
-                {
-                  "feature_set_name": "category_behavior_strength",
-                  "version": "1.0",
-                  "features": [
-                    {
-                      "name": "click_app_categories",
-                      "raw_name": "click_app_categories",
-                      "type": "STRING",
-                      "definition_type": "BASE",
-                      "to_use": true,
-                      "entity_scopes": ["USER"],
-                      "value_shape": "SEQUENCE",
-                      "seq_max_length": 1024
-                    },
-                    {
-                      "name": "click_ids",
-                      "raw_name": "click_ids",
-                      "type": "STRING",
-                      "definition_type": "BASE",
-                      "to_use": true,
-                      "entity_scopes": ["USER"],
-                      "value_shape": "SEQUENCE",
-                      "seq_max_length": 1024
-                    },
-                    {
-                      "name": "ecommerce_click_strength",
-                      "store_name": "ecommerce_click_strength",
-                      "type": "STRING",
-                      "definition_type": "DERIVED",
-                      "expression": "group_count_concat(slice_by_indices(click_ids, find_indices(click_app_categories, '电商')), {\\\"delimiter\\\":\\\"#\\\"})",
-                      "output_policy": "OUTPUT",
-                      "to_use": true,
-                      "entity_scopes": ["USER"],
-                      "value_shape": "SEQUENCE",
-                      "seq_max_length": 2
-                    }
-                  ]
-                }
-                """;
+        String configJson = "{\n"
+                + "  \"feature_set_name\": \"category_behavior_strength\",\n"
+                + "  \"version\": \"1.0\",\n"
+                + "  \"features\": [\n"
+                + "    {\n"
+                + "      \"name\": \"click_app_categories\",\n"
+                + "      \"raw_name\": \"click_app_categories\",\n"
+                + "      \"type\": \"STRING\",\n"
+                + "      \"definition_type\": \"BASE\",\n"
+                + "      \"to_use\": true,\n"
+                + "      \"entity_scopes\": [\"USER\"],\n"
+                + "      \"value_shape\": \"SEQUENCE\",\n"
+                + "      \"seq_max_length\": 1024\n"
+                + "    },\n"
+                + "    {\n"
+                + "      \"name\": \"click_ids\",\n"
+                + "      \"raw_name\": \"click_ids\",\n"
+                + "      \"type\": \"STRING\",\n"
+                + "      \"definition_type\": \"BASE\",\n"
+                + "      \"to_use\": true,\n"
+                + "      \"entity_scopes\": [\"USER\"],\n"
+                + "      \"value_shape\": \"SEQUENCE\",\n"
+                + "      \"seq_max_length\": 1024\n"
+                + "    },\n"
+                + "    {\n"
+                + "      \"name\": \"ecommerce_click_strength\",\n"
+                + "      \"store_name\": \"ecommerce_click_strength\",\n"
+                + "      \"type\": \"STRING\",\n"
+                + "      \"definition_type\": \"DERIVED\",\n"
+                + "      \"expression\": \"group_count_concat(slice_by_indices(click_ids, find_indices(click_app_categories, '电商')), {\\\"delimiter\\\":\\\"#\\\"})\",\n"
+                + "      \"output_policy\": \"OUTPUT\",\n"
+                + "      \"to_use\": true,\n"
+                + "      \"entity_scopes\": [\"USER\"],\n"
+                + "      \"value_shape\": \"SEQUENCE\",\n"
+                + "      \"seq_max_length\": 2\n"
+                + "    }\n"
+                + "  ]\n"
+                + "}\n";
         InitOptions options = InitOptions.builder()
                 .environment(ExecutionEnvironment.OFFLINE)
                 .build();

@@ -1,5 +1,7 @@
 package com.example.featuredag.physical;
 
+import com.example.featuredag.internal.Jdk8Compat;
+
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -24,14 +26,47 @@ public final class PhysicalPlan {
     private final int peakLiveSlots;
 
     /** C8/C9：物理槽位最后使用位置；最终根槽始终保留。 */
-    public record SlotRelease(String slot, String physicalNodeId) {}
+    public static final class SlotRelease {
+        private final String slot;
+        private final String physicalNodeId;
+
+        public SlotRelease(String slot, String physicalNodeId) {
+            this.slot = slot;
+            this.physicalNodeId = physicalNodeId;
+        }
+
+        public String slot() { return slot; }
+        public String physicalNodeId() { return physicalNodeId; }
+
+        public String getSlot() { return slot; }
+        public String getPhysicalNodeId() { return physicalNodeId; }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof SlotRelease)) return false;
+            SlotRelease that = (SlotRelease) o;
+            return Objects.equals(slot, that.slot)
+                    && Objects.equals(physicalNodeId, that.physicalNodeId);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(slot, physicalNodeId);
+        }
+
+        @Override
+        public String toString() {
+            return "SlotRelease[slot=" + slot + ", physicalNodeId=" + physicalNodeId + "]";
+        }
+    }
 
     public PhysicalPlan(
             String planId,
             ExecutionEnvironment environment,
             List<PhysicalNode> nodes,
             Map<String, String> outputFeatureSlots) {
-        this(planId, environment, nodes, outputFeatureSlots, Map.of());
+        this(planId, environment, nodes, outputFeatureSlots, Jdk8Compat.<String, List<String>>mapOf());
     }
 
     public PhysicalPlan(
@@ -42,7 +77,7 @@ public final class PhysicalPlan {
             Map<String, List<String>> affectedFeatureNamesByPhysicalNode) {
         this.planId = Objects.requireNonNull(planId, "planId");
         this.environment = Objects.requireNonNull(environment, "environment");
-        this.nodes = List.copyOf(nodes);
+        this.nodes = Jdk8Compat.copyOfList(nodes);
         this.outputFeatureSlots = Collections.unmodifiableMap(new LinkedHashMap<>(outputFeatureSlots));
         Map<String, List<String>> affectedFeatures = new LinkedHashMap<>();
         for (Map.Entry<String, List<String>> entry
@@ -51,7 +86,7 @@ public final class PhysicalPlan {
                         "affectedFeatureNamesByPhysicalNode").entrySet()) {
             affectedFeatures.put(
                     Objects.requireNonNull(entry.getKey(), "physicalNodeId"),
-                    List.copyOf(Objects.requireNonNull(entry.getValue(), "affectedFeatureNames")));
+                    Jdk8Compat.copyOfList(Objects.requireNonNull(entry.getValue(), "affectedFeatureNames")));
         }
         this.affectedFeatureNamesByPhysicalNode = Collections.unmodifiableMap(affectedFeatures);
         this.releasesAfterNode = buildReleases();
@@ -81,7 +116,8 @@ public final class PhysicalPlan {
                 releases.get(index).add(new SlotRelease(slot, producers.get(slot)));
             }
         });
-        return releases.stream().map(List::copyOf).toList();
+        return Jdk8Compat.<List<SlotRelease>>toList(
+                releases.stream().map(list -> Jdk8Compat.<SlotRelease>copyOfList(list)));
     }
 
     public List<SlotRelease> releasesAfterNode(int nodeIndex) { return releasesAfterNode.get(nodeIndex); }
@@ -98,6 +134,6 @@ public final class PhysicalPlan {
 
     public List<String> affectedFeatureNames(String physicalNodeId) {
         return affectedFeatureNamesByPhysicalNode.getOrDefault(
-                Objects.requireNonNull(physicalNodeId, "physicalNodeId"), List.of());
+                Objects.requireNonNull(physicalNodeId, "physicalNodeId"), Jdk8Compat.<String>listOf());
     }
 }

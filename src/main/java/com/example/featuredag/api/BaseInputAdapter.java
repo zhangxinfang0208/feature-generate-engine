@@ -1,6 +1,8 @@
 package com.example.featuredag.api;
 
 import com.example.featuredag.config.FeatureConfig;
+import com.example.featuredag.internal.CanonicalFloatingDecimal;
+import com.example.featuredag.internal.Jdk8Compat;
 
 import java.io.Serializable;
 import java.lang.reflect.Array;
@@ -29,7 +31,7 @@ public final class BaseInputAdapter implements Serializable {
         this.name = Objects.requireNonNull(feature.name(), "BASE name").trim();
         this.type = feature.type() == null ? "UNKNOWN" : feature.type().trim().toUpperCase(Locale.ROOT);
         String shape = feature.valueShape();
-        this.scalar = shape == null || shape.isBlank()
+        this.scalar = shape == null || Jdk8Compat.isBlank(shape)
                 ? !"EVENT_SEQUENCE".equals(type) && (feature.sequenceMaxLength() == null || feature.sequenceMaxLength() <= 1)
                 : "SCALAR".equalsIgnoreCase(shape.trim());
         Map<String, Object> properties = feature.additionalProperties();
@@ -39,24 +41,25 @@ public final class BaseInputAdapter implements Serializable {
         if (sep.isEmpty()) throw new IllegalArgumentException("Empty sequence separator for " + name);
         separator = Pattern.compile(Pattern.quote("\\^".equals(sep) ? "^" : sep));
         // 数值 0 等合法域值仅在模型显式声明 missing_value 时作为缺失占位。
-        Object configured = properties.get("missing_value");
-        marker = configured == null && "missing".equals(feature.defaultValue())
-                && !properties.containsKey("missing_value") ? "missing" : Objects.toString(configured, null);
+        // 显式 null 禁用隐式占位。配置和输入必须使用相同的浮点文本规则。
+        Object configured = properties.getOrDefault("missing_value",
+                "missing".equals(feature.defaultValue()) ? "missing" : null);
+        marker = configured == null ? null : CanonicalFloatingDecimal.formatObject(configured);
         numericMarker = numericMarker();
         Object policy = properties.getOrDefault("invalid_input_as_missing", Boolean.FALSE);
-        if (!(policy instanceof Boolean flag)) {
+        if (!(policy instanceof Boolean)) {
             throw new IllegalArgumentException("invalid_input_as_missing must be boolean for " + name);
         }
-        invalidAsMissing = flag;
+        invalidAsMissing = (Boolean) policy;
     }
 
     /** null 表示省略 key，空 List 表示有效空序列。调用方须提供未经默认填充的原值。 */
     public List<?> normalize(Object raw) {
         if (absent(raw)) return null;
         List<?> values;
-        if (raw instanceof List<?> list) values = list;
+        if (raw instanceof List<?>) values = (List<?>) raw;
         else if (raw.getClass().isArray()) {
-            if (raw instanceof Object[] objects) values = Arrays.asList(objects);
+            if (raw instanceof Object[]) values = Arrays.asList((Object[]) raw);
             else {
                 int count = Array.getLength(raw);
                 List<Object> boxed = new ArrayList<>(count);
@@ -70,13 +73,13 @@ public final class BaseInputAdapter implements Serializable {
         if (values.size() == 1) {
             Object value = values.get(0);
             if (absent(value)) return null;
-            if (!scalar && value instanceof String text) values = Arrays.asList(separator.split(text, -1));
+            if (!scalar && value instanceof String) values = Arrays.asList(separator.split((String) value, -1));
         }
         ArrayList<Object> converted = null;
         int index = 0;
         try {
             for (Object original : values) {
-                Object token = !scalar && original instanceof String text ? text.trim() : original;
+                Object token = !scalar && original instanceof String ? ((String) original).trim() : original;
                 if (values.size() == 1 && absent(token)) return null;
                 Object value = typed(token);
                 if (values.size() == 1 && numericMarker != null && numericMarker.equals(value)) return null;
@@ -108,35 +111,36 @@ public final class BaseInputAdapter implements Serializable {
     private boolean absent(Object value) {
         return value == null || "".equals(value)
                 || (marker != null && (value instanceof CharSequence || value instanceof Number)
-                        && marker.equals(value.toString()));
+                        && marker.equals(CanonicalFloatingDecimal.formatObject(value)));
     }
 
     private Object typed(Object value) {
-        return switch (type) {
-            case "INT", "INTEGER" -> {
-                if (value instanceof Integer) yield value;
-                if (value instanceof Long n) yield Math.toIntExact(n);
-                if (value instanceof Byte || value instanceof Short) yield ((Number) value).intValue();
-                yield decimal(value).intValueExact();
-            }
-            case "BIGINT" -> {
-                if (value instanceof Long) yield value;
+        switch (type) {
+            case "INT":
+            case "INTEGER":
+                if (value instanceof Integer) return value;
+                if (value instanceof Long) return Math.toIntExact(((Long) value).longValue());
+                if (value instanceof Byte || value instanceof Short) return ((Number) value).intValue();
+                return decimal(value).intValueExact();
+            case "BIGINT":
+                if (value instanceof Long) return value;
                 if (value instanceof Integer || value instanceof Short || value instanceof Byte) {
-                    yield ((Number) value).longValue();
+                    return ((Number) value).longValue();
                 }
-                yield decimal(value).longValueExact();
-            }
-            case "DOUBLE" -> {
-                if (value instanceof Double number && Double.isFinite(number)) yield value;
-                double number = Double.parseDouble(String.valueOf(value));
+                return decimal(value).longValueExact();
+            case "DOUBLE":
+                if (value instanceof Double && Double.isFinite(((Double) value).doubleValue())) {
+                    return value;
+                }
+                double number = Double.parseDouble(CanonicalFloatingDecimal.formatObject(value));
                 if (!Double.isFinite(number)) throw new NumberFormatException("non-finite number");
-                yield number;
-            }
-            default -> value;
-        };
+                return number;
+            default:
+                return value;
+        }
     }
 
     private static BigDecimal decimal(Object value) {
-        return new BigDecimal(String.valueOf(value));
+        return new BigDecimal(CanonicalFloatingDecimal.formatObject(value));
     }
 }

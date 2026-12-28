@@ -1,5 +1,6 @@
 package com.example.featuredag.operator;
 
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.operator.builtin.*;
 import org.junit.Test;
 import java.util.*;
@@ -142,12 +143,12 @@ public class BorrowedArgumentsBatchTest {
     }
 
     @Test public void remainingScalarAdaptersKeepRowResultsAfterArgumentReuse() {
-        List<Integer> a = List.of(1, 4);
-        List<Integer> b = List.of(2, 8);
+        List<Integer> a = Jdk8Compat.listOf(1, 4);
+        List<Integer> b = Jdk8Compat.listOf(2, 8);
         Object[][] sequences = {{a}, {b}, {null}};
         Object[][] pairs = {{a, b}, {b, a}, {null, b}};
         Object[][] thresholds = {{a, 2}, {b, 3}, {null, 0}};
-        verify(new FindIndicesAnyOperator(), new Object[][]{{a, List.of(4)}, {b, List.of(2)}, {null, b}});
+        verify(new FindIndicesAnyOperator(), new Object[][]{{a, Jdk8Compat.listOf(4)}, {b, Jdk8Compat.listOf(2)}, {null, b}});
         verify(new AppendOperator(), pairs);
         verify(new CalculateSequenceSubOperator(), sequences);
         verify(new CompareGreaterOperator(), thresholds);
@@ -156,15 +157,19 @@ public class BorrowedArgumentsBatchTest {
         verify(new DateFormatOperator(), new Object[][]{{0L, "HH"}, {86400000L, "dd"}, {null, "dd"}});
         verify(new DiscreteOperator(), new Object[][]{{a, b}, {b, a}, {"bad", a}});
         verify(new DivOperator(), thresholds);
-        verify(new GroupCountConcatOperator(), new Object[][]{{List.of("a", "a")}, {List.of("b")}, {null}});
+        verify(new GroupCountConcatOperator(), new Object[][]{{Jdk8Compat.listOf("a", "a")}, {Jdk8Compat.listOf("b")}, {null}});
         verify(new HitOperator(), new Object[][]{
-                {List.of(Map.of("key", "a")), List.of("a")}, {List.of(), List.of("b")}, {null, List.of()}});
+                {Jdk8Compat.listOf(Jdk8Compat.<String, Object>mapOf("key", "a")), Jdk8Compat.listOf("a")},
+                {Jdk8Compat.listOf(), Jdk8Compat.listOf("b")},
+                {null, Jdk8Compat.listOf()}});
         verify(new IntersectionOperator(), pairs);
-        verify(new JoinOperator(), new Object[][]{{List.of("a", "b")}, {List.of("c")}, {null}});
+        verify(new JoinOperator(), new Object[][]{{Jdk8Compat.listOf("a", "b")}, {Jdk8Compat.listOf("c")}, {null}});
         verify(new ListConcatOperator(), new Object[][]{
-                {List.of("a"), List.of("b")}, {List.of("x"), List.of("y")}, {null, List.of()}});
+                {Jdk8Compat.listOf("a"), Jdk8Compat.listOf("b")},
+                {Jdk8Compat.listOf("x"), Jdk8Compat.listOf("y")},
+                {null, Jdk8Compat.listOf()}});
         verify(new LogBaseOperator(), new Object[][]{{a, 2, 10}, {b, 3, 20}, {null, 2, 10}});
-        verify(new LowerOperator(), new Object[][]{{List.of("A", "B")}, {"C"}, {null}});
+        verify(new LowerOperator(), new Object[][]{{Jdk8Compat.listOf("A", "B")}, {"C"}, {null}});
         verify(new MeanOperator(), sequences);
         verify(new SubOperator(), thresholds);
     }

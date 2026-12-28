@@ -1,5 +1,6 @@
 package com.example.featuredag.runtime;
 
+import com.example.featuredag.internal.CanonicalFloatingDecimal;
 import com.example.featuredag.operator.SequenceKeyDomain;
 import com.example.featuredag.operator.SequenceKeyDomains;
 
@@ -53,6 +54,6 @@ public final class SequenceIndexRegistry {
         return new SequenceIndexRegistry().register(
                 SequenceKeyDomains.INDUSTRY,
                 (block, index) -> block.columnValueAt("industryId", index),
-                key -> String.valueOf(key));
+                key -> CanonicalFloatingDecimal.formatObject(key));
     }
 }

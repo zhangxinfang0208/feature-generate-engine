@@ -1,5 +1,6 @@
 package com.example.featuredag.operator;
 
+import com.example.featuredag.internal.Jdk8Compat;
 import org.junit.Test;
 
 import java.util.ArrayList;
@@ -12,15 +13,38 @@ import java.util.Random;
 import static org.junit.Assert.*;
 
 public class SequenceMatchIndexTest {
-    private record Collision(int value) {
-        @Override public int hashCode() { return 7; }
+    private static final class Collision {
+        private final int value;
+
+        private Collision(int value) {
+            this.value = value;
+        }
+
+        public int value() {
+            return value;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return this == other || (other instanceof Collision && value == ((Collision) other).value);
+        }
+
+        @Override
+        public int hashCode() {
+            return 7;
+        }
+
+        @Override
+        public String toString() {
+            return "Collision[value=" + value + "]";
+        }
     }
 
     @Test
     public void collisionsNullAndMixedKeysMatchLinearScan() {
-        var values = new ArrayList<Object>(Arrays.asList(null, 1, "1", null));
+        List<Object> values = new ArrayList<Object>(Arrays.<Object>asList(null, 1, "1", null));
         for (int i = 0; i < 256; i++) values.add(new Collision(i % 83));
-        check(values, Arrays.asList(null, 1, "1", 1L, new Collision(0), new Collision(70), new Collision(-1)));
+        check(values, Arrays.<Object>asList(null, 1, "1", 1L, new Collision(0), new Collision(70), new Collision(-1)));
     }
 
     @Test
@@ -28,30 +52,30 @@ public class SequenceMatchIndexTest {
         Object key = new Object() {
             @Override public int hashCode() { throw new IllegalArgumentException("unhashable"); }
         };
-        assertEquals(List.of(), SequenceMatchIndex.positions(0, i -> null).positionsOf(key));
+        assertEquals(Jdk8Compat.listOf(), SequenceMatchIndex.positions(0, i -> null).positionsOf(key));
         for (SequenceMatchMode mode : SequenceMatchMode.values()) {
-            assertEquals(0, SequenceMatchIndex.counts(List.of(), mode).count(key));
+            assertEquals(0, SequenceMatchIndex.counts(Jdk8Compat.listOf(), mode).count(key));
         }
     }
 
     @Test
     public void emptyRepeatedAndSparseInputsRetainOrderAndReadOnlyResults() {
-        check(List.of(), List.of("x"));
-        check(Collections.nCopies(10000, 1), List.of(1, 2));
+        check(Jdk8Compat.listOf(), Jdk8Compat.listOf("x"));
+        check(Collections.nCopies(10000, 1), Jdk8Compat.listOf(1, 2));
         Random random = new Random(192);
         for (int n : new int[] {1, 3, 31, 300, 500, 1024, 17000}) {
-            var values = new ArrayList<Integer>();
+            List<Integer> values = new ArrayList<Integer>();
             for (int i = 0; i < n; i++) values.add(random.nextInt(n));
-            check(values, List.of(-1, 0, n / 2, n - 1, values.getLast()));
+            check(values, Jdk8Compat.listOf(-1, 0, n / 2, n - 1, Jdk8Compat.last(values)));
         }
     }
 
     private static void check(List<?> sequence, List<?> keys) {
-        var positions = SequenceMatchIndex.positions(sequence.size(), sequence::get);
-        var counts = SequenceMatchIndex.counts(sequence, SequenceMatchMode.FREQUENCY);
-        var hits = SequenceMatchIndex.counts(sequence, SequenceMatchMode.PRESENCE);
+        SequenceMatchIndex positions = SequenceMatchIndex.positions(sequence.size(), sequence::get);
+        SequenceMatchIndex counts = SequenceMatchIndex.counts(sequence, SequenceMatchMode.FREQUENCY);
+        SequenceMatchIndex hits = SequenceMatchIndex.counts(sequence, SequenceMatchMode.PRESENCE);
         for (Object key : keys) {
-            var expected = new ArrayList<Integer>();
+            List<Integer> expected = new ArrayList<Integer>();
             for (int i = 0; i < sequence.size(); i++) {
                 if (Objects.equals(sequence.get(i), key)) expected.add(i);
             }

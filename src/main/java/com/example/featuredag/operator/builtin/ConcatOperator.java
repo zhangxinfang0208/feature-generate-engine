@@ -2,6 +2,7 @@ package com.example.featuredag.operator.builtin;
 
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.operator.FloatingDecimalText;
 import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.BorrowedArgumentsKernel;
 import com.example.featuredag.operator.OperatorInputMetadata;
@@ -89,7 +90,7 @@ public final class ConcatOperator extends AbstractBuiltinOperator implements Bor
                 throw new IllegalArgumentException(
                         "concat does not support object value at argument " + index);
             }
-            result.append(String.valueOf(value));
+            result.append(FloatingDecimalText.formatObject(value));
         }
         return result.toString();
     }

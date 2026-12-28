@@ -1,5 +1,6 @@
 package com.example.featuredag.config;
 
+import com.example.featuredag.internal.Jdk8Compat;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -7,7 +8,6 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -15,9 +15,9 @@ import java.util.Objects;
 import java.util.Set;
 
 public final class FeatureConfigLoader {
-    private static final Set<String> TOP_LEVEL_PROPERTIES = Set.of(
+    private static final Set<String> TOP_LEVEL_PROPERTIES = Jdk8Compat.setOf(
             "features", "feature_set_name", "version");
-    private static final Set<String> FEATURE_PROPERTIES = Set.of(
+    private static final Set<String> FEATURE_PROPERTIES = Jdk8Compat.setOf(
             "name",
             "raw_name",
             "store_name",
@@ -40,7 +40,7 @@ public final class FeatureConfigLoader {
     private FeatureConfigLoader() {}
 
     public static FeatureSetConfig load(String json) {
-        if (json == null || json.isBlank()) {
+        if (json == null || Jdk8Compat.isBlank(json)) {
             throw new IllegalArgumentException("Feature config JSON must not be blank");
         }
         try {
@@ -85,7 +85,7 @@ public final class FeatureConfigLoader {
     public static FeatureSetConfig load(Path path) {
         Objects.requireNonNull(path, "path");
         try {
-            return load(Files.readString(path, StandardCharsets.UTF_8));
+            return load(Jdk8Compat.readString(path, StandardCharsets.UTF_8));
         } catch (IOException error) {
             throw new IllegalArgumentException("Failed to read feature config: " + path, error);
         }
@@ -112,7 +112,7 @@ public final class FeatureConfigLoader {
     private static String closestLikelyProperty(
             String property,
             Set<String> knownProperties) {
-        if (property == null || property.isBlank()) return null;
+        if (property == null || Jdk8Compat.isBlank(property)) return null;
         String closest = null;
         int closestDistance = Integer.MAX_VALUE;
         for (String known : knownProperties) {

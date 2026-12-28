@@ -1,7 +1,8 @@
 package com.example.featuredag.runtime;
 
+import com.example.featuredag.internal.Jdk8Compat;
+
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -29,7 +30,7 @@ public final class InMemoryRuntimeObserver implements RuntimeObserver {
     }
 
     public synchronized List<ExecutionDiagnostics> snapshots() {
-        return List.copyOf(new ArrayList<>(entries));
+        return Jdk8Compat.copyOfList(entries);
     }
 
     public synchronized ExecutionDiagnostics latest() {

@@ -7,6 +7,7 @@ import com.example.featuredag.definition.FeatureRole;
 import com.example.featuredag.definition.OutputPolicy;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.expression.ExpressionParser;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.LogicalDagBuilder;
 import com.example.featuredag.operator.OperatorRegistry;
@@ -20,8 +21,7 @@ import com.example.featuredag.planning.LogicalDagOptimizer;
 import org.junit.Test;
 
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.NoSuchElementException;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertSame;
@@ -37,13 +37,13 @@ public class FeatureOutputDoubleWideningTest {
     @Test
     public void addWithAllIntOperandsWidensToDoubleWhenDeclaredDouble() {
         OperatorRegistry registry = OperatorRegistry.standard();
-        List<FeatureDefinition> definitions = List.of(
+        List<FeatureDefinition> definitions = Jdk8Compat.listOf(
                 FeatureDefinition.raw("clicks", DataType.INT, EntityScope.USER, null),
                 FeatureDefinition.raw("bonus", DataType.INT, EntityScope.USER, null),
                 FeatureDefinition.derived(
                         "total", DataType.DOUBLE, "add(clicks, bonus)", OutputPolicy.OUTPUT));
         LogicalDag dag = new LogicalDagBuilder(new ExpressionParser(), registry)
-                .build(definitions, Set.of("total"));
+                .build(definitions, Jdk8Compat.setOf("total"));
         PhysicalPlan plan = new PhysicalPlanner(registry).plan(
                 new LogicalDagOptimizer(registry).analyze(dag),
                 ExecutionEnvironment.OFFLINE,
@@ -51,7 +51,8 @@ public class FeatureOutputDoubleWideningTest {
 
         ExecutionResult result = new DagRuntime(registry).execute(
                 plan,
-                ExecutionContext.offlineRow("add-widen-case", Map.of("clicks", 3, "bonus", 4)));
+                ExecutionContext.offlineRow(
+                        "add-widen-case", Jdk8Compat.<String, Object>mapOf("clicks", 3, "bonus", 4)));
 
         Object raw = result.feature("total").raw();
         assertTrue("expected Double, got " + raw.getClass(), raw instanceof Double);
@@ -61,12 +62,12 @@ public class FeatureOutputDoubleWideningTest {
     @Test
     public void minWinningIntegerLiteralWidensToDoubleWhenDeclaredDouble() {
         OperatorRegistry registry = OperatorRegistry.standard();
-        List<FeatureDefinition> definitions = List.of(
+        List<FeatureDefinition> definitions = Jdk8Compat.listOf(
                 FeatureDefinition.raw("score", DataType.DOUBLE, EntityScope.USER, null),
                 FeatureDefinition.derived(
                         "score_cap", DataType.DOUBLE, "min(score, 5)", OutputPolicy.OUTPUT));
         LogicalDag dag = new LogicalDagBuilder(new ExpressionParser(), registry)
-                .build(definitions, Set.of("score_cap"));
+                .build(definitions, Jdk8Compat.setOf("score_cap"));
         PhysicalPlan plan = new PhysicalPlanner(registry).plan(
                 new LogicalDagOptimizer(registry).analyze(dag),
                 ExecutionEnvironment.OFFLINE,
@@ -75,7 +76,8 @@ public class FeatureOutputDoubleWideningTest {
         // score = 7.0 >= 5，min 的胜出参数是整型字面量 5，验证边界仍定宽为 Double。
         ExecutionResult result = new DagRuntime(registry).execute(
                 plan,
-                ExecutionContext.offlineRow("min-widen-case", Map.of("score", 7.0)));
+                ExecutionContext.offlineRow(
+                        "min-widen-case", Jdk8Compat.<String, Object>mapOf("score", 7.0)));
 
         Object raw = result.feature("score_cap").raw();
         assertTrue("expected Double, got " + raw.getClass(), raw instanceof Double);
@@ -85,7 +87,7 @@ public class FeatureOutputDoubleWideningTest {
     @Test
     public void intSequenceWidensEachElementWhenDeclaredDouble() {
         OperatorRegistry registry = OperatorRegistry.standard();
-        List<FeatureDefinition> definitions = List.of(
+        List<FeatureDefinition> definitions = Jdk8Compat.listOf(
                 FeatureDefinition.builder()
                         .name("numbers")
                         .role(FeatureRole.RAW)
@@ -103,7 +105,7 @@ public class FeatureOutputDoubleWideningTest {
                         .declaredValueShape(ValueShape.SEQUENCE)
                         .build());
         LogicalDag dag = new LogicalDagBuilder(new ExpressionParser(), registry)
-                .build(definitions, Set.of("selected"));
+                .build(definitions, Jdk8Compat.setOf("selected"));
         PhysicalPlan plan = new PhysicalPlanner(registry).plan(
                 new LogicalDagOptimizer(registry).analyze(dag),
                 ExecutionEnvironment.OFFLINE,
@@ -112,19 +114,20 @@ public class FeatureOutputDoubleWideningTest {
         ExecutionResult single = new DagRuntime(registry).execute(
                 plan,
                 ExecutionContext.offlineRow(
-                        "sequence-widen-case", Map.of("numbers", List.of(1, 2, 3))));
-        assertEquals(List.of(1.0, 3.0), single.feature("selected").raw());
+                        "sequence-widen-case",
+                        Jdk8Compat.<String, Object>mapOf("numbers", Jdk8Compat.listOf(1, 2, 3))));
+        assertEquals(Jdk8Compat.listOf(1.0, 3.0), single.feature("selected").raw());
 
         ExecutionResult batch = new DagRuntime(registry).execute(
                 plan,
                 ExecutionContext.offlineBatch(
                         "sequence-widen-batch-case",
-                        List.of(
-                                Map.of("numbers", List.of(1, 2, 3)),
-                                Map.of("numbers", List.of(4, 5, 6)))));
+                        Jdk8Compat.listOf(
+                                Jdk8Compat.<String, Object>mapOf("numbers", Jdk8Compat.listOf(1, 2, 3)),
+                                Jdk8Compat.<String, Object>mapOf("numbers", Jdk8Compat.listOf(4, 5, 6)))));
         OfflineBatchValue values = (OfflineBatchValue) batch.feature("selected");
-        assertEquals(List.of(1.0, 3.0), values.valueAt(0));
-        assertEquals(List.of(4.0, 6.0), values.valueAt(1));
+        assertEquals(Jdk8Compat.listOf(1.0, 3.0), values.valueAt(0));
+        assertEquals(Jdk8Compat.listOf(4.0, 6.0), values.valueAt(1));
     }
 
     @Test
@@ -139,22 +142,22 @@ public class FeatureOutputDoubleWideningTest {
                 .declaredValueShape(ValueShape.SEQUENCE)
                 .build();
         LogicalDag dag = new LogicalDagBuilder(new ExpressionParser(), registry)
-                .build(List.of(numbers), Set.of("numbers"));
+                .build(Jdk8Compat.listOf(numbers), Jdk8Compat.setOf("numbers"));
         PhysicalPlan plan = new PhysicalPlanner(registry).plan(
                 new LogicalDagOptimizer(registry).analyze(dag),
                 ExecutionEnvironment.OFFLINE,
                 "double-zero-copy-case");
         ExecutionContext context = ExecutionContext.offlineBatch(
                 "double-zero-copy-case",
-                List.of(
-                        Map.of("numbers", List.of(1.0, 2.0)),
-                        Map.of("numbers", List.of(3.0, 4.0))));
+                Jdk8Compat.listOf(
+                        Jdk8Compat.<String, Object>mapOf("numbers", Jdk8Compat.listOf(1.0, 2.0)),
+                        Jdk8Compat.<String, Object>mapOf("numbers", Jdk8Compat.listOf(3.0, 4.0))));
 
         ExecutionResult result = new DagRuntime(registry).execute(plan, context);
         PhysicalNode source = plan.nodes().stream()
                 .filter(node -> node.executorType() == ExecutorType.SOURCE_BINDING)
                 .findFirst()
-                .orElseThrow();
+                .orElseThrow(NoSuchElementException::new);
 
         assertSame(context.resultSlots().get(source.outputSlot()), result.feature("numbers"));
     }

@@ -1,5 +1,6 @@
 package com.example.featuredag.performance;
 
+import com.example.featuredag.api.FeatureDagEngine;
 import com.example.featuredag.api.GenerateResult;
 import com.example.featuredag.api.OnlineGenerateRequest;
 import org.junit.Test;
@@ -19,7 +20,7 @@ public class LargeOnlineWorkloadTest {
         assertEquals(320, workload.targets().size());
         assertEquals(240, workload.request(0).sharedValues().size());
         assertEquals(80, workload.request(0).candidates().get(0).size());
-        var engine = workload.engine(false);
+        FeatureDagEngine engine = workload.engine(false);
         for (int requestIndex = 0; requestIndex < 3; requestIndex++) {
             OnlineGenerateRequest request = workload.request(requestIndex);
             GenerateResult result = engine.generate(request);

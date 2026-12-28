@@ -1,5 +1,7 @@
 package com.example.featuredag.api;
 
+import com.example.featuredag.internal.Jdk8Compat;
+
 import java.util.List;
 import java.util.Objects;
 
@@ -13,7 +15,7 @@ public final class OnlineBatchGenerateResult {
             List<GenerateResult> groupResults) {
         this.executionId = Objects.requireNonNull(executionId, "executionId");
         Objects.requireNonNull(groupResults, "groupResults");
-        this.groupResults = List.copyOf(groupResults);
+        this.groupResults = Jdk8Compat.copyOfList(groupResults);
     }
 
     public String executionId() { return executionId; }

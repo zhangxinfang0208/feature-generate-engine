@@ -5,6 +5,7 @@ import com.example.featuredag.definition.EntityScope;
 import com.example.featuredag.definition.FeatureDefinition;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.expression.ExpressionParser;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.LogicalDagBuilder;
 import com.example.featuredag.operator.OperatorRegistry;
@@ -15,7 +16,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -30,8 +30,8 @@ public final class EventPassthroughCodecTest {
     @Test
     public void passthroughKeepsFieldNamesValuesAndTypes() {
         FeatureInputDecoder decoder = newDecoder();
-        Map<String, Object> decoded = decoder.decodeOffline(Map.of(
-                "events", List.of(Map.of(
+        Map<String, Object> decoded = decoder.decodeOffline(Jdk8Compat.<String, List<?>>mapOf(
+                "events", Jdk8Compat.<Map<String, Object>>listOf(Jdk8Compat.<String, Object>mapOf(
                         "item_id", "item-1",
                         "industry_id", "industry-1",
                         "timestamp", 1.5,
@@ -52,35 +52,35 @@ public final class EventPassthroughCodecTest {
     @Test
     public void dualKeysAndUnknownAttributesRetained() {
         FeatureInputDecoder decoder = newDecoder();
-        Map<String, Object> decoded = decoder.decodeOffline(Map.of(
-                "events", List.of(Map.of(
+        Map<String, Object> decoded = decoder.decodeOffline(Jdk8Compat.<String, List<?>>mapOf(
+                "events", Jdk8Compat.<Map<String, Object>>listOf(Jdk8Compat.<String, Object>mapOf(
                         "item_id", "snake-item",
                         "itemId", "camel-item",
                         "timestamp", 3L,
-                        "tags", List.of("hot", "new"),
+                        "tags", Jdk8Compat.listOf("hot", "new"),
                         "score", 5))));
         SequenceBlock events = (SequenceBlock) decoded.get("events");
         Map<String, Object> event = events.rowAtBaseIndex(0);
         assertEquals("snake-item", event.get("item_id"));
         assertEquals("camel-item", event.get("itemId"));
-        assertEquals(List.of("hot", "new"), event.get("tags"));
+        assertEquals(Jdk8Compat.listOf("hot", "new"), event.get("tags"));
         assertEquals(5, event.get("score"));
     }
 
     @Test
     public void deepImmutabilityIsolatesEngineFromCallerMutation() {
         FeatureInputDecoder decoder = newDecoder();
-        List<Object> tags = new ArrayList<>();
+        List<Object> tags = new ArrayList<Object>();
         tags.add("hot");
-        Map<String, Object> nested = new LinkedHashMap<>();
+        Map<String, Object> nested = new LinkedHashMap<String, Object>();
         nested.put("score", 9);
-        Map<String, Object> mutableEvent = new LinkedHashMap<>();
+        Map<String, Object> mutableEvent = new LinkedHashMap<String, Object>();
         mutableEvent.put("item_id", "item-2");
         mutableEvent.put("tags", tags);
         mutableEvent.put("nested", nested);
 
         Map<String, Object> decoded = decoder.decodeOffline(
-                Map.of("events", List.of(mutableEvent)));
+                Jdk8Compat.<String, List<?>>mapOf("events", Jdk8Compat.<Map<String, Object>>listOf(mutableEvent)));
         Map<String, Object> row =
                 ((SequenceBlock) decoded.get("events")).rowAtBaseIndex(0);
 
@@ -89,8 +89,8 @@ public final class EventPassthroughCodecTest {
         nested.put("score", 10);
         mutableEvent.put("item_id", "mutated");
         assertEquals("item-2", row.get("item_id"));
-        assertEquals(List.of("hot"), row.get("tags"));
-        assertEquals(Map.of("score", 9), row.get("nested"));
+        assertEquals(Jdk8Compat.listOf("hot"), row.get("tags"));
+        assertEquals(Jdk8Compat.<String, Object>mapOf("score", 9), row.get("nested"));
 
         // 输出事件 Map、嵌套 List、嵌套 Map 均不可修改。
         assertThrows(UnsupportedOperationException.class, () -> row.put("extra", 1));
@@ -101,7 +101,7 @@ public final class EventPassthroughCodecTest {
     }
 
     private static FeatureInputDecoder newDecoder() {
-        List<FeatureDefinition> definitions = List.of(
+        List<FeatureDefinition> definitions = Jdk8Compat.listOf(
                 FeatureDefinition.builder()
                         .name("events")
                         .role(com.example.featuredag.definition.FeatureRole.RAW)
@@ -112,7 +112,7 @@ public final class EventPassthroughCodecTest {
                         .build());
         LogicalDag dag = new LogicalDagBuilder(
                 new ExpressionParser(), OperatorRegistry.standard())
-                .build(definitions, Set.of("events"));
+                .build(definitions, Jdk8Compat.setOf("events"));
         return FeatureInputDecoder.from(dag);
     }
 }

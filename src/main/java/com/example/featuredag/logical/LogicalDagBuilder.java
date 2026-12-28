@@ -12,6 +12,8 @@ import com.example.featuredag.expression.AstLiteral;
 import com.example.featuredag.expression.AstNode;
 import com.example.featuredag.expression.AstObjectLiteral;
 import com.example.featuredag.expression.ExpressionParser;
+import com.example.featuredag.internal.CanonicalFloatingDecimal;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.operator.OperatorDefinition;
 import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.OperatorRegistry;
@@ -25,6 +27,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -113,12 +116,19 @@ public final class LogicalDagBuilder {
             LogicalNode producer = context.nodes.get(producerId);
             validateDeclaredType(definition, producer.outputType());
             validateDeclaredShapeAndScopes(definition, producer);
-            OutputRole role = switch (definition.role()) {
-                case MODEL_INPUT -> OutputRole.MODEL_INPUT;
-                case INTERMEDIATE -> OutputRole.INTERNAL;
-                default -> definition.outputPolicy() == OutputPolicy.OUTPUT
-                        ? OutputRole.TRANSFORM_OUTPUT : OutputRole.INTERNAL;
-            };
+            OutputRole role;
+            switch (definition.role()) {
+                case MODEL_INPUT:
+                    role = OutputRole.MODEL_INPUT;
+                    break;
+                case INTERMEDIATE:
+                    role = OutputRole.INTERNAL;
+                    break;
+                default:
+                    role = definition.outputPolicy() == OutputPolicy.OUTPUT
+                            ? OutputRole.TRANSFORM_OUTPUT : OutputRole.INTERNAL;
+                    break;
+            }
             // 边界类型优先取声明类型：C6 的安全数值提升场景下，特征输出节点仍需对外
             // 承诺声明类型（供运行时定宽、下游算子按声明类型推断）。
             DataType boundaryType = definition.dataType() != DataType.UNKNOWN
@@ -178,30 +188,35 @@ public final class LogicalDagBuilder {
      * 函数调用先递归构建参数子树，再落为 OperatorNode。
      */
     private String buildAst(AstNode ast, FeatureDefinition owner, BuildContext context) {
-        if (ast instanceof AstFeatureRef featureRef) {
+        if (ast instanceof AstFeatureRef) {
+            AstFeatureRef featureRef = (AstFeatureRef) ast;
             return buildFeature(featureRef.featureName(), context);
         }
-        if (ast instanceof AstLiteral literal) {
+        if (ast instanceof AstLiteral) {
+            AstLiteral literal = (AstLiteral) ast;
             return createLiteralNode(literal.value(), owner, context);
         }
-        if (ast instanceof AstArrayLiteral arrayLiteral) {
-            List<Object> values = new ArrayList<>();
+        if (ast instanceof AstArrayLiteral) {
+            AstArrayLiteral arrayLiteral = (AstArrayLiteral) ast;
+            List<Object> values = new ArrayList<Object>();
             for (AstNode element : arrayLiteral.elements()) {
                 values.add(toLiteralValue(element));
             }
             return createLiteralNode(immutableLiteralList(values), owner, context);
         }
-        if (ast instanceof AstObjectLiteral objectLiteral) {
-            Map<String, Object> value = new LinkedHashMap<>();
+        if (ast instanceof AstObjectLiteral) {
+            AstObjectLiteral objectLiteral = (AstObjectLiteral) ast;
+            Map<String, Object> value = new LinkedHashMap<String, Object>();
             for (Map.Entry<String, AstNode> entry : objectLiteral.fields().entrySet()) {
                 value.put(entry.getKey(), toLiteralValue(entry.getValue()));
             }
             return createLiteralNode(immutableLiteralMap(value), owner, context);
         }
-        if (ast instanceof AstCall call) {
+        if (ast instanceof AstCall) {
+            AstCall call = (AstCall) ast;
             validateInvocationStyle(call, owner);
             List<AstNode> arguments = bindNamedArguments(call, owner);
-            List<String> inputIds = new ArrayList<>();
+            List<String> inputIds = new ArrayList<String>();
             for (AstNode argument : arguments) {
                 inputIds.add(buildAst(argument, owner, context));
             }
@@ -317,21 +332,25 @@ public final class LogicalDagBuilder {
             }
             ordered.add(bound[index]);
         }
-        return List.copyOf(ordered);
+        return Jdk8Compat.copyOfList(ordered);
     }
 
     private Object toLiteralValue(AstNode node) {
         // 复合字面量在构图期折叠为普通不可变值，不为数组/对象内部元素创建额外逻辑节点。
-        if (node instanceof AstLiteral literal) return literal.value();
-        if (node instanceof AstArrayLiteral arrayLiteral) {
-            List<Object> values = new ArrayList<>();
+        if (node instanceof AstLiteral) {
+            return ((AstLiteral) node).value();
+        }
+        if (node instanceof AstArrayLiteral) {
+            AstArrayLiteral arrayLiteral = (AstArrayLiteral) node;
+            List<Object> values = new ArrayList<Object>();
             for (AstNode element : arrayLiteral.elements()) {
                 values.add(toLiteralValue(element));
             }
             return immutableLiteralList(values);
         }
-        if (node instanceof AstObjectLiteral objectLiteral) {
-            Map<String, Object> map = new LinkedHashMap<>();
+        if (node instanceof AstObjectLiteral) {
+            AstObjectLiteral objectLiteral = (AstObjectLiteral) node;
+            Map<String, Object> map = new LinkedHashMap<String, Object>();
             for (Map.Entry<String, AstNode> entry : objectLiteral.fields().entrySet()) {
                 map.put(entry.getKey(), toLiteralValue(entry.getValue()));
             }
@@ -341,12 +360,12 @@ public final class LogicalDagBuilder {
     }
 
     private static List<Object> immutableLiteralList(List<Object> values) {
-        return Collections.unmodifiableList(new ArrayList<>(values));
+        return Collections.unmodifiableList(new ArrayList<Object>(values));
     }
 
     /** 对象字面量冻结为不可变 Map（C7）：嵌套 List/Map 已由 toLiteralValue 递归冻结。 */
     private static Map<String, Object> immutableLiteralMap(Map<String, Object> values) {
-        return Collections.unmodifiableMap(new LinkedHashMap<>(values));
+        return Collections.unmodifiableMap(new LinkedHashMap<String, Object>(values));
     }
 
     /**
@@ -385,7 +404,7 @@ public final class LogicalDagBuilder {
             List<String> inputIds,
             FeatureDefinition owner,
             BuildContext context) {
-        List<LogicalNode> inputs = inputIds.stream().map(context.nodes::get).toList();
+        List<LogicalNode> inputs = Jdk8Compat.<LogicalNode>toList(inputIds.stream().map(context.nodes::get));
         // C6：输出类型/实体域/值形状由算子注册表基于输入节点推断
         OperatorDefinition definition;
         OperatorInference inference;
@@ -414,7 +433,7 @@ public final class LogicalDagBuilder {
                 inference.outputType(),
                 inference.entityScopes(),
                 inference.valueShape(),
-                Map.of(),
+                Jdk8Compat.<String, Object>mapOf(),
                 definition.deterministic(),
                 owner.name(),
                 owner.expressionContent());
@@ -504,7 +523,7 @@ public final class LogicalDagBuilder {
             unresolved.removeAll(order);
             throw new DagBuildException("Logical DAG contains a cycle; unresolved nodes: " + unresolved);
         }
-        return List.copyOf(order);
+        return Jdk8Compat.copyOfList(order);
     }
 
     private static DataType inferLiteralType(Object value) {
@@ -524,11 +543,14 @@ public final class LogicalDagBuilder {
     }
 
     private static ValueShape shapeForType(DataType type) {
-        return switch (type) {
-            case EVENT_SEQUENCE -> ValueShape.SEQUENCE;
-            case OBJECT -> ValueShape.OBJECT;
-            default -> ValueShape.SCALAR;
-        };
+        switch (type) {
+            case EVENT_SEQUENCE:
+                return ValueShape.SEQUENCE;
+            case OBJECT:
+                return ValueShape.OBJECT;
+            default:
+                return ValueShape.SCALAR;
+        }
     }
 
     private static String canonicalValue(Object value) {
@@ -536,15 +558,17 @@ public final class LogicalDagBuilder {
         if (value == null) {
             return frame("N", "");
         }
-        if (value instanceof List<?> list) {
+        if (value instanceof List<?>) {
+            List<?> list = (List<?>) value;
             StringBuilder payload = new StringBuilder();
             for (Object element : list) {
                 payload.append(frame("E", canonicalValue(element)));
             }
             return frame("L", payload.toString());
         }
-        if (value instanceof Map<?, ?> map) {
-            List<CanonicalMapEntry> entries = new ArrayList<>(map.size());
+        if (value instanceof Map<?, ?>) {
+            Map<?, ?> map = (Map<?, ?>) value;
+            List<CanonicalMapEntry> entries = new ArrayList<CanonicalMapEntry>(map.size());
             for (Map.Entry<?, ?> entry : map.entrySet()) {
                 entries.add(new CanonicalMapEntry(
                         canonicalValue(entry.getKey()), canonicalValue(entry.getValue())));
@@ -563,7 +587,7 @@ public final class LogicalDagBuilder {
             return frame("M", payload.toString());
         }
         String atom = frame("T", value.getClass().getName())
-                + frame("V", String.valueOf(value));
+                + frame("V", CanonicalFloatingDecimal.formatObject(value));
         return frame("A", atom);
     }
 
@@ -571,7 +595,45 @@ public final class LogicalDagBuilder {
         return tag + payload.length() + ":" + payload;
     }
 
-    private record CanonicalMapEntry(String key, String value) {}
+    private static final class CanonicalMapEntry {
+        private final String key;
+        private final String value;
+
+        private CanonicalMapEntry(String key, String value) {
+            this.key = key;
+            this.value = value;
+        }
+
+        public String key() {
+            return key;
+        }
+
+        public String value() {
+            return value;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) {
+                return true;
+            }
+            if (!(other instanceof CanonicalMapEntry)) {
+                return false;
+            }
+            CanonicalMapEntry that = (CanonicalMapEntry) other;
+            return Objects.equals(key, that.key) && Objects.equals(value, that.value);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(key, value);
+        }
+
+        @Override
+        public String toString() {
+            return "CanonicalMapEntry[key=" + key + ", value=" + value + "]";
+        }
+    }
 
     private enum VisitState { VISITING, VISITED }
 

@@ -1,6 +1,7 @@
 package com.example.featuredag.api;
 
 import com.example.featuredag.definition.EntityScope;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.operator.OperatorDefinition;
 import com.example.featuredag.physical.ExecutionEnvironment;
 import com.example.featuredag.runtime.ObservabilityOptions;
@@ -36,8 +37,8 @@ public final class InitOptions {
 
     private InitOptions(Builder builder) {
         this.propagateMissingInputs = builder.propagateMissingInputs;
-        this.onlineSequenceFusion = builder.onlineSequenceFusion;
         this.standalonePositionReuseEnabled = builder.standalonePositionReuseEnabled;
+        this.onlineSequenceFusion = builder.onlineSequenceFusion;
         this.environment = Objects.requireNonNull(builder.environment, "environment");
         this.planId = blankToNull(builder.planId);
         this.targetFeatures = Collections.unmodifiableSet(
@@ -59,7 +60,9 @@ public final class InitOptions {
         this.operatorExtensions = Collections.unmodifiableList(
                 new ArrayList<OperatorDefinition>(builder.operatorExtensions));
         boolean useDefaults = builder.fusionExtensions == null;
-        this.fusionExtensions = useDefaults ? List.of() : List.copyOf(builder.fusionExtensions);
+        this.fusionExtensions = useDefaults
+                ? Jdk8Compat.<FusionExtension>listOf()
+                : Jdk8Compat.copyOfList(builder.fusionExtensions);
         // 未设置总开关时保留旧调用的行为。显式关闭始终优先，与 Builder 调用顺序无关。
         this.fusionEnabled = builder.fusionEnabled != null
                 ? builder.fusionEnabled : onlineSequenceFusion || !fusionExtensions.isEmpty();
@@ -67,14 +70,14 @@ public final class InitOptions {
     }
 
     private List<FusionExtension> resolveFusionExtensions(boolean useDefaults) {
-        if (!fusionEnabled) return List.of();
+        if (!fusionEnabled) return Jdk8Compat.<FusionExtension>listOf();
         if (onlineSequenceFusion) {
             // 兼容原开关只追加在线计数和存在性规则的约定，保留重复注册校验。
             if (environment != ExecutionEnvironment.ONLINE) return fusionExtensions;
             List<FusionExtension> extensions = new ArrayList<>();
             extensions.add(new SequenceMatchFusion());
             extensions.addAll(fusionExtensions);
-            return List.copyOf(extensions);
+            return Jdk8Compat.copyOfList(extensions);
         }
         return useDefaults ? FusionExtension.standard() : fusionExtensions;
     }
@@ -180,7 +183,7 @@ public final class InitOptions {
         private final Set<String> targetFeatures = new LinkedHashSet<>();
         private final Map<String, Set<EntityScope>> rawFeatureScopes = new LinkedHashMap<>();
         private final Set<EntityScope> defaultRawFeatureScopes = new LinkedHashSet<>(
-                Set.of(EntityScope.USER));
+                Jdk8Compat.setOf(EntityScope.USER));
         private RuntimeObservabilityController observabilityController =
                 new RuntimeObservabilityController(ObservabilityOptions.builder().build());
         private RuntimeObserver runtimeObserver = RuntimeObserver.noop();

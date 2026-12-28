@@ -1,10 +1,12 @@
 package com.example.featuredag.operator;
 
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.operator.builtin.InitialBusinessOperators;
 
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -16,11 +18,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * 推断与求值实现位于 {@code operator.builtin} 包中的独立 Java 类。
  */
 public final class OperatorRegistry {
-    private final Map<String, OperatorDefinition> definitions = new ConcurrentHashMap<>();
-    private final Map<String, BatchOperatorKernel> batchKernels = new ConcurrentHashMap<>();
-    private final Map<String, BatchOperatorKernel> scalarBatchAdapters = new ConcurrentHashMap<>();
-
     private final boolean standalonePositionReuseEnabled;
+    private final Map<String, OperatorDefinition> definitions = new ConcurrentHashMap<String, OperatorDefinition>();
+    private final Map<String, BatchOperatorKernel> batchKernels = new ConcurrentHashMap<String, BatchOperatorKernel>();
+    private final Map<String, BatchOperatorKernel> scalarBatchAdapters = new ConcurrentHashMap<String, BatchOperatorKernel>();
 
     public OperatorRegistry() {
         this(false);
@@ -44,7 +45,7 @@ public final class OperatorRegistry {
                 ? (BatchOperatorKernel) definition : scalarAdapter;
         if (standalonePositionReuseEnabled && batch instanceof PositionBatchKernel
                 && batch.batchKernelKind() == BatchKernelKind.NATIVE && BatchPositionReuse.supportsReuse(definition)) {
-            PositionBatchKernel nativeKernel = (PositionBatchKernel) batch;
+            final PositionBatchKernel nativeKernel = (PositionBatchKernel) batch;
             batch = (RecoverableBatchOperatorKernel) call -> nativeKernel.evaluateBatch(call, true);
         }
         batchKernels.put(definition.name(), batch);
@@ -68,7 +69,7 @@ public final class OperatorRegistry {
             List<? extends OperatorInputMetadata> inputs) {
         OperatorDefinition definition = require(name);
         validateArity(definition, inputs.size());
-        return definition.infer(List.copyOf(inputs));
+        return definition.infer(Jdk8Compat.<OperatorInputMetadata>copyOfList(inputs));
     }
 
     public Object evaluate(String name, List<Object> arguments) {
@@ -104,8 +105,8 @@ public final class OperatorRegistry {
         BatchOperatorResult result = evaluateBatchRecovering(name, call, plannedKind);
         if (result.hasFailures()) {
             Map.Entry<Integer, RuntimeException> firstFailure = result.rowFailures().entrySet().stream()
-                    .min(Map.Entry.comparingByKey())
-                    .orElseThrow();
+                    .min(Map.Entry.<Integer, RuntimeException>comparingByKey())
+                    .orElseThrow(NoSuchElementException::new);
             throw new BatchOperatorEvaluationException(firstFailure.getKey(), firstFailure.getValue());
         }
         return result;
@@ -207,7 +208,7 @@ public final class OperatorRegistry {
             Class<T> semanticType) {
         Objects.requireNonNull(semanticType, "semanticType");
         OperatorDefinition definition = definitions.get(operatorName);
-        if (definition == null) return Optional.empty();
+        if (definition == null) return Optional.<T>empty();
         return definition.semantics().stream()
                 .filter(semanticType::isInstance)
                 .map(semanticType::cast)
@@ -260,9 +261,9 @@ public final class OperatorRegistry {
                     "Operator " + definition.name() + " declares " + parameterNames.size()
                             + " parameter names but maxArguments is " + definition.maxArguments());
         }
-        HashSet<String> uniqueNames = new HashSet<>();
+        HashSet<String> uniqueNames = new HashSet<String>();
         for (String parameterName : parameterNames) {
-            if (parameterName == null || parameterName.isBlank()) {
+            if (parameterName == null || Jdk8Compat.isBlank(parameterName)) {
                 throw new IllegalArgumentException(
                         "Operator " + definition.name() + " has a blank parameter name");
             }

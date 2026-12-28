@@ -1,5 +1,7 @@
 package com.example.featuredag.api;
 
+import com.example.featuredag.internal.Jdk8Compat;
+
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -25,7 +27,7 @@ public final class OnlineRequestGroup {
 
     private static String requireText(String value, String field) {
         Objects.requireNonNull(value, field);
-        if (value.isBlank()) throw new IllegalArgumentException(field + " must not be blank");
+        if (Jdk8Compat.isBlank(value)) throw new IllegalArgumentException(field + " must not be blank");
         return value;
     }
 }

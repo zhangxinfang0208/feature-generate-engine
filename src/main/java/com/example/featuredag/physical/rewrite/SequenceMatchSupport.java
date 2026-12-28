@@ -3,9 +3,11 @@ package com.example.featuredag.physical.rewrite;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.EntityScope;
 import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.logical.FeatureOutputNode;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.LogicalNode;
+import com.example.featuredag.logical.NodeInput;
 import com.example.featuredag.logical.OperatorNode;
 import com.example.featuredag.logical.SourceNode;
 import com.example.featuredag.operator.OperatorRegistry;
@@ -19,7 +21,6 @@ import com.example.featuredag.physical.PhysicalExecutorIds;
 import com.example.featuredag.planning.OptimizedLogicalPlan;
 
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 
 /** C8/C10：等值序列匹配规则共用的子图校验和计数执行器配置。 */
@@ -39,10 +40,11 @@ final class SequenceMatchSupport {
     static Optional<OperatorNode> matchPositions(
             OptimizedLogicalPlan optimized, OperatorRegistry operators, LogicalNode pos) {
         LogicalDag dag = optimized.dag();
-        if (!(pos instanceof OperatorNode positions) || !exclusive(optimized, pos)
+        if (!(pos instanceof OperatorNode) || !exclusive(optimized, pos)
                 || !matches(optimized, operators, pos, SequenceMatchSemantic.POSITIONS, 2, ValueShape.SEQUENCE)) {
             return Optional.empty();
         }
+        OperatorNode positions = (OperatorNode) pos;
         LogicalNode seq = dag.node(pos.inputs().get(0).nodeId());
         LogicalNode key = dag.node(pos.inputs().get(1).nodeId());
         if (!isStringSource(dag, seq, ValueShape.SEQUENCE) || seq.entityScopes().contains(EntityScope.ITEM)
@@ -55,12 +57,13 @@ final class SequenceMatchSupport {
     // C9：按依赖顺序记录融合节点，最后一个节点保留输出槽，外部输入只有序列和候选键。
     static PhysicalRewrite rewrite(PhysicalRewriteRule rule, SequenceMatchMode mode,
             OperatorNode positions, List<String> consumed) {
-        var inputs = positions.inputs();
-        return new PhysicalRewrite(rule.ruleId(), rule.priority(), 1L, consumed.getLast(),
-                consumed, List.of(inputs.get(0).nodeId(), inputs.get(1).nodeId()), PhysicalExecutorIds.SEQUENCE_MATCH,
+        List<NodeInput> inputs = positions.inputs();
+        return new PhysicalRewrite(rule.ruleId(), rule.priority(), 1L, Jdk8Compat.last(consumed),
+                consumed, Jdk8Compat.listOf(inputs.get(0).nodeId(), inputs.get(1).nodeId()),
+                PhysicalExecutorIds.SEQUENCE_MATCH,
                 ExecutionStage.CANDIDATE_BATCH, ExecutionMode.BATCH, CachePolicy.NONE,
                 MaterializationPolicy.LAZY, true,
-                Map.of("matchMode", mode, "sourceOperator", positions.operatorName()));
+                Jdk8Compat.<String, Object>mapOf("matchMode", mode, "sourceOperator", positions.operatorName()));
     }
 
     private static boolean isStringSource(LogicalDag dag, LogicalNode input, ValueShape shape) {
@@ -68,8 +71,8 @@ final class SequenceMatchSupport {
     }
 
     static boolean isSource(LogicalDag dag, LogicalNode input, ValueShape shape) {
-        return input instanceof FeatureOutputNode output && input.valueShape() == shape
-                && dag.node(output.producerNodeId()) instanceof SourceNode;
+        return input instanceof FeatureOutputNode && input.valueShape() == shape
+                && dag.node(((FeatureOutputNode) input).producerNodeId()) instanceof SourceNode;
     }
 
     static boolean exclusive(OptimizedLogicalPlan plan, LogicalNode node) {
@@ -84,7 +87,11 @@ final class SequenceMatchSupport {
 
     static boolean matchesSemantic(OptimizedLogicalPlan plan, OperatorRegistry registry, LogicalNode node,
             SequenceMatchSemantic semantic, int arity, ValueShape shape) {
-        return node instanceof OperatorNode op && op.inputs().size() == arity
+        if (!(node instanceof OperatorNode)) {
+            return false;
+        }
+        OperatorNode op = (OperatorNode) node;
+        return op.inputs().size() == arity
                 && op.valueShape() == shape
                 && plan.metadata().node(op.nodeId()).cacheEligible()
                 && registry.semantic(op.operatorName(), SequenceMatchSemantic.class).orElse(null) == semantic;

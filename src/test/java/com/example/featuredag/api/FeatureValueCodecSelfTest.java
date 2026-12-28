@@ -5,6 +5,7 @@ import com.example.featuredag.definition.EntityScope;
 import com.example.featuredag.definition.FeatureDefinition;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.expression.ExpressionParser;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.LogicalDagBuilder;
 import com.example.featuredag.operator.OperatorRegistry;
@@ -15,13 +16,12 @@ import com.example.featuredag.runtime.SequenceBlock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 public final class FeatureValueCodecSelfTest {
     private FeatureValueCodecSelfTest() {}
 
     public static void run() {
-        List<FeatureDefinition> definitions = List.of(
+        List<FeatureDefinition> definitions = Jdk8Compat.<FeatureDefinition>listOf(
                 FeatureDefinition.builder()
                         .name("request_time")
                         .role(com.example.featuredag.definition.FeatureRole.RAW)
@@ -72,24 +72,24 @@ public final class FeatureValueCodecSelfTest {
                         .build());
         LogicalDag dag = new LogicalDagBuilder(
                 new ExpressionParser(), OperatorRegistry.standard())
-                .build(definitions, Set.of(
+                .build(definitions, Jdk8Compat.setOf(
                         "request_time", "ratings", "category", "payload", "scores", "events"));
 
         FeatureInputDecoder decoder = FeatureInputDecoder.from(dag);
-        Map<String, Object> offline = decoder.decodeOffline(Map.of(
-                "request_time", List.of(100L),
-                "ratings", List.of(1L, 0L, 1L),
-                "scores", List.of(1.0, 2.0),
-                "events", List.of(Map.of(
+        Map<String, Object> offline = decoder.decodeOffline(Jdk8Compat.<String, List<?>>mapOf(
+                "request_time", Jdk8Compat.listOf(100L),
+                "ratings", Jdk8Compat.listOf(1L, 0L, 1L),
+                "scores", Jdk8Compat.listOf(1.0, 2.0),
+                "events", Jdk8Compat.<Map<String, Object>>listOf(Jdk8Compat.<String, Object>mapOf(
                         "item_id", "item-1",
                         "industry_id", "industry-1",
                         "timestamp", 1L,
                         "event_type", "click",
                         "value", 2.0)),
-                "ignored", List.of("unused")));
+                "ignored", Jdk8Compat.listOf("unused")));
         assert offline.get("request_time").equals(100L) : offline;
-        assert offline.get("ratings").equals(List.of(1L, 0L, 1L)) : offline;
-        assert offline.get("scores").equals(List.of(1.0, 2.0)) : offline;
+        assert offline.get("ratings").equals(Jdk8Compat.listOf(1L, 0L, 1L)) : offline;
+        assert offline.get("scores").equals(Jdk8Compat.listOf(1.0, 2.0)) : offline;
         assert offline.get("events") instanceof SequenceBlock : offline;
         SequenceBlock events = (SequenceBlock) offline.get("events");
         assert events.size() == 1 : events.size();
@@ -97,38 +97,40 @@ public final class FeatureValueCodecSelfTest {
         assert events.rowAtBaseIndex(0).get("item_id").equals("item-1") : events;
 
         try {
-            decoder.decodeOffline(Map.of("request_time", List.of()));
+            decoder.decodeOffline(Jdk8Compat.<String, List<?>>mapOf(
+                    "request_time", Jdk8Compat.<Object>listOf()));
             throw new AssertionError("Empty scalar input must fail with feature context");
         } catch (IllegalArgumentException error) {
             assert error.getMessage().contains("request_time") : error.getMessage();
         }
 
-        Map<String, Object> shared = decoder.decodeOnlineShared(Map.of(
-                "request_time", List.of(100L),
-                "ratings", List.of(1L, 0L, 1L)));
+        Map<String, Object> shared = decoder.decodeOnlineShared(Jdk8Compat.<String, List<?>>mapOf(
+                "request_time", Jdk8Compat.listOf(100L),
+                "ratings", Jdk8Compat.listOf(1L, 0L, 1L)));
         assert !shared.containsKey("category") : shared;
-        List<Map<String, Object>> candidates = decoder.decodeOnlineCandidates(List.of(
-                Map.of("category", List.of("tech")),
-                Map.of("category", List.of("sports"))));
-        assert candidates.equals(List.of(
-                Map.of("category", "tech"),
-                Map.of("category", "sports"))) : candidates;
+        List<Map<String, Object>> candidates = decoder.decodeOnlineCandidates(
+                Jdk8Compat.<Map<String, List<?>>>listOf(
+                        Jdk8Compat.<String, List<?>>mapOf("category", Jdk8Compat.listOf("tech")),
+                        Jdk8Compat.<String, List<?>>mapOf("category", Jdk8Compat.listOf("sports"))));
+        assert candidates.equals(Jdk8Compat.<Map<String, Object>>listOf(
+                Jdk8Compat.<String, Object>mapOf("category", "tech"),
+                Jdk8Compat.<String, Object>mapOf("category", "sports"))) : candidates;
 
         FeatureOutputEncoder encoder = FeatureOutputEncoder.from(dag);
-        List<Object> nullable = new ArrayList<>();
+        List<Object> nullable = new ArrayList<Object>();
         nullable.add(null);
         List<?> nullOutput = encoder.encode("request_time", new ScalarValue(null));
-        assert nullOutput.size() == 1 && nullOutput.getFirst() == null : nullOutput;
+        assert nullOutput.size() == 1 && Jdk8Compat.first(nullOutput) == null : nullOutput;
         assert encoder.encode(
-                "ratings", new ListSequenceValue("codec-test", List.of(1L, 0L)))
-                .equals(List.of(1L, 0L));
+                "ratings", new ListSequenceValue("codec-test", Jdk8Compat.listOf(1L, 0L)))
+                .equals(Jdk8Compat.listOf(1L, 0L));
         assert encoder.encode(
-                "payload", new ScalarValue(List.of("nested")))
-                .equals(List.of(List.of("nested")));
+                "payload", new ScalarValue(Jdk8Compat.listOf("nested")))
+                .equals(Jdk8Compat.<List<String>>listOf(Jdk8Compat.listOf("nested")));
 
         List<?> copied = FeatureValueCollections.immutableList(nullable);
         nullable.set(0, "changed");
-        assert copied.getFirst() == null : copied;
+        assert Jdk8Compat.first(copied) == null : copied;
         try {
             copied.add(null);
             throw new AssertionError("Copied feature values must be immutable");

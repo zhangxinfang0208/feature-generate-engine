@@ -8,6 +8,7 @@ import com.example.featuredag.expression.AstCall;
 import com.example.featuredag.expression.AstLiteral;
 import com.example.featuredag.expression.ExpressionParseException;
 import com.example.featuredag.expression.ExpressionParser;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.operator.OperatorRegistry;
 import com.example.featuredag.physical.ExecutionEnvironment;
 import com.example.featuredag.physical.PhysicalPlan;
@@ -19,7 +20,6 @@ import com.example.featuredag.runtime.ExecutionResult;
 import org.junit.Test;
 
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
@@ -87,7 +87,7 @@ public final class NamedOperatorArgumentsTest {
         ExecutionResult result = new DagRuntime(registry).execute(
                 plan,
                 ExecutionContext.offlineRow(
-                        "named-constant-arguments", Map.<String, Object>of("a", 90000)));
+                        "named-constant-arguments", Jdk8Compat.<String, Object>mapOf("a", 90000)));
 
         assertEquals(Double.valueOf(25.0), result.feature("hours").raw());
         assertEquals(Long.valueOf(3600L), result.feature("previous_day").raw());

@@ -12,6 +12,8 @@ import com.example.featuredag.expression.AstFeatureRef;
 import com.example.featuredag.expression.AstNode;
 import com.example.featuredag.expression.AstObjectLiteral;
 import com.example.featuredag.expression.ExpressionParser;
+import com.example.featuredag.internal.CanonicalFloatingDecimal;
+import com.example.featuredag.internal.Jdk8Compat;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -42,7 +44,7 @@ public final class FeatureConfigMapper {
                 config,
                 requestedTargets,
                 scopeOverrides,
-                Set.of(EntityScope.USER));
+                Jdk8Compat.setOf(EntityScope.USER));
     }
 
     public static MappedFeatureSet map(
@@ -52,8 +54,8 @@ public final class FeatureConfigMapper {
             Set<EntityScope> defaultBaseScopes) {
         // 第一阶段：统一可选参数和集合默认值，后续代码只处理非 null 的规范化输入。
         Objects.requireNonNull(config, "config");
-        requestedTargets = requestedTargets == null ? Set.of() : requestedTargets;
-        scopeOverrides = scopeOverrides == null ? Map.of() : scopeOverrides;
+        requestedTargets = requestedTargets == null ? Jdk8Compat.<String>setOf() : requestedTargets;
+        scopeOverrides = scopeOverrides == null ? Jdk8Compat.<String, Set<EntityScope>>mapOf() : scopeOverrides;
         defaultBaseScopes = immutableNonEmptyScopes(defaultBaseScopes, "defaultBaseScopes");
 
         String featureSetName = requireText(config.featureSetName(), "feature_set_name");
@@ -92,7 +94,7 @@ public final class FeatureConfigMapper {
                     feature.type(), name, explicitDefinition);
             if (explicitDefinition
                     && definitionType == DefinitionType.BASE
-                    && feature.outputPolicy() != null && !feature.outputPolicy().isBlank()
+                    && feature.outputPolicy() != null && !Jdk8Compat.isBlank(feature.outputPolicy())
                     && configuredOutputPolicy != OutputPolicy.OUTPUT) {
                 throw new IllegalArgumentException(
                         "output_policy for BASE feature " + name + " must be OUTPUT");
@@ -133,7 +135,8 @@ public final class FeatureConfigMapper {
             } else {
                 // C2：DERIVED 必须携带表达式；声明形状和实体域将在逻辑推断后按 C6 再次核对。
                 String expression = requireText(feature.expression(), "expression for DERIVED feature " + name);
-                Set<EntityScope> configuredScopes = resolveScopes(name, feature.entityScopes(), Map.of());
+                Set<EntityScope> configuredScopes = resolveScopes(
+                        name, feature.entityScopes(), Jdk8Compat.<String, Set<EntityScope>>mapOf());
                 FeatureDefinition.Builder builder = FeatureDefinition.builder()
                         .name(name)
                         .role(FeatureRole.DERIVED)
@@ -161,11 +164,10 @@ public final class FeatureConfigMapper {
         // 第三阶段：确定真正需要构图的根，并生成稳定排序的外部输出描述。
         Set<String> targets = selectTargets(
                 entries, disabledFeatureNames, enabledDerived, requestedTargets);
-        List<FeatureOutputDescriptor> outputs = enabledDerived.stream()
+        List<FeatureOutputDescriptor> outputs = Jdk8Compat.toList(enabledDerived.stream()
                 .filter(entry -> targets.contains(entry.definition().name()))
                 .map(FeatureConfigMapper::toOutputDescriptor)
-                .sorted(outputComparator())
-                .toList();
+                .sorted(outputComparator()));
         requireUniqueStoreNames(outputs);
         LinkedHashSet<String> orderedTargets = new LinkedHashSet<>();
         for (FeatureOutputDescriptor output : outputs) orderedTargets.add(output.featureName());
@@ -183,7 +185,7 @@ public final class FeatureConfigMapper {
     }
 
     private static DefinitionType parseDefinitionType(String value, String featureName) {
-        if (value == null || value.isBlank()) return DefinitionType.BASE;
+        if (value == null || Jdk8Compat.isBlank(value)) return DefinitionType.BASE;
         return parseEnum(DefinitionType.class, value,
                 "definition_type for feature " + featureName);
     }
@@ -195,19 +197,23 @@ public final class FeatureConfigMapper {
     }
 
     private static OutputPolicy parseOutputPolicy(String value, String featureName) {
-        if (value == null || value.isBlank()) return OutputPolicy.OUTPUT;
+        if (value == null || Jdk8Compat.isBlank(value)) return OutputPolicy.OUTPUT;
         return parseEnum(OutputPolicy.class, value, "output_policy for feature " + featureName);
     }
 
     private static ValueShape parseValueShape(String value, String featureName) {
-        if (value == null || value.isBlank()) return null;
-        return switch (value.trim().toUpperCase(Locale.ROOT)) {
-            case "SCALAR" -> ValueShape.SCALAR;
-            case "SEQUENCE" -> ValueShape.SEQUENCE;
-            case "VECTOR" -> ValueShape.CANDIDATE_VECTOR;
-            default -> throw new IllegalArgumentException(
-                    "Invalid value_shape for feature " + featureName + ": " + value);
-        };
+        if (value == null || Jdk8Compat.isBlank(value)) return null;
+        switch (value.trim().toUpperCase(Locale.ROOT)) {
+            case "SCALAR":
+                return ValueShape.SCALAR;
+            case "SEQUENCE":
+                return ValueShape.SEQUENCE;
+            case "VECTOR":
+                return ValueShape.CANDIDATE_VECTOR;
+            default:
+                throw new IllegalArgumentException(
+                        "Invalid value_shape for feature " + featureName + ": " + value);
+        }
     }
 
     private static ValueShape resolveBaseValueShape(
@@ -297,17 +303,21 @@ public final class FeatureConfigMapper {
 
     private static void collectFeatureReferences(AstNode node, Set<String> references) {
         // 数组和对象字面量也可能嵌套特征引用，因此需要递归覆盖全部复合 AST 分支。
-        if (node instanceof AstFeatureRef featureRef) {
+        if (node instanceof AstFeatureRef) {
+            AstFeatureRef featureRef = (AstFeatureRef) node;
             references.add(featureRef.featureName());
-        } else if (node instanceof AstCall call) {
+        } else if (node instanceof AstCall) {
+            AstCall call = (AstCall) node;
             for (AstNode argument : call.arguments()) {
                 collectFeatureReferences(argument, references);
             }
-        } else if (node instanceof AstArrayLiteral arrayLiteral) {
+        } else if (node instanceof AstArrayLiteral) {
+            AstArrayLiteral arrayLiteral = (AstArrayLiteral) node;
             for (AstNode element : arrayLiteral.elements()) {
                 collectFeatureReferences(element, references);
             }
-        } else if (node instanceof AstObjectLiteral objectLiteral) {
+        } else if (node instanceof AstObjectLiteral) {
+            AstObjectLiteral objectLiteral = (AstObjectLiteral) node;
             for (AstNode field : objectLiteral.fields().values()) {
                 collectFeatureReferences(field, references);
             }
@@ -318,7 +328,7 @@ public final class FeatureConfigMapper {
         FeatureConfig config = entry.config();
         String name = entry.definition().name();
         // store_name 缺省时沿用特征名；未配置 order 的输出排在显式顺序之后。
-        String storeName = config.storeName() == null || config.storeName().isBlank()
+        String storeName = config.storeName() == null || Jdk8Compat.isBlank(config.storeName())
                 ? name : config.storeName().trim();
         int order = config.order() == null ? Integer.MAX_VALUE : config.order();
         return new FeatureOutputDescriptor(
@@ -355,7 +365,7 @@ public final class FeatureConfigMapper {
         Set<EntityScope> override = overrides.get(featureName);
         if (override != null) {
             // 覆盖项存在即完全替换配置值；显式空集合留给调用方表示“未声明”，再由上层应用默认域。
-            if (override.isEmpty()) return Set.of();
+            if (override.isEmpty()) return Jdk8Compat.setOf();
             return Collections.unmodifiableSet(new LinkedHashSet<>(override));
         }
         return Collections.unmodifiableSet(result);
@@ -418,7 +428,7 @@ public final class FeatureConfigMapper {
                 Number number = (Number) value;
                 try {
                     // 配置默认值必须是 long 范围内的精确整数，禁止小数截断或溢出回绕。
-                    return Long.valueOf(new BigDecimal(number.toString()).longValueExact());
+                    return Long.valueOf(new BigDecimal(CanonicalFloatingDecimal.formatObject(number)).longValueExact());
                 } catch (ArithmeticException | NumberFormatException error) {
                     throw invalidDefault(featureName, type, value);
                 }
@@ -455,17 +465,17 @@ public final class FeatureConfigMapper {
     }
 
     private static boolean hasText(String value) {
-        return value != null && !value.isBlank();
+        return value != null && !Jdk8Compat.isBlank(value);
     }
 
     private static void requireBlank(String value, String field) {
-        if (value != null && !value.isBlank()) {
+        if (value != null && !Jdk8Compat.isBlank(value)) {
             throw new IllegalArgumentException(field + " must be blank");
         }
     }
 
     private static String requireText(String value, String field) {
-        if (value == null || value.isBlank()) {
+        if (value == null || Jdk8Compat.isBlank(value)) {
             throw new IllegalArgumentException(field + " must not be blank");
         }
         return value.trim();
@@ -481,14 +491,96 @@ public final class FeatureConfigMapper {
         }
     }
 
-    private record DefinitionEntry(
-            DefinitionType definitionType,
-            OutputPolicy outputPolicy) {
-        boolean base() { return definitionType == DefinitionType.BASE; }
+    private static final class DefinitionEntry {
+        private final DefinitionType definitionType;
+        private final OutputPolicy outputPolicy;
+
+        private DefinitionEntry(
+                DefinitionType definitionType,
+                OutputPolicy outputPolicy) {
+            this.definitionType = definitionType;
+            this.outputPolicy = outputPolicy;
+        }
+
+        DefinitionType definitionType() {
+            return definitionType;
+        }
+
+        OutputPolicy outputPolicy() {
+            return outputPolicy;
+        }
+
+        boolean base() {
+            return definitionType == DefinitionType.BASE;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof DefinitionEntry)) return false;
+            DefinitionEntry that = (DefinitionEntry) o;
+            return Objects.equals(definitionType, that.definitionType)
+                    && Objects.equals(outputPolicy, that.outputPolicy);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(definitionType, outputPolicy);
+        }
+
+        @Override
+        public String toString() {
+            return "DefinitionEntry[definitionType=" + definitionType
+                    + ", outputPolicy=" + outputPolicy + "]";
+        }
     }
 
-    private record DerivedEntry(
-            FeatureConfig config,
-            FeatureDefinition definition,
-            int declarationIndex) {}
+    private static final class DerivedEntry {
+        private final FeatureConfig config;
+        private final FeatureDefinition definition;
+        private final int declarationIndex;
+
+        private DerivedEntry(
+                FeatureConfig config,
+                FeatureDefinition definition,
+                int declarationIndex) {
+            this.config = config;
+            this.definition = definition;
+            this.declarationIndex = declarationIndex;
+        }
+
+        FeatureConfig config() {
+            return config;
+        }
+
+        FeatureDefinition definition() {
+            return definition;
+        }
+
+        int declarationIndex() {
+            return declarationIndex;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof DerivedEntry)) return false;
+            DerivedEntry that = (DerivedEntry) o;
+            return declarationIndex == that.declarationIndex
+                    && Objects.equals(config, that.config)
+                    && Objects.equals(definition, that.definition);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(config, definition, declarationIndex);
+        }
+
+        @Override
+        public String toString() {
+            return "DerivedEntry[config=" + config
+                    + ", definition=" + definition
+                    + ", declarationIndex=" + declarationIndex + "]";
+        }
+    }
 }

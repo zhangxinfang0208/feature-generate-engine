@@ -8,9 +8,11 @@ import com.example.featuredag.config.MappedFeatureSet;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.definition.EntityScope;
 import com.example.featuredag.expression.ExpressionParser;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.LogicalDagBuilder;
 import com.example.featuredag.logical.LogicalDagPrinter;
+import com.example.featuredag.logical.LogicalNode;
 import com.example.featuredag.logical.SourceNode;
 import com.example.featuredag.operator.OperatorDefinition;
 import com.example.featuredag.operator.OperatorRegistry;
@@ -21,7 +23,10 @@ import com.example.featuredag.physical.PhysicalPlan;
 import com.example.featuredag.physical.PhysicalPlanner;
 import com.example.featuredag.physical.PhysicalPlanPrinter;
 import com.example.featuredag.physical.rewrite.PhysicalRewriteRegistry;
+import com.example.featuredag.physical.rewrite.PhysicalRewriteRule;
 import com.example.featuredag.planning.LogicalDagOptimizer;
+import com.example.featuredag.runtime.CacheKind;
+import com.example.featuredag.runtime.CacheStats;
 import com.example.featuredag.runtime.CandidateBatchValue;
 import com.example.featuredag.runtime.CandidateVectorValue;
 import com.example.featuredag.runtime.DagRuntime;
@@ -112,8 +117,9 @@ public final class FeatureDagEngine {
         Set<String> sharedInputs = new LinkedHashSet<>();
         Set<String> candidateInputs = new LinkedHashSet<>();
         // C3/C7：只读已构建的可达源节点；与解码器一致，按 ITEM 域划分在线输入。
-        for (var node : logicalDag.orderedNodes()) {
-            if (node instanceof SourceNode source) {
+        for (LogicalNode node : logicalDag.orderedNodes()) {
+            if (node instanceof SourceNode) {
+                SourceNode source = (SourceNode) node;
                 allInputs.add(source.sourceBinding());
                 (source.entityScopes().contains(EntityScope.ITEM) ? candidateInputs : sharedInputs)
                         .add(source.sourceBinding());
@@ -163,23 +169,23 @@ public final class FeatureDagEngine {
     public GenerateResult generate(GenerateRequest request) {
         Objects.requireNonNull(request, "request");
         int groupCount = request instanceof OnlineGenerateRequest ? 1 : 0;
-        int candidateCount = request instanceof OnlineGenerateRequest online
-                ? online.candidates().size()
+        int candidateCount = request instanceof OnlineGenerateRequest
+                ? ((OnlineGenerateRequest) request).candidates().size()
                 : 0;
         int offlineRowCount = request instanceof OfflineGenerateRequest ? 1 : 0;
         ExecutionObservation observation = startObservation(
                 request.executionId(), groupCount, candidateCount, offlineRowCount);
         try {
             if (environment == ExecutionEnvironment.OFFLINE) {
-                if (!(request instanceof OfflineGenerateRequest offline)) {
+                if (!(request instanceof OfflineGenerateRequest)) {
                     throw new IllegalArgumentException("OFFLINE engine requires OfflineGenerateRequest");
                 }
-                return generateOffline(offline, observation);
+                return generateOffline((OfflineGenerateRequest) request, observation);
             }
-            if (!(request instanceof OnlineGenerateRequest online)) {
+            if (!(request instanceof OnlineGenerateRequest)) {
                 throw new IllegalArgumentException("ONLINE engine requires OnlineGenerateRequest");
             }
-            return generateOnline(online, observation);
+            return generateOnline((OnlineGenerateRequest) request, observation);
         } catch (FeatureGenerationException error) {
             markFailure(observation, error);
             throw error;
@@ -263,7 +269,8 @@ public final class FeatureDagEngine {
             try {
                 ValueHandle value = execution.feature(output.featureName());
                 FeatureOutputEncoder.OutputSpec spec = outputEncoder.requireSpec(output.featureName());
-                if (value instanceof CandidateVectorValue vector) {
+                if (value instanceof CandidateVectorValue) {
+                    CandidateVectorValue vector = (CandidateVectorValue) value;
                     if (vector.size() != request.candidateCount()) {
                         throw new IllegalStateException("Candidate output size does not match input size");
                     }
@@ -387,7 +394,8 @@ public final class FeatureDagEngine {
                             error.getMessage(), planId, request.executionId(), output.featureName(), error);
                 }
             }
-            return GenerateResult.fromOwnedEncodedValues(request.executionId(), result, List.of());
+            return GenerateResult.fromOwnedEncodedValues(
+                    request.executionId(), result, Jdk8Compat.<Map<String, List<?>>>listOf());
         });
     }
 
@@ -411,7 +419,8 @@ public final class FeatureDagEngine {
                 try {
                     ValueHandle value = execution.feature(output.featureName());
                     FeatureOutputEncoder.OutputSpec outputSpec = outputEncoder.requireSpec(output.featureName());
-                    if (value instanceof OfflineBatchValue batch) {
+                    if (value instanceof OfflineBatchValue) {
+                        OfflineBatchValue batch = (OfflineBatchValue) value;
                         // 批输出逐行回填；行数不一致意味着某个 Kernel 破坏了 Batch 等价性约束。
                         if (batch.size() != rows.size()) {
                             throw new IllegalStateException(
@@ -476,7 +485,8 @@ public final class FeatureDagEngine {
                 try {
                     ValueHandle value = execution.feature(output.featureName());
                     FeatureOutputEncoder.OutputSpec outputSpec = outputEncoder.requireSpec(output.featureName());
-                    if (value instanceof CandidateVectorValue vector) {
+                    if (value instanceof CandidateVectorValue) {
+                        CandidateVectorValue vector = (CandidateVectorValue) value;
                         if (vector.size() != candidateResults.size()) {
                             throw new IllegalStateException(
                                     "Candidate output size " + vector.size()
@@ -511,7 +521,7 @@ public final class FeatureDagEngine {
                 ExecutionPhase.DECODE,
                 () -> ExecutionContext.onlineBatch(
                         request.executionId(),
-                        groups.stream().map(OnlineRequestGroup::executionId).toList(),
+                        Jdk8Compat.<String>toList(groups.stream().map(OnlineRequestGroup::executionId)),
                         inputDecoder.decodeOnlineSharedBatch(groups),
                         inputDecoder.decodeOnlineCandidateBatch(groups)));
         attachContext(observation, context);
@@ -534,7 +544,8 @@ public final class FeatureDagEngine {
                 try {
                     ValueHandle value = execution.feature(output.featureName());
                     FeatureOutputEncoder.OutputSpec outputSpec = outputEncoder.requireSpec(output.featureName());
-                    if (value instanceof RequestBatchValue batch) {
+                    if (value instanceof RequestBatchValue) {
+                        RequestBatchValue batch = (RequestBatchValue) value;
                         if (batch.size() != groups.size()) {
                             throw new IllegalStateException(
                                     "Online request batch output size " + batch.size()
@@ -546,7 +557,8 @@ public final class FeatureDagEngine {
                                     outputEncoder.encodeValue(
                                             output.featureName(), batch.valueAt(groupIndex), outputSpec));
                         }
-                    } else if (value instanceof CandidateBatchValue batch) {
+                    } else if (value instanceof CandidateBatchValue) {
+                        CandidateBatchValue batch = (CandidateBatchValue) value;
                         if (batch.size() != context.candidateCount()) {
                             throw new IllegalStateException(
                                     "Online candidate batch output size " + batch.size()
@@ -627,7 +639,7 @@ public final class FeatureDagEngine {
             publishRuntimeTrace(
                     context.executionId(),
                     new ExecutionResult(
-                            Map.of(),
+                            Jdk8Compat.<String, ValueHandle>mapOf(),
                             context.nodeStates(),
                             context.runtimeCache().snapshot()));
             throw attachRuntimeNodeContext(context, error);
@@ -639,11 +651,12 @@ public final class FeatureDagEngine {
             RuntimeException error) {
         // PR#21 兜底未命中：失败经 FailedValueHandle 在特征边界转成 FeatureEvaluationException，
         // 节点状态不再置 FAILED，改从异常携带的物理节点精确定位（PR#27）。
-        if (error instanceof FeatureEvaluationException featureFailure) {
+        if (error instanceof FeatureEvaluationException) {
+            FeatureEvaluationException featureFailure = (FeatureEvaluationException) error;
             PhysicalNode node = planNodeById(featureFailure.physicalNodeId());
             if (node == null) return error;
             List<String> affected = plan.affectedFeatureNames(node.physicalNodeId());
-            if (affected.isEmpty()) affected = List.of(featureFailure.featureName());
+            if (affected.isEmpty()) affected = Jdk8Compat.listOf(featureFailure.featureName());
             return new RuntimeNodeExecutionException(node, affected, error);
         }
         for (PhysicalNode node : plan.nodes()) {
@@ -670,7 +683,8 @@ public final class FeatureDagEngine {
     private FeatureGenerationException generationFailure(
             String executionId,
             RuntimeException error) {
-        if (error instanceof RuntimeNodeExecutionException nodeFailure) {
+        if (error instanceof RuntimeNodeExecutionException) {
+            RuntimeNodeExecutionException nodeFailure = (RuntimeNodeExecutionException) error;
             return FeatureGenerationException.forFeatureNames(
                     nodeFailure.getMessage(),
                     planId,
@@ -679,8 +693,8 @@ public final class FeatureDagEngine {
                     nodeFailure);
         }
         // PR#21 兜底未命中路径：FeatureEvaluationException 自带单特征现场，保持归因不丢。
-        String featureName = error instanceof FeatureEvaluationException featureFailure
-                ? featureFailure.featureName()
+        String featureName = error instanceof FeatureEvaluationException
+                ? ((FeatureEvaluationException) error).featureName()
                 : null;
         return new FeatureGenerationException(
                 error.getMessage(), planId, executionId, featureName, error);
@@ -704,7 +718,7 @@ public final class FeatureDagEngine {
         long start = System.nanoTime();
         try {
             return operation.get();
-        } catch (RuntimeException error) {
+        } catch (RuntimeException | Error error) {
             observation.markFailure(phase, error);
             throw error;
         } finally {
@@ -830,10 +844,10 @@ public final class FeatureDagEngine {
     private static void registerFusion(FusionExtension extension,
             PhysicalRewriteRegistry rules, PhysicalExecutorRegistry executors) {
         String executorId = extension.executorId();
-        var declared = Objects.requireNonNull(extension.rules(), "fusion rules");
+        List<PhysicalRewriteRule> declared = Objects.requireNonNull(extension.rules(), "fusion rules");
         if (declared.isEmpty()) throw new IllegalArgumentException("No fusion rules for executor: " + executorId);
         executors.register(executorId, extension.executor());
-        for (var rule : declared) rules.register(rule, executorId);
+        for (PhysicalRewriteRule rule : declared) rules.register(rule, executorId);
     }
 
     private static FeatureDagInitializationException initializationFailure(
@@ -881,12 +895,21 @@ public final class FeatureDagEngine {
 
         private void addDuration(ExecutionPhase phase, long durationNanos) {
             switch (phase) {
-                case DECODE -> decodeDurationNanos += durationNanos;
-                case RUNTIME -> runtimeDurationNanos += durationNanos;
-                case ENCODE -> encodeDurationNanos += durationNanos;
-                case NONE, VALIDATION -> {
+                case DECODE:
+                    decodeDurationNanos += durationNanos;
+                    break;
+                case RUNTIME:
+                    runtimeDurationNanos += durationNanos;
+                    break;
+                case ENCODE:
+                    encodeDurationNanos += durationNanos;
+                    break;
+                case NONE:
+                case VALIDATION:
                     // VALIDATION 没有单独计时，包含在 totalDurationNanos 中。
-                }
+                    break;
+                default:
+                    break;
             }
         }
 
@@ -991,7 +1014,7 @@ public final class FeatureDagEngine {
                     logicalNodeCount,
                     fusedNodeCount,
                     context == null || !detailLevel.includesCache()
-                            ? Map.of()
+                            ? Jdk8Compat.<CacheKind, CacheStats>mapOf()
                             : context.runtimeCache().snapshot(),
                     nodes);
         }
@@ -1001,31 +1024,31 @@ public final class FeatureDagEngine {
                 SequenceMetrics metrics) {
             // 同时兼容单值和三种批句柄，递归统计批内每个序列元素。
             if (value == null) return;
-            if (value instanceof SequenceValue sequence) {
-                metrics.record(sequence.size());
+            if (value instanceof SequenceValue) {
+                metrics.record(((SequenceValue) value).size());
                 return;
             }
-            if (value instanceof ListSequenceValue sequence) {
-                metrics.record(sequence.size());
+            if (value instanceof ListSequenceValue) {
+                metrics.record(((ListSequenceValue) value).size());
                 return;
             }
-            if (value instanceof OfflineBatchValue batch) {
-                batch.values().forEach(element -> collectSequenceMetrics(element, metrics));
+            if (value instanceof OfflineBatchValue) {
+                ((OfflineBatchValue) value).values().forEach(element -> collectSequenceMetrics(element, metrics));
                 return;
             }
-            if (value instanceof RequestBatchValue batch) {
-                batch.values().forEach(element -> collectSequenceMetrics(element, metrics));
+            if (value instanceof RequestBatchValue) {
+                ((RequestBatchValue) value).values().forEach(element -> collectSequenceMetrics(element, metrics));
                 return;
             }
-            if (value instanceof CandidateBatchValue batch) {
-                batch.values().forEach(element -> collectSequenceMetrics(element, metrics));
+            if (value instanceof CandidateBatchValue) {
+                ((CandidateBatchValue) value).values().forEach(element -> collectSequenceMetrics(element, metrics));
                 return;
             }
-            if (value instanceof CandidateVectorValue vector) {
-                vector.values().forEach(element -> collectSequenceMetrics(element, metrics));
+            if (value instanceof CandidateVectorValue) {
+                ((CandidateVectorValue) value).values().forEach(element -> collectSequenceMetrics(element, metrics));
                 return;
             }
-            if (value instanceof List<?> list) metrics.record(list.size());
+            if (value instanceof List<?>) metrics.record(((List<?>) value).size());
         }
 
         private static final class SequenceMetrics {

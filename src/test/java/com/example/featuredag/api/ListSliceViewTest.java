@@ -2,6 +2,7 @@ package com.example.featuredag.api;
 
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.operator.OperatorInference;
 import com.example.featuredag.operator.OperatorInputMetadata;
 import com.example.featuredag.operator.OperatorSequence;
@@ -14,6 +15,7 @@ import org.junit.Test;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -21,19 +23,17 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.Assert.*;
 
 public class ListSliceViewTest {
-    private static final String CONFIG = """
-            {"feature_set_name":"views","version":"1","features":[
-              {"name":"s","definition_type":"BASE","type":"STRING","value_shape":"SEQUENCE","entity_scopes":["USER"]},
-              {"name":"keys","definition_type":"BASE","type":"STRING","value_shape":"SEQUENCE","entity_scopes":["USER"]},
-              {"name":"k","definition_type":"BASE","type":"STRING","entity_scopes":["ITEM"]},
-              {"name":"picked","definition_type":"DERIVED","type":"STRING","value_shape":"SEQUENCE",
-               "expression":"slice_by_indices(s,find_indices(keys,k))","seq_max_length":2},
-              {"name":"n","definition_type":"DERIVED","type":"INT","expression":"get_seq_length(picked)"},
-              {"name":"first","definition_type":"DERIVED","type":"STRING","expression":"first_element(picked)","dft":"empty"}
-            ]}
-            """;
-    private static final List<String> VALUES = List.of("a", "b", "c", "d");
-    private static final List<String> KEYS = List.of("x", "y", "x", "x");
+    private static final String CONFIG = "{\"feature_set_name\":\"views\",\"version\":\"1\",\"features\":[\n"
+            + "  {\"name\":\"s\",\"definition_type\":\"BASE\",\"type\":\"STRING\",\"value_shape\":\"SEQUENCE\",\"entity_scopes\":[\"USER\"]},\n"
+            + "  {\"name\":\"keys\",\"definition_type\":\"BASE\",\"type\":\"STRING\",\"value_shape\":\"SEQUENCE\",\"entity_scopes\":[\"USER\"]},\n"
+            + "  {\"name\":\"k\",\"definition_type\":\"BASE\",\"type\":\"STRING\",\"entity_scopes\":[\"ITEM\"]},\n"
+            + "  {\"name\":\"picked\",\"definition_type\":\"DERIVED\",\"type\":\"STRING\",\"value_shape\":\"SEQUENCE\",\n"
+            + "   \"expression\":\"slice_by_indices(s,find_indices(keys,k))\",\"seq_max_length\":2},\n"
+            + "  {\"name\":\"n\",\"definition_type\":\"DERIVED\",\"type\":\"INT\",\"expression\":\"get_seq_length(picked)\"},\n"
+            + "  {\"name\":\"first\",\"definition_type\":\"DERIVED\",\"type\":\"STRING\",\"expression\":\"first_element(picked)\",\"dft\":\"empty\"}\n"
+            + "]}\n";
+    private static final List<String> VALUES = Jdk8Compat.listOf("a", "b", "c", "d");
+    private static final List<String> KEYS = Jdk8Compat.listOf("x", "y", "x", "x");
 
     private static FeatureDagEngine engine(ExecutionEnvironment env, AtomicReference<ExecutionResult> trace) {
         return FeatureDagEngine.init(CONFIG, InitOptions.builder().environment(env)
@@ -42,109 +42,140 @@ public class ListSliceViewTest {
 
     @Test
     public void onlinePreservesViewsThroughFirstScanAndIndexedRowsButExportsOnlyPrefixes() {
-        var trace = new AtomicReference<ExecutionResult>();
-        var engine = engine(ExecutionEnvironment.ONLINE, trace);
-        var values = new ArrayList<>(VALUES);
-        var request = new OnlineGenerateRequest("r", Map.of("s", values, "keys", KEYS),
-                List.of(Map.of("k", List.of("x")), Map.of("k", List.of("x")), Map.of("k", List.of("z"))));
+        AtomicReference<ExecutionResult> trace = new AtomicReference<ExecutionResult>();
+        FeatureDagEngine engine = engine(ExecutionEnvironment.ONLINE, trace);
+        List<String> values = new ArrayList<String>(VALUES);
+        OnlineGenerateRequest request = new OnlineGenerateRequest(
+                "r",
+                Jdk8Compat.<String, List<?>>mapOf("s", values, "keys", KEYS),
+                Jdk8Compat.<Map<String, List<?>>>listOf(
+                        Jdk8Compat.<String, List<?>>mapOf("k", Jdk8Compat.listOf("x")),
+                        Jdk8Compat.<String, List<?>>mapOf("k", Jdk8Compat.listOf("x")),
+                        Jdk8Compat.<String, List<?>>mapOf("k", Jdk8Compat.listOf("z"))));
         values.clear();
-        var rows = engine.generate(request).candidateFeatureValues();
-        assertEquals(Map.of("picked", List.of("a", "c"), "n", List.of(3), "first", List.of("a")), rows.get(0));
+        List<Map<String, List<?>>> rows = engine.generate(request).candidateFeatureValues();
+        assertEquals(
+                Jdk8Compat.<String, List<?>>mapOf(
+                        "picked", Jdk8Compat.listOf("a", "c"),
+                        "n", Jdk8Compat.listOf(3),
+                        "first", Jdk8Compat.listOf("a")),
+                rows.get(0));
         assertEquals(rows.get(0), rows.get(1));
-        assertEquals(Map.of("picked", List.of(), "n", List.of(0), "first", List.of("empty")), rows.get(2));
-        var raw = (List<?>) trace.get().feature("picked").raw();
+        assertEquals(
+                Jdk8Compat.<String, List<?>>mapOf(
+                        "picked", Jdk8Compat.<Object>listOf(),
+                        "n", Jdk8Compat.listOf(0),
+                        "first", Jdk8Compat.listOf("empty")),
+                rows.get(2));
+        List<?> raw = (List<?>) trace.get().feature("picked").raw();
         for (int i = 0; i < 2; i++) {
             assertTrue(raw.get(i) instanceof OperatorSequence);
             assertEquals("d", ((OperatorSequence) raw.get(i)).elementAt(2));
             assertFalse(rows.get(i).get("picked") instanceof OperatorSequence);
-            assertThrows(UnsupportedOperationException.class, ((List<?>) raw.get(i))::clear);
+            final List<?> view = (List<?>) raw.get(i);
+            assertThrows(UnsupportedOperationException.class, view::clear);
         }
     }
 
     @Test
     public void sharedAndOfflineBatchKeepViewsAndDoNotExposeBorrowedInputs() {
-        var trace = new AtomicReference<ExecutionResult>();
-        var engine = engine(ExecutionEnvironment.OFFLINE, trace);
-        var values = new ArrayList<>(VALUES);
-        Map<String, List<?>> row = Map.of("s", values, "keys", KEYS, "k", List.of("x"));
-        var one = engine.generate(OfflineGenerateRequest.borrowed("one", row)).featureValues();
+        AtomicReference<ExecutionResult> trace = new AtomicReference<ExecutionResult>();
+        FeatureDagEngine engine = engine(ExecutionEnvironment.OFFLINE, trace);
+        List<String> values = new ArrayList<String>(VALUES);
+        Map<String, List<?>> row = Jdk8Compat.<String, List<?>>mapOf(
+                "s", values, "keys", KEYS, "k", Jdk8Compat.listOf("x"));
+        Map<String, List<?>> one = engine.generate(OfflineGenerateRequest.borrowed("one", row)).featureValues();
         Object internal = trace.get().feature("picked").raw();
         assertTrue(internal instanceof OperatorSequence);
-        var batch = engine.generateBatch(new OfflineBatchGenerateRequest("many", List.of(row, row))).rows();
+        List<Map<String, List<?>>> batch = engine.generateBatch(
+                new OfflineBatchGenerateRequest("many", Jdk8Compat.<Map<String, List<?>>>listOf(row, row))).rows();
         assertTrue(((List<?>) trace.get().feature("picked").raw()).get(1) instanceof OperatorSequence);
         values.clear();
-        assertEquals(List.of("a", "c", "d"), internal);
-        assertEquals(List.of("a", "c"), one.get("picked"));
-        assertEquals(List.of(one, one), batch);
+        assertEquals(Jdk8Compat.listOf("a", "c", "d"), internal);
+        assertEquals(Jdk8Compat.listOf("a", "c"), one.get("picked"));
+        assertEquals(Jdk8Compat.<Map<String, List<?>>>listOf(one, one), batch);
     }
 
     @Test
     public void nestedSelectionsKeepOrderDuplicatesNullsAndValidateEntireSuffix() {
-        var source = new ListSequenceValue("s", Arrays.asList("a", null, "c"));
-        var slice = new SliceByIndicesOperator();
-        var indices = new ArrayList<>(List.of(2, 0, 2, 1));
-        var first = slice.evaluate(List.of(source.raw(), indices));
+        ListSequenceValue source = new ListSequenceValue("s", Arrays.asList("a", null, "c"));
+        SliceByIndicesOperator slice = new SliceByIndicesOperator();
+        List<Integer> indices = new ArrayList<Integer>(Jdk8Compat.listOf(2, 0, 2, 1));
+        Object first = slice.evaluate(Jdk8Compat.<Object>listOf(source.raw(), indices));
         indices.clear();
         assertEquals(Arrays.asList("c", "a", "c", null), first);
-        var nested = slice.evaluate(List.of(first, List.of(3L, 2.0, 0)));
+        Object nested = slice.evaluate(Jdk8Compat.<Object>listOf(first, Jdk8Compat.<Object>listOf(3L, 2.0, 0)));
         assertEquals(Arrays.asList(null, "c", "c"), nested);
         assertTrue(nested instanceof OperatorSequence);
-        for (Object bad : Arrays.asList(null, -1, 3, 1.5, Double.NaN)) {
+        for (Object bad : Arrays.<Object>asList(null, -1, 3, 1.5, Double.NaN)) {
             assertThrows(IllegalArgumentException.class,
-                    () -> slice.evaluate(List.of(source.raw(), Arrays.asList(0, bad))));
+                    () -> slice.evaluate(Jdk8Compat.<Object>listOf(source.raw(), Arrays.<Object>asList(0, bad))));
         }
-        var external = new ArrayList<>(VALUES);
-        var copy = slice.evaluate(List.of(external, List.of(1, 1)));
+        List<String> external = new ArrayList<String>(VALUES);
+        Object copy = slice.evaluate(Jdk8Compat.<Object>listOf(external, Jdk8Compat.listOf(1, 1)));
         external.clear();
-        assertEquals(List.of("b", "b"), copy);
+        assertEquals(Jdk8Compat.listOf("b", "b"), copy);
     }
 
     @Test
     public void consumersDecideWhetherToReadTheViewOrAnImmutableList() {
-        var config = CONFIG.replace("first_element(picked)", "list_first(picked)");
-        var listFirst = new AbstractBuiltinOperator("list_first", 1, 1, true, false) {
+        String config = CONFIG.replace("first_element(picked)", "list_first(picked)");
+        AbstractBuiltinOperator listFirst = new AbstractBuiltinOperator("list_first", 1, 1, true, false) {
             @Override public OperatorInference infer(List<OperatorInputMetadata> inputs) {
-                return new OperatorInference(DataType.STRING, inputs.getFirst().entityScopes(), ValueShape.SCALAR);
+                return new OperatorInference(DataType.STRING, Jdk8Compat.first(inputs).entityScopes(), ValueShape.SCALAR);
             }
             @Override public Object evaluate(List<Object> arguments) {
-                Object value = arguments.getFirst();
+                Object value = Jdk8Compat.first(arguments);
                 assertFalse(value instanceof OperatorSequence);
-                var list = (List<?>) value;
+                List<?> list = (List<?>) value;
                 assertThrows(UnsupportedOperationException.class, list::clear);
-                return list.getFirst();
+                return Jdk8Compat.first(list);
             }
         };
-        var engine = FeatureDagEngine.init(config, InitOptions.builder().environment(ExecutionEnvironment.ONLINE)
+        FeatureDagEngine engine = FeatureDagEngine.init(config, InitOptions.builder().environment(ExecutionEnvironment.ONLINE)
                 .addOperatorExtension(listFirst).build());
-        List<Map<String, List<?>>> candidates = List.of(Map.of("k", List.of("x")), Map.of("k", List.of("x")));
-        var groups = List.of(
-                new OnlineRequestGroup("one", Map.of("s", VALUES, "keys", KEYS), candidates),
-                new OnlineRequestGroup("two", Map.of("s", VALUES.reversed(), "keys", KEYS), candidates));
-        var result = engine.generateBatch(new OnlineBatchGenerateRequest("batch", groups)).groupResults();
-        assertEquals(List.of("a"), result.get(0).candidateFeatureValues().get(1).get("first"));
-        assertEquals(List.of("d"), result.get(1).candidateFeatureValues().get(1).get("first"));
-        assertEquals(List.of(3), result.get(1).candidateFeatureValues().get(1).get("n"));
+        List<Map<String, List<?>>> candidates = Jdk8Compat.<Map<String, List<?>>>listOf(
+                Jdk8Compat.<String, List<?>>mapOf("k", Jdk8Compat.listOf("x")),
+                Jdk8Compat.<String, List<?>>mapOf("k", Jdk8Compat.listOf("x")));
+        List<String> reversedValues = new ArrayList<String>(VALUES);
+        Collections.reverse(reversedValues);
+        List<OnlineRequestGroup> groups = Jdk8Compat.listOf(
+                new OnlineRequestGroup("one", Jdk8Compat.<String, List<?>>mapOf("s", VALUES, "keys", KEYS), candidates),
+                new OnlineRequestGroup(
+                        "two",
+                        Jdk8Compat.<String, List<?>>mapOf("s", Collections.unmodifiableList(reversedValues), "keys", KEYS),
+                        candidates));
+        List<GenerateResult> result = engine.generateBatch(new OnlineBatchGenerateRequest("batch", groups)).groupResults();
+        assertEquals(Jdk8Compat.listOf("a"), result.get(0).candidateFeatureValues().get(1).get("first"));
+        assertEquals(Jdk8Compat.listOf("d"), result.get(1).candidateFeatureValues().get(1).get("first"));
+        assertEquals(Jdk8Compat.listOf(3), result.get(1).candidateFeatureValues().get(1).get("n"));
     }
 
     @Test
     public void candidateWithInvalidLastPositionFallsBackWithoutAffectingItsNeighbors() {
-        var config = CONFIG.replace("\"seq_max_length\":2", "\"seq_max_length\":2,\"dft\":\"bad\"");
-        var engine = FeatureDagEngine.init(config, InitOptions.online("views"));
-        var rows = engine.generate(new OnlineGenerateRequest("r",
-                Map.of("s", List.of("a", "b"), "keys", KEYS),
-                List.of(Map.of("k", List.of("y")), Map.of("k", List.of("x")), Map.of("k", List.of("y")))))
+        String config = CONFIG.replace("\"seq_max_length\":2", "\"seq_max_length\":2,\"dft\":\"bad\"");
+        FeatureDagEngine engine = FeatureDagEngine.init(config, InitOptions.online("views"));
+        List<Map<String, List<?>>> rows = engine.generate(new OnlineGenerateRequest("r",
+                Jdk8Compat.<String, List<?>>mapOf("s", Jdk8Compat.listOf("a", "b"), "keys", KEYS),
+                Jdk8Compat.<Map<String, List<?>>>listOf(
+                        Jdk8Compat.<String, List<?>>mapOf("k", Jdk8Compat.listOf("y")),
+                        Jdk8Compat.<String, List<?>>mapOf("k", Jdk8Compat.listOf("x")),
+                        Jdk8Compat.<String, List<?>>mapOf("k", Jdk8Compat.listOf("y")))))
                 .candidateFeatureValues();
-        assertEquals(List.of("b"), rows.get(0).get("first"));
-        assertEquals(List.of("bad"), rows.get(1).get("first"));
+        assertEquals(Jdk8Compat.listOf("b"), rows.get(0).get("first"));
+        assertEquals(Jdk8Compat.listOf("bad"), rows.get(1).get("first"));
         assertEquals(rows.get(0), rows.get(2));
     }
 
     @Test
     public void snapshotIsSharedOnlyAfterTheRequestHasFrozenTheInput() {
-        var values = new ArrayList<>(VALUES);
-        var request = new OnlineGenerateRequest("r", Map.of("s", values), List.of());
-        var frozen = request.sharedValues().get("s");
-        var handle = new ListSequenceValue("r", frozen);
+        List<String> values = new ArrayList<String>(VALUES);
+        OnlineGenerateRequest request = new OnlineGenerateRequest(
+                "r",
+                Jdk8Compat.<String, List<?>>mapOf("s", values),
+                Jdk8Compat.<Map<String, List<?>>>listOf());
+        List<?> frozen = request.sharedValues().get("s");
+        ListSequenceValue handle = new ListSequenceValue("r", frozen);
         values.clear();
         assertEquals(VALUES, handle.values());
         assertSame(frozen, handle.values());

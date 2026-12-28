@@ -3,6 +3,7 @@ package com.example.featuredag.operator;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.EntityScope;
 import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.internal.Jdk8Compat;
 import org.junit.Test;
 
 import java.util.Arrays;
@@ -38,17 +39,17 @@ public final class NativeBatchOperatorFailureRecoveryTest {
         assertRecoveredRows(
                 "find_indices",
                 batchCall(
-                        Arrays.<Object>asList(List.of("a", "b", "a"), "invalid", List.of("c")),
+                        Arrays.<Object>asList(Jdk8Compat.listOf("a", "b", "a"), "invalid", Jdk8Compat.listOf("c")),
                         Arrays.<Object>asList("a", "a", "c")),
-                List.of(0, 2),
-                List.of(0));
+                Jdk8Compat.listOf(0, 2),
+                Jdk8Compat.listOf(0));
     }
 
     @Test
     public void countDistinctIsolatesInvalidSequenceRow() {
         assertRecoveredRows(
                 "count_distinct",
-                batchCall(Arrays.<Object>asList(List.of("a", "a"), 7, List.of("c", "d"))),
+                batchCall(Arrays.<Object>asList(Jdk8Compat.listOf("a", "a"), 7, Jdk8Compat.listOf("c", "d"))),
                 Integer.valueOf(1),
                 Integer.valueOf(2));
     }
@@ -58,27 +59,27 @@ public final class NativeBatchOperatorFailureRecoveryTest {
         assertRecoveredRows(
                 "zip_concat",
                 batchCall(
-                        Arrays.<Object>asList(List.of("a"), List.of("bad"), List.of("c")),
-                        Arrays.<Object>asList(List.of("1"), List.of("x", "y"), List.of("3"))),
-                List.of("a#1"),
-                List.of("c#3"));
+                        Arrays.<Object>asList(Jdk8Compat.listOf("a"), Jdk8Compat.listOf("bad"), Jdk8Compat.listOf("c")),
+                        Arrays.<Object>asList(Jdk8Compat.listOf("1"), Jdk8Compat.listOf("x", "y"), Jdk8Compat.listOf("3"))),
+                Jdk8Compat.listOf("a#1"),
+                Jdk8Compat.listOf("c#3"));
     }
 
     @Test
     public void zipCacheDistinguishesDelimiterAndSequenceCountInOneGroup() {
-        List<Object> left = Arrays.asList(null, 2.0);
-        List<Object> right = List.of("x", "y");
-        List<Object> third = List.of("end", "END");
-        List<Object> delimiters = Arrays.asList(Map.of("delimiter", "|"), third, Map.of(),
-                Map.of("delimiter", "|"), null);
-        var call = batchCall(Collections.nCopies(5, left),
-                Collections.nCopies(5, right), delimiters);
-        var result = OperatorRegistry.standard().evaluateBatchRecovering("zip_concat", call, BatchKernelKind.NATIVE);
-        assertEquals(List.of("null|x", "2.0|y"), result.values().valueAt(0));
-        assertEquals(List.of("null#x#end", "2.0#y#END"), result.values().valueAt(1));
-        assertEquals(List.of("null#x", "2.0#y"), result.values().valueAt(2));
+        List<Object> left = Arrays.<Object>asList(null, 2.0);
+        List<Object> right = Jdk8Compat.<Object>listOf("x", "y");
+        List<Object> third = Jdk8Compat.<Object>listOf("end", "END");
+        List<Object> delimiters = Arrays.<Object>asList(Jdk8Compat.mapOf("delimiter", "|"), third, Jdk8Compat.mapOf(),
+                Jdk8Compat.mapOf("delimiter", "|"), null);
+        BatchOperatorCall call = batchCall(Collections.<Object>nCopies(5, left),
+                Collections.<Object>nCopies(5, right), delimiters);
+        BatchOperatorResult result = OperatorRegistry.standard().evaluateBatchRecovering("zip_concat", call, BatchKernelKind.NATIVE);
+        assertEquals(Jdk8Compat.listOf("null|x", "2.0|y"), result.values().valueAt(0));
+        assertEquals(Jdk8Compat.listOf("null#x#end", "2.0#y#END"), result.values().valueAt(1));
+        assertEquals(Jdk8Compat.listOf("null#x", "2.0#y"), result.values().valueAt(2));
         assertSame(result.values().valueAt(0), result.values().valueAt(3));
-        assertEquals(Set.of(4), result.rowFailures().keySet());
+        assertEquals(Jdk8Compat.setOf(4), result.rowFailures().keySet());
     }
 
     @Test
@@ -86,10 +87,10 @@ public final class NativeBatchOperatorFailureRecoveryTest {
         assertRecoveredRows(
                 "calc_delta_seq",
                 batchCall(
-                        Arrays.<Object>asList(List.of(2.0, 5.0), List.of(1.0), List.of(10.0, 8.0)),
+                        Arrays.<Object>asList(Jdk8Compat.listOf(2.0, 5.0), Jdk8Compat.listOf(1.0), Jdk8Compat.listOf(10.0, 8.0)),
                         Arrays.<Object>asList(10.0, Double.NaN, 5.0)),
-                List.of(8.0, 5.0),
-                List.of(-5.0, -3.0));
+                Jdk8Compat.listOf(8.0, 5.0),
+                Jdk8Compat.listOf(-5.0, -3.0));
     }
 
     private static void assertRecoveredRows(
@@ -108,7 +109,7 @@ public final class NativeBatchOperatorFailureRecoveryTest {
         assertEquals(firstValue, result.values().valueAt(0));
         assertNull(result.values().valueAt(1));
         assertEquals(thirdValue, result.values().valueAt(2));
-        assertEquals(Set.of(1), result.rowFailures().keySet());
+        assertEquals(Jdk8Compat.setOf(1), result.rowFailures().keySet());
         assertTrue(result.rowFailures().get(1) instanceof IllegalArgumentException);
     }
 
@@ -182,7 +183,7 @@ public final class NativeBatchOperatorFailureRecoveryTest {
 
         @Override
         public OperatorInference infer(List<OperatorInputMetadata> inputs) {
-            return new OperatorInference(DataType.STRING, Set.of(EntityScope.USER), ValueShape.SCALAR);
+            return new OperatorInference(DataType.STRING, Jdk8Compat.setOf(EntityScope.USER), ValueShape.SCALAR);
         }
 
         @Override

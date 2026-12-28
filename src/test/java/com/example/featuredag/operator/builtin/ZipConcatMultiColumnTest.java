@@ -1,5 +1,6 @@
 package com.example.featuredag.operator.builtin;
 
+import com.example.featuredag.operator.FloatingDecimalText;
 import com.example.featuredag.operator.OperatorSequence;
 import com.example.featuredag.operator.SequenceList;
 import com.example.featuredag.runtime.ExternalValueMaterializer;
@@ -36,7 +37,7 @@ public class ZipConcatMultiColumnTest {
         PrimitiveColumn column = new PrimitiveColumn(values);
         List<String> expected = new ArrayList<String>();
         for (double value : values) {
-            String text = Double.toString(value);
+            String text = FloatingDecimalText.formatDouble(value);
             expected.add(text + "::素材::" + text + "::" + text);
         }
         assertEquals(expected, zip.evaluate(Arrays.<Object>asList(column,

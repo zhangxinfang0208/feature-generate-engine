@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-mvn -q -DskipTests test-compile dependency:build-classpath -Dmdep.outputFile=target/benchmark-classpath.txt
-BENCH_CP="target/test-classes:target/classes:$(cat target/benchmark-classpath.txt)"
+mvn -q -DskipTests -Pjdk21-benchmarks test-compile dependency:build-classpath -Dmdep.outputFile=target/benchmark-classpath.txt
+case "$(uname -s 2>/dev/null || true)" in
+  MINGW*|MSYS*|CYGWIN*) PATH_SEPARATOR=';' ;;
+  *) PATH_SEPARATOR=':' ;;
+esac
+BENCH_CP="target/test-classes${PATH_SEPARATOR}target/classes${PATH_SEPARATOR}$(cat target/benchmark-classpath.txt)"
 OUT="${1:-target/columnar-profile}"
 mkdir -p "$OUT"
 # 普通性能轮次不启用 JFR；诊断轮次另外运行，不混合汇总。

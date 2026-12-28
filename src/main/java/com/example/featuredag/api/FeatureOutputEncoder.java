@@ -1,5 +1,6 @@
 package com.example.featuredag.api;
 
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.config.FeatureOutputDescriptor;
 import com.example.featuredag.definition.ValueShape;
@@ -17,19 +18,48 @@ import java.util.Objects;
  * 候选向量输出的每个候选元素单独编码。
  */
 final class FeatureOutputEncoder {
-    record OutputSpec(
-            ValueShape shape,
-            Integer sequenceMaxLength) {}
+    static final class OutputSpec {
+        private final ValueShape shape;
+        private final Integer sequenceMaxLength;
+
+        OutputSpec(ValueShape shape, Integer sequenceMaxLength) {
+            this.shape = shape;
+            this.sequenceMaxLength = sequenceMaxLength;
+        }
+
+        public ValueShape shape() { return shape; }
+        public Integer sequenceMaxLength() { return sequenceMaxLength; }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof OutputSpec)) return false;
+            OutputSpec that = (OutputSpec) o;
+            return Objects.equals(shape, that.shape)
+                    && Objects.equals(sequenceMaxLength, that.sequenceMaxLength);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(shape, sequenceMaxLength);
+        }
+
+        @Override
+        public String toString() {
+            return "OutputSpec[shape=" + shape
+                    + ", sequenceMaxLength=" + sequenceMaxLength + "]";
+        }
+    }
 
     private final Map<String, OutputSpec> outputSpecs;
     private final ExternalValueMaterializer materializer = new ExternalValueMaterializer();
 
     private FeatureOutputEncoder(Map<String, OutputSpec> outputSpecs) {
-        this.outputSpecs = Map.copyOf(outputSpecs);
+        this.outputSpecs = Jdk8Compat.copyOfMap(outputSpecs);
     }
 
     static FeatureOutputEncoder from(LogicalDag dag) {
-        return from(dag, List.of());
+        return from(dag, Jdk8Compat.<FeatureOutputDescriptor>listOf());
     }
 
     static FeatureOutputEncoder from(
@@ -96,11 +126,11 @@ final class FeatureOutputEncoder {
                 : materializer.materializeRaw(rawValue);
         // 公共 API 始终返回 List：序列展开为元素列表，标量/对象包装为单元素列表。
         if (spec.shape() == ValueShape.SEQUENCE) {
-            if (!(value instanceof List<?> list)) {
+            if (!(value instanceof List<?>)) {
                 throw new IllegalStateException(
                         "Sequence output did not materialize as List: " + featureName);
             }
-            return list;
+            return (List<?>) value;
         }
         return FeatureValueCollections.singleton(value);
     }

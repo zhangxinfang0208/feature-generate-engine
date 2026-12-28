@@ -6,12 +6,14 @@ import com.example.featuredag.physical.PhysicalNode;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
+import java.util.Map;
 
 /** C10：共享序列按组取值，候选键按行读取，失败由对应的特征输出边界处理。 */
 public final class SequenceFirstMatchExecutor implements PhysicalExecutor {
     @Override
     public void validate(PhysicalNode node) {
-        var config = node.executorConfig();
+        Map<String, Object> config = node.executorConfig();
         if (node.inputSlots().size() != 3 || node.logicalValueShape() != ValueShape.SCALAR
                 || !(config.get("positionsOperator") instanceof String)
                 || !(config.get("sliceOperator") instanceof String)
@@ -22,23 +24,27 @@ public final class SequenceFirstMatchExecutor implements PhysicalExecutor {
 
     @Override
     public ValueHandle execute(PhysicalNode node, ExecutionContext context, RuntimeNodeState state) {
-        var values = context.requireSlot(node.inputSlots().get(0));
-        var labels = context.requireSlot(node.inputSlots().get(1));
-        var keys = context.requireSlot(node.inputSlots().get(2));
-        var config = node.executorConfig();
-        var output = new ArrayList<Object>(Collections.nCopies(context.candidateCount(), null));
-        var missing = context.missingRows(node.outputSlot());
+        ValueHandle values = context.requireSlot(node.inputSlots().get(0));
+        ValueHandle labels = context.requireSlot(node.inputSlots().get(1));
+        ValueHandle keys = context.requireSlot(node.inputSlots().get(2));
+        Map<String, Object> config = node.executorConfig();
+        List<Object> output = new ArrayList<Object>(Collections.<Object>nCopies(context.candidateCount(), null));
+        MissingRows missing = context.missingRows(node.outputSlot());
         for (int group = 0; group < context.onlineGroupCount(); group++) {
             int start = context.candidateGroupStart(group);
             int end = context.candidateGroupEnd(group);
             if (start == end || (missing != null && missing.covers(start, end))) continue;
-            Object tags = labels instanceof RequestBatchValue batch ? batch.valueAt(group) : labels.raw();
-            Object data = values instanceof RequestBatchValue batch ? batch.valueAt(group) : values.raw();
-            var lookup = new SequenceFirstMatchLookup(tags, data, (String) config.get("positionsOperator"),
+            Object tags = labels instanceof RequestBatchValue
+                    ? ((RequestBatchValue) labels).valueAt(group) : labels.raw();
+            Object data = values instanceof RequestBatchValue
+                    ? ((RequestBatchValue) values).valueAt(group) : values.raw();
+            SequenceFirstMatchLookup lookup = new SequenceFirstMatchLookup(
+                    tags, data, (String) config.get("positionsOperator"),
                     (String) config.get("sliceOperator"), (String) config.get("firstOperator"));
             for (int row = start; row < end; row++) {
                 if (missing != null && missing.contains(row)) continue;
-                Object key = keys instanceof CandidateBatchValue batch ? batch.valueAt(row)
+                Object key = keys instanceof CandidateBatchValue
+                        ? ((CandidateBatchValue) keys).valueAt(row)
                         : ((CandidateVectorValue) keys).valueAt(row);
                 if (PhysicalExecutor.isFailure(data)) {
                     output.set(row, data);

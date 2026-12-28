@@ -1,5 +1,6 @@
 package com.example.featuredag.runtime;
 
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.physical.PhysicalNode;
 
 import java.util.List;
@@ -21,9 +22,9 @@ public final class RuntimeNodeExecutionException extends RuntimeException {
             RuntimeException cause) {
         super(format(node, affectedFeatureNames, cause), cause);
         this.physicalNodeId = node.physicalNodeId();
-        this.logicalNodeIds = List.copyOf(node.logicalNodeIds());
+        this.logicalNodeIds = Jdk8Compat.copyOfList(node.logicalNodeIds());
         this.executorId = node.executorId();
-        this.affectedFeatureNames = List.copyOf(Objects.requireNonNull(
+        this.affectedFeatureNames = Jdk8Compat.copyOfList(Objects.requireNonNull(
                 affectedFeatureNames, "affectedFeatureNames"));
     }
 

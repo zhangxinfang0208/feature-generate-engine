@@ -2,7 +2,14 @@
 
 这是一个三层特征表达式 DAG 引擎参考实现。引擎将特征定义转换为不可变逻辑 DAG，经只读规划分析生成物理计划，再由 Runtime 执行。
 
-项目整体使用 Java 21 构建。首期内置算子源码位于 `operator.builtin`，这部分代码只使用 JDK 1.8 可用的语法和 API，便于后续独立抽取或生成；这不代表整个仓库可直接使用 JDK 1.8 编译。
+项目整体以 **Java 8（JDK 1.8）** 为源码与字节码基线，同时适配离线 JDK 1.8 与在线 JDK 21 运行环境：在 JDK 1.8 下直接使用 `source/target=1.8` 构建；在 JDK 9+（含 JDK 21）下自动激活 `jdk9-plus-release-8` profile 以 `-release 8` 严格拦截高版本 API 误用。依赖 `jdk.jfr.*` 的离线剖析基准隔离在 `src/perf-jdk21/java`，需显式执行 `mvn -Pjdk21-benchmarks test-compile` 才纳入编译。首期内置算子源码位于 `operator.builtin`，不依赖 `internal` 兼容工具类，保持可独立抽取。
+
+跨 JDK 部署时，`BaseInputAdapter` 对浮点输入及数值型 `missing_value` 统一使用 JDK 21 的十进制文本规则。
+将 `Float` 输入转换为 `DOUBLE` 无法找回已丢失的精度。时间戳和大整数 ID 建议直接传入 `Long` 或精确的十进制字符串。
+
+从使用 Java record 的版本升级时，请重新编译依赖这些类型的调用方，并将 `getRecordComponents()` 等反射逻辑改为访问公开方法。
+默认 Jackson 可读写 `ExecutionDiagnostics`、`NodeExecutionSnapshot`、`CacheStats`、`AsyncObserverStats`、`FeatureOutputDescriptor` 和 `SourceSpan`。
+这些类通过 `@ConstructorProperties` 映射构造参数，使用裁剪版 JDK 运行时需保留 `java.desktop` 模块才能使用此映射。
 
 在线新增独立列式入口 `generateColumnar(OnlineColumnarGenerateRequest)`，支持
 `price: [99, 50]` 这类按候选顺序排列的特征列；旧 `generate()` / `generateBatch()`
@@ -97,6 +104,7 @@ src/main/java/com/example/featuredag/
 ├── config       # JSON 配置加载与映射
 ├── definition   # 特征定义和值类型
 ├── expression   # 表达式 AST 与解析
+├── internal     # Java 8 标准库兼容支撑（不反向依赖任何业务层）
 ├── demo         # 首期 8 个算子的公共 API 调测入口
 ├── logical      # 逻辑 DAG 构建
 ├── planning     # 只读规划分析
@@ -110,7 +118,7 @@ src/main/java/com/example/featuredag/
 
 ## 构建与验证
 
-环境要求：JDK 21 或更高版本，以及 Maven。
+环境要求：JDK 8（1.8）或更高版本（推荐在离线 JDK 1.8 与在线 JDK 21 双环境验证），以及 Maven（已在 Maven 3.8.4 + JDK 1.8 / JDK 21 双环境实测通过）。
 
 改动后可从仓库根目录单独跑[端到端回归](docs/testing/end-to-end-regression.md)。这组测试会校验业务结果、标准算子的实际执行路径、标准融合规则和各类运行时缓存的命中情况，也会随 `mvn test` 自动运行。
 
@@ -157,7 +165,7 @@ Bash 一键运行：
 
 也可以在 IDE 中直接运行三个 Demo 的 `main` 方法。每个 Demo 都会先校验预期结果，再打印输出；
 修改调测数据时可直接编辑对应 Demo 中的 `row.put(...)`，修改表达式或元数据时编辑共享 JSON 配置。
-Demo 源码本身只使用 JDK 1.8 语法/API，但运行完整项目仍需要 JDK 21。
+Demo 与整仓均支持在 JDK 1.8 和 JDK 21 上直接运行。
 
 ## 架构约束
 

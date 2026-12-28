@@ -3,6 +3,7 @@ package com.example.featuredag.operator;
 import com.example.featuredag.definition.DataType;
 import com.example.featuredag.definition.EntityScope;
 import com.example.featuredag.definition.ValueShape;
+import com.example.featuredag.internal.Jdk8Compat;
 import org.junit.Test;
 
 import java.util.Arrays;
@@ -22,13 +23,13 @@ public final class OperatorFailureRecoveryProtocolTest {
         OperatorRegistry registry = new OperatorRegistry().register(new ConditionalFailOperator());
 
         OperatorEvaluationResult success =
-                registry.evaluateRecovering("conditional_fail", List.<Object>of("a"));
+                registry.evaluateRecovering("conditional_fail", Jdk8Compat.<Object>listOf("a"));
         assertFalse(success.failed());
         assertEquals("ok:a", success.value());
         assertNull(success.failure());
 
         OperatorEvaluationResult failure =
-                registry.evaluateRecovering("conditional_fail", List.<Object>of("bad"));
+                registry.evaluateRecovering("conditional_fail", Jdk8Compat.<Object>listOf("bad"));
         assertTrue(failure.failed());
         assertNull(failure.value());
         assertEquals("bad input", failure.failure().getMessage());
@@ -42,10 +43,10 @@ public final class OperatorFailureRecoveryProtocolTest {
 
         assertThrows(
                 IllegalArgumentException.class,
-                () -> registry.evaluateRecovering("conditional_fail", List.of()));
+                () -> registry.evaluateRecovering("conditional_fail", Jdk8Compat.<Object>listOf()));
         assertThrows(
                 AssertionError.class,
-                () -> registry.evaluateRecovering("error", List.<Object>of("a")));
+                () -> registry.evaluateRecovering("error", Jdk8Compat.<Object>listOf("a")));
     }
 
     @Test
@@ -53,7 +54,7 @@ public final class OperatorFailureRecoveryProtocolTest {
         OperatorRegistry registry = new OperatorRegistry().register(new ConditionalFailOperator());
         BatchOperatorCall call = new BatchOperatorCall(
                 new FixedBatchLayout(BatchDomain.OFFLINE_ROW, 4),
-                List.<BatchColumn>of(new ListBatchColumn(
+                Jdk8Compat.<BatchColumn>listOf(new ListBatchColumn(
                         Arrays.<Object>asList("a", "bad", "c", "bad"))));
 
         BatchOperatorResult result = registry.evaluateBatchRecovering(
@@ -63,7 +64,7 @@ public final class OperatorFailureRecoveryProtocolTest {
 
         assertEquals(Arrays.<Object>asList("ok:a", null, "ok:c", null),
                 ((ListBatchColumn) result.values()).values());
-        assertEquals(Set.of(1, 3), result.rowFailures().keySet());
+        assertEquals(Jdk8Compat.setOf(1, 3), result.rowFailures().keySet());
         assertEquals("bad input", result.rowFailures().get(1).getMessage());
         assertEquals("bad input", result.rowFailures().get(3).getMessage());
     }
@@ -73,12 +74,12 @@ public final class OperatorFailureRecoveryProtocolTest {
         OperatorRegistry registry = new OperatorRegistry().register(new ConditionalFailOperator());
         IllegalArgumentException singleFailure = assertThrows(
                 IllegalArgumentException.class,
-                () -> registry.evaluate("conditional_fail", List.<Object>of("bad")));
+                () -> registry.evaluate("conditional_fail", Jdk8Compat.<Object>listOf("bad")));
         assertEquals("bad input", singleFailure.getMessage());
 
         BatchOperatorCall call = new BatchOperatorCall(
                 new FixedBatchLayout(BatchDomain.OFFLINE_ROW, 3),
-                List.<BatchColumn>of(new ListBatchColumn(
+                Jdk8Compat.<BatchColumn>listOf(new ListBatchColumn(
                         Arrays.<Object>asList("bad", "b", "bad"))));
         BatchOperatorEvaluationException batchFailure = assertThrows(
                 BatchOperatorEvaluationException.class,
@@ -118,7 +119,7 @@ public final class OperatorFailureRecoveryProtocolTest {
 
         @Override
         public OperatorInference infer(List<OperatorInputMetadata> inputs) {
-            return new OperatorInference(DataType.STRING, Set.of(EntityScope.USER), ValueShape.SCALAR);
+            return new OperatorInference(DataType.STRING, Jdk8Compat.setOf(EntityScope.USER), ValueShape.SCALAR);
         }
 
         @Override
@@ -158,7 +159,7 @@ public final class OperatorFailureRecoveryProtocolTest {
 
         @Override
         public OperatorInference infer(List<OperatorInputMetadata> inputs) {
-            return new OperatorInference(DataType.STRING, Set.of(EntityScope.USER), ValueShape.SCALAR);
+            return new OperatorInference(DataType.STRING, Jdk8Compat.setOf(EntityScope.USER), ValueShape.SCALAR);
         }
 
         @Override

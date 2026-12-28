@@ -10,7 +10,9 @@ import com.example.featuredag.config.FeatureConfigLoader;
 import com.example.featuredag.config.FeatureConfigMapper;
 import com.example.featuredag.config.FeatureSetConfig;
 import com.example.featuredag.config.MappedFeatureSet;
+import com.example.featuredag.definition.EntityScope;
 import com.example.featuredag.expression.ExpressionParser;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.LogicalDagBuilder;
 import com.example.featuredag.logical.OperatorNode;
@@ -53,7 +55,7 @@ public final class HwdspClick365dBusinessCasesTest {
         for (FeatureConfig feature : model.features()) {
             if ("BASE".equals(feature.definitionType())) {
                 baseBindings.add(feature.rawName());
-                assertEquals(List.of("USER"), feature.entityScopes());
+                assertEquals(Jdk8Compat.listOf("USER"), feature.entityScopes());
             } else {
                 derivedCount++;
                 assertEquals(OUTPUT_FEATURE, feature.name());
@@ -72,7 +74,10 @@ public final class HwdspClick365dBusinessCasesTest {
     @Test
     public void expressionUsesFindSliceAndGroupCountConcatOnly() {
         FeatureSetConfig config = FeatureConfigLoader.load(resource(MODEL_RESOURCE));
-        MappedFeatureSet mapped = FeatureConfigMapper.map(config, Set.of(), Map.of());
+        MappedFeatureSet mapped = FeatureConfigMapper.map(
+                config,
+                Jdk8Compat.<String>setOf(),
+                Jdk8Compat.<String, Set<EntityScope>>mapOf());
         LogicalDag dag = new LogicalDagBuilder(
                 new ExpressionParser(), OperatorRegistry.standard())
                 .build(mapped.definitions(), mapped.targetFeatures());
@@ -85,7 +90,7 @@ public final class HwdspClick365dBusinessCasesTest {
                 .forEach(operators::add);
 
         assertEquals(
-                Set.of("find_indices", "slice_by_indices", "group_count_concat"),
+                Jdk8Compat.setOf("find_indices", "slice_by_indices", "group_count_concat"),
                 operators);
     }
 
@@ -97,7 +102,7 @@ public final class HwdspClick365dBusinessCasesTest {
 
         assertEquals(1, result.featureValues().size());
         // 输出为紧凑元素数组：命中几次就几个元素，无 seq_max_length 补齐。
-        assertEquals(List.of("com.UCMobile#3"), result.featureValues().get(OUTPUT_FEATURE));
+        assertEquals(Jdk8Compat.listOf("com.UCMobile#3"), result.featureValues().get(OUTPUT_FEATURE));
     }
 
     @Test
@@ -105,7 +110,7 @@ public final class HwdspClick365dBusinessCasesTest {
         Map<String, List<?>> noMatch = sampleRow();
         noMatch.put(
                 "auid_hwdsp_clk_appc2_seq_time_365d",
-                List.of("游戏", "游戏", "工具", "资讯", "金融", "阅读"));
+                Jdk8Compat.listOf("游戏", "游戏", "工具", "资讯", "金融", "阅读"));
         GenerateResult noMatchResult = engine().generate(
                 new OfflineGenerateRequest("hwdsp-one-feature-no-match", noMatch));
         // 筛选未命中静默输出空序列：dft 不参与（边界语义见 2089bc8）。
@@ -114,12 +119,12 @@ public final class HwdspClick365dBusinessCasesTest {
         Map<String, List<?>> misaligned = sampleRow();
         misaligned.put(
                 "auid_hwdsp_clk_prmt_pkgname_seq_time_365d",
-                List.of("com.UCMobile", "com.UCMobile"));
+                Jdk8Compat.listOf("com.UCMobile", "com.UCMobile"));
         FeatureGenerationException failure = assertThrows(
                 FeatureGenerationException.class,
                 () -> engine().generate(new OfflineGenerateRequest(
                         "hwdsp-one-feature-misaligned", misaligned)));
-        assertFalse(failure.getMessage().isBlank());
+        assertFalse(Jdk8Compat.isBlank(failure.getMessage()));
     }
 
     private static FeatureDagEngine engine() {
@@ -164,7 +169,7 @@ public final class HwdspClick365dBusinessCasesTest {
         InputStream stream = HwdspClick365dBusinessCasesTest.class.getResourceAsStream(name);
         if (stream == null) throw new AssertionError("Missing test resource: " + name);
         try (InputStream input = stream) {
-            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+            return new String(Jdk8Compat.readAllBytes(input), StandardCharsets.UTF_8);
         } catch (IOException error) {
             throw new AssertionError("Failed to read test resource: " + name, error);
         }

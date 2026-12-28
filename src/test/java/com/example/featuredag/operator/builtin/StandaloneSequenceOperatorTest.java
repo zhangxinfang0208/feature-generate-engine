@@ -87,7 +87,7 @@ public class StandaloneSequenceOperatorTest {
             assertEquals(failure(cast, args(Arrays.asList(0.0, x))), failure(cast, args(new PrimitiveInput(0, x))));
         }
         double large = Math.nextDown(0x1.0p63);
-        assertEquals(Arrays.asList(-1L, 2L, BigDecimal.valueOf(large).longValueExact()),
+        assertEquals(Arrays.asList(-1L, 2L, 9223372036854775000L),
                 cast.evaluate(args(new PrimitiveInput(-1.8, 2.1, large))));
     }
 

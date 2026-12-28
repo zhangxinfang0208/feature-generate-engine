@@ -9,6 +9,7 @@ import com.example.featuredag.definition.FeatureDefinition;
 import com.example.featuredag.definition.FeatureRole;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.expression.ExpressionParser;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.LogicalDagBuilder;
 import com.example.featuredag.operator.OperatorRegistry;
@@ -19,8 +20,7 @@ import com.example.featuredag.planning.LogicalDagOptimizer;
 
 import org.junit.Test;
 
-import java.util.List;
-import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
@@ -88,45 +88,47 @@ public class SourceDefaultValueTest {
     private static ExecutionResult execute(FeatureDefinition tag) {
         OperatorRegistry registry = OperatorRegistry.standard();
         LogicalDag dag = new LogicalDagBuilder(new ExpressionParser(), registry)
-                .build(List.of(tag), Set.of(tag.name()));
+                .build(Jdk8Compat.listOf(tag), Jdk8Compat.setOf(tag.name()));
         PhysicalPlan plan = new PhysicalPlanner(registry).plan(
                 new LogicalDagOptimizer(registry).analyze(dag),
                 ExecutionEnvironment.OFFLINE,
                 "default-value-case");
         // 空共享源值：源特征在本次执行中缺失，触发默认值/报错分支。
         return new DagRuntime(registry).execute(
-                plan, ExecutionContext.offlineRow("default-value-case", Map.of()));
+                plan, ExecutionContext.offlineRow("default-value-case", Jdk8Compat.<String, Object>mapOf()));
     }
 
     private static FeatureDefinition mappedBaseDefinition(String defaultField) {
-        String json = """
-                {
-                  "feature_set_name": "default-value-config",
-                  "version": "1",
-                  "features": [
-                    {
-                      "name": "tag",
-                      "raw_name": "tag",
-                      "type": "STRING",
-                      "definition_type": "BASE",
-                      %s
-                      "entity_scopes": ["USER"]
-                    },
-                    {
-                      "name": "tag_output",
-                      "type": "STRING",
-                      "definition_type": "DERIVED",
-                      "expression": "tag",
-                      "output_policy": "OUTPUT"
-                    }
-                  ]
-                }
-                """.formatted(defaultField);
+        String json = String.format(
+                "{\n"
+                        + "  \"feature_set_name\": \"default-value-config\",\n"
+                        + "  \"version\": \"1\",\n"
+                        + "  \"features\": [\n"
+                        + "    {\n"
+                        + "      \"name\": \"tag\",\n"
+                        + "      \"raw_name\": \"tag\",\n"
+                        + "      \"type\": \"STRING\",\n"
+                        + "      \"definition_type\": \"BASE\",\n"
+                        + "      %s\n"
+                        + "      \"entity_scopes\": [\"USER\"]\n"
+                        + "    },\n"
+                        + "    {\n"
+                        + "      \"name\": \"tag_output\",\n"
+                        + "      \"type\": \"STRING\",\n"
+                        + "      \"definition_type\": \"DERIVED\",\n"
+                        + "      \"expression\": \"tag\",\n"
+                        + "      \"output_policy\": \"OUTPUT\"\n"
+                        + "    }\n"
+                        + "  ]\n"
+                        + "}\n",
+                defaultField);
         MappedFeatureSet mapped = FeatureConfigMapper.map(
-                FeatureConfigLoader.load(json), Set.of(), Map.of());
+                FeatureConfigLoader.load(json),
+                Jdk8Compat.<String>setOf(),
+                Jdk8Compat.<String, Set<EntityScope>>mapOf());
         return mapped.definitions().stream()
                 .filter(definition -> definition.name().equals("tag"))
                 .findFirst()
-                .orElseThrow();
+                .orElseThrow(NoSuchElementException::new);
     }
 }

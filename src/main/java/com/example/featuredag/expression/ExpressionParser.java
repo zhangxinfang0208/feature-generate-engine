@@ -1,9 +1,12 @@
 package com.example.featuredag.expression;
 
+import com.example.featuredag.internal.Jdk8Compat;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Small dependency-free parser for function-style feature expressions.
@@ -20,7 +23,7 @@ public final class ExpressionParser {
      * AST 仅为临时中间表示，构建完成后即丢弃，不进入持久化计划模型。
      */
     public AstNode parse(String expression) {
-        if (expression == null || expression.isBlank()) {
+        if (expression == null || Jdk8Compat.isBlank(expression)) {
             throw new ExpressionParseException("Expression must not be blank");
         }
         Parser parser = new Parser(expression);
@@ -45,7 +48,59 @@ public final class ExpressionParser {
         EOF
     }
 
-    private record Token(TokenType type, String text, int start, int end) {}
+    private static final class Token {
+        private final TokenType type;
+        private final String text;
+        private final int start;
+        private final int end;
+
+        private Token(TokenType type, String text, int start, int end) {
+            this.type = type;
+            this.text = text;
+            this.start = start;
+            this.end = end;
+        }
+
+        TokenType type() {
+            return type;
+        }
+
+        String text() {
+            return text;
+        }
+
+        int start() {
+            return start;
+        }
+
+        int end() {
+            return end;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof Token)) return false;
+            Token that = (Token) o;
+            return start == that.start
+                    && end == that.end
+                    && Objects.equals(type, that.type)
+                    && Objects.equals(text, that.text);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(type, text, start, end);
+        }
+
+        @Override
+        public String toString() {
+            return "Token[type=" + type
+                    + ", text=" + text
+                    + ", start=" + start
+                    + ", end=" + end + "]";
+        }
+    }
 
     private static final class Lexer {
         private final String source;
@@ -62,29 +117,39 @@ public final class ExpressionParser {
             }
             int start = index;
             char ch = source.charAt(index);
-            return switch (ch) {
-                case '(' -> single(TokenType.LPAREN);
-                case ')' -> single(TokenType.RPAREN);
-                case '{' -> single(TokenType.LBRACE);
-                case '}' -> single(TokenType.RBRACE);
-                case '[' -> single(TokenType.LBRACKET);
-                case ']' -> single(TokenType.RBRACKET);
-                case ',' -> single(TokenType.COMMA);
-                case ':' -> single(TokenType.COLON);
-                case '=' -> single(TokenType.EQUAL);
-                case '"', '\'' -> stringToken(ch);
-                default -> {
-                    if (isIdentifierStart(ch)) yield identifierToken();
+            switch (ch) {
+                case '(':
+                    return single(TokenType.LPAREN);
+                case ')':
+                    return single(TokenType.RPAREN);
+                case '{':
+                    return single(TokenType.LBRACE);
+                case '}':
+                    return single(TokenType.RBRACE);
+                case '[':
+                    return single(TokenType.LBRACKET);
+                case ']':
+                    return single(TokenType.RBRACKET);
+                case ',':
+                    return single(TokenType.COMMA);
+                case ':':
+                    return single(TokenType.COLON);
+                case '=':
+                    return single(TokenType.EQUAL);
+                case '"':
+                case '\'':
+                    return stringToken(ch);
+                default:
+                    if (isIdentifierStart(ch)) return identifierToken();
                     if (Character.isDigit(ch) && digitsAreFollowedByLeftParenthesis()) {
-                        yield identifierToken();
+                        return identifierToken();
                     }
                     if (Character.isDigit(ch) || (ch == '-' && index + 1 < source.length()
                             && Character.isDigit(source.charAt(index + 1)))) {
-                        yield numberToken();
+                        return numberToken();
                     }
                     throw error("Unexpected character '" + ch + "'", start);
-                }
-            };
+            }
         }
 
         private Token single(TokenType type) {
@@ -138,14 +203,27 @@ public final class ExpressionParser {
                     if (index >= source.length()) throw error("Unterminated escape sequence", index);
                     char escaped = source.charAt(index++);
                     switch (escaped) {
-                        case 'n' -> value.append('\n');
-                        case 'r' -> value.append('\r');
-                        case 't' -> value.append('\t');
-                        case '\\' -> value.append('\\');
-                        case '"' -> value.append('"');
-                        case '\'' -> value.append('\'');
-                        default -> throw error(
-                                "Unknown escape sequence '\\" + escaped + "'", index - 1);
+                        case 'n':
+                            value.append('\n');
+                            break;
+                        case 'r':
+                            value.append('\r');
+                            break;
+                        case 't':
+                            value.append('\t');
+                            break;
+                        case '\\':
+                            value.append('\\');
+                            break;
+                        case '"':
+                            value.append('"');
+                            break;
+                        case '\'':
+                            value.append('\'');
+                            break;
+                        default:
+                            throw error(
+                                    "Unknown escape sequence '\\" + escaped + "'", index - 1);
                     }
                 } else {
                     value.append(ch);
@@ -188,14 +266,20 @@ public final class ExpressionParser {
             }
             depth++;
             try {
-                return switch (current.type()) {
-                    case IDENTIFIER -> parseIdentifierOrCall();
-                    case NUMBER -> parseNumber();
-                    case STRING -> parseString();
-                    case LBRACE -> parseObject();
-                    case LBRACKET -> parseArray();
-                    default -> throw error("Expected expression but found " + current.type());
-                };
+                switch (current.type()) {
+                    case IDENTIFIER:
+                        return parseIdentifierOrCall();
+                    case NUMBER:
+                        return parseNumber();
+                    case STRING:
+                        return parseString();
+                    case LBRACE:
+                        return parseObject();
+                    case LBRACKET:
+                        return parseArray();
+                    default:
+                        throw error("Expected expression but found " + current.type());
+                }
             } finally {
                 depth--;
             }
@@ -217,9 +301,10 @@ public final class ExpressionParser {
                     do {
                         AstNode argument = parseExpression();
                         if (current.type() == TokenType.EQUAL) {
-                            if (!(argument instanceof AstFeatureRef parameterRef)) {
+                            if (!(argument instanceof AstFeatureRef)) {
                                 throw error("Named argument must start with an identifier");
                             }
+                            AstFeatureRef parameterRef = (AstFeatureRef) argument;
                             consume(TokenType.EQUAL);
                             argumentNames.put(arguments.size(), parameterRef.featureName());
                             argument = parseExpression();
@@ -242,12 +327,16 @@ public final class ExpressionParser {
                         invocationCount,
                         new SourceSpan(identifier.start(), end.end()));
             }
-            return switch (identifier.text()) {
-                case "true" -> new AstLiteral(Boolean.TRUE, new SourceSpan(identifier.start(), identifier.end()));
-                case "false" -> new AstLiteral(Boolean.FALSE, new SourceSpan(identifier.start(), identifier.end()));
-                case "null" -> new AstLiteral(null, new SourceSpan(identifier.start(), identifier.end()));
-                default -> new AstFeatureRef(identifier.text(), new SourceSpan(identifier.start(), identifier.end()));
-            };
+            switch (identifier.text()) {
+                case "true":
+                    return new AstLiteral(Boolean.TRUE, new SourceSpan(identifier.start(), identifier.end()));
+                case "false":
+                    return new AstLiteral(Boolean.FALSE, new SourceSpan(identifier.start(), identifier.end()));
+                case "null":
+                    return new AstLiteral(null, new SourceSpan(identifier.start(), identifier.end()));
+                default:
+                    return new AstFeatureRef(identifier.text(), new SourceSpan(identifier.start(), identifier.end()));
+            }
         }
 
         private AstNode parseNumber() {

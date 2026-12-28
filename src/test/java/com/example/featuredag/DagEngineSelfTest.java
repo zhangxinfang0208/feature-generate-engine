@@ -11,6 +11,7 @@ import com.example.featuredag.demo.ScalarOperatorsDemo;
 import com.example.featuredag.demo.SequenceOperatorsDemo;
 import com.example.featuredag.expression.AstCall;
 import com.example.featuredag.expression.ExpressionParser;
+import com.example.featuredag.internal.Jdk8Compat;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.LogicalDagBuilder;
 import com.example.featuredag.operator.BatchColumn;
@@ -32,12 +33,13 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 /** Dependency-free self test. Run with java -ea. */
 public final class DagEngineSelfTest {
-    private static final Set<String> NATIVE_BATCH_OPERATORS = new LinkedHashSet<>(Arrays.asList(
+    private static final Set<String> NATIVE_BATCH_OPERATORS = new LinkedHashSet<String>(Arrays.asList(
             "find_indices", "find_indices_any", "count_distinct", "zip_concat", "intersection",
             "hit", "calc_delta_seq", "to_int", "to_bigint"));
 
@@ -66,7 +68,7 @@ public final class DagEngineSelfTest {
                 .map(OperatorDefinition::name)
                 .collect(Collectors.toSet());
 
-        Map<String, List<Integer>> arities = new LinkedHashMap<>();
+        Map<String, List<Integer>> arities = new LinkedHashMap<String, List<Integer>>();
         arities.put("discrete", Arrays.asList(2, 2));
         arities.put("log_base", Arrays.asList(3, 3));
         arities.put("slice_by_indices", Arrays.asList(2, 2));
@@ -127,57 +129,70 @@ public final class DagEngineSelfTest {
     private static void testInitialOperatorEvaluation() {
         OperatorRegistry registry = OperatorRegistry.standard();
 
-        assert registry.evaluate("discrete", List.of(16, List.of(1, 10, 100))).equals(2);
-        assert Math.abs(((Number) registry.evaluate("log_base", List.of(8, 2, 1000)))
+        assert registry.evaluate(
+                "discrete", Jdk8Compat.<Object>listOf(16, Jdk8Compat.listOf(1, 10, 100)))
+                .equals(2);
+        assert Math.abs(((Number) registry.evaluate(
+                "log_base", Jdk8Compat.<Object>listOf(8, 2, 1000)))
                 .doubleValue() - 3.0) < 1e-9;
         assert registry.evaluate(
                 "slice_by_indices",
-                List.of(List.of("a1", "a2", "a3", "a4"), List.of(1, 3)))
-                .equals(List.of("a2", "a4"));
+                Jdk8Compat.<Object>listOf(
+                        Jdk8Compat.listOf("a1", "a2", "a3", "a4"),
+                        Jdk8Compat.listOf(1, 3)))
+                .equals(Jdk8Compat.listOf("a2", "a4"));
         assert registry.evaluate(
-                "find_indices", List.of(List.of("a1", "a2", "a3", "a3"), "a3"))
-                .equals(List.of(2, 3));
-        assert registry.evaluate("get_seq_length", List.of(List.of("a1", "a2", "a3")))
+                "find_indices",
+                Jdk8Compat.<Object>listOf(Jdk8Compat.listOf("a1", "a2", "a3", "a3"), "a3"))
+                .equals(Jdk8Compat.listOf(2, 3));
+        assert registry.evaluate(
+                "get_seq_length",
+                Jdk8Compat.<Object>listOf(Jdk8Compat.listOf("a1", "a2", "a3")))
                 .equals(3);
-        assert registry.evaluate("count_distinct", List.of(List.of("a1", "a2", "a1")))
+        assert registry.evaluate(
+                "count_distinct",
+                Jdk8Compat.<Object>listOf(Jdk8Compat.listOf("a1", "a2", "a1")))
                 .equals(2);
         assert registry.evaluate(
                 "zip_concat",
-                List.of(List.of("a1", "a2"), List.of("b1", "b2")))
-                .equals(List.of("a1#b1", "a2#b2"));
-        assert registry.evaluate("calc_delta_seq", List.of(List.of(2, 5, 9), 10))
-                .equals(List.of(8.0, 5.0, 1.0));
+                Jdk8Compat.<Object>listOf(
+                        Jdk8Compat.listOf("a1", "a2"), Jdk8Compat.listOf("b1", "b2")))
+                .equals(Jdk8Compat.listOf("a1#b1", "a2#b2"));
+        assert registry.evaluate(
+                "calc_delta_seq",
+                Jdk8Compat.<Object>listOf(Jdk8Compat.listOf(2, 5, 9), 10))
+                .equals(Jdk8Compat.listOf(8.0, 5.0, 1.0));
     }
 
     private static void testInitialOperatorNativeBatchEquivalence() {
         // 保留原生 Batch 的 4 个算子：显式 NATIVE 内核与 Single 逐行等价
-        List<NativeBatchCase> nativeCases = List.of(
-                new NativeBatchCase("find_indices", List.of(
-                        batchRow(List.of("a", "b", "a"), "a"),
-                        batchRow(List.of("x", "y", "x"), "y"))),
-                new NativeBatchCase("count_distinct", List.of(
-                        batchRow(List.of("a", "b", "a")),
-                        batchRow(List.of("x", "x", "x")))),
-                new NativeBatchCase("zip_concat", List.of(
-                        batchRow(List.of("a", "b"), List.of("1", "2")),
-                        batchRow(List.of("x", "y"), List.of("3", "4")))),
-                new NativeBatchCase("calc_delta_seq", List.of(
-                        batchRow(List.of(2.0, 5.0), 10.0),
-                        batchRow(List.of(10.0, 8.0), 5.0))));
+        List<NativeBatchCase> nativeCases = Jdk8Compat.listOf(
+                new NativeBatchCase("find_indices", Jdk8Compat.listOf(
+                        batchRow(Jdk8Compat.listOf("a", "b", "a"), "a"),
+                        batchRow(Jdk8Compat.listOf("x", "y", "x"), "y"))),
+                new NativeBatchCase("count_distinct", Jdk8Compat.listOf(
+                        batchRow(Jdk8Compat.listOf("a", "b", "a")),
+                        batchRow(Jdk8Compat.listOf("x", "x", "x")))),
+                new NativeBatchCase("zip_concat", Jdk8Compat.listOf(
+                        batchRow(Jdk8Compat.listOf("a", "b"), Jdk8Compat.listOf("1", "2")),
+                        batchRow(Jdk8Compat.listOf("x", "y"), Jdk8Compat.listOf("3", "4")))),
+                new NativeBatchCase("calc_delta_seq", Jdk8Compat.listOf(
+                        batchRow(Jdk8Compat.listOf(2.0, 5.0), 10.0),
+                        batchRow(Jdk8Compat.listOf(10.0, 8.0), 5.0))));
         // 移除原生 Batch 的 4 个算子：注册路由自动走标量适配器，仍须与 Single 等价
-        List<NativeBatchCase> adapterCases = List.of(
-                new NativeBatchCase("discrete", List.of(
-                        batchRow(16.0, List.of(0, 10, 100)),
-                        batchRow(150.0, List.of(0, 10, 100)))),
-                new NativeBatchCase("log_base", List.of(
+        List<NativeBatchCase> adapterCases = Jdk8Compat.listOf(
+                new NativeBatchCase("discrete", Jdk8Compat.listOf(
+                        batchRow(16.0, Jdk8Compat.listOf(0, 10, 100)),
+                        batchRow(150.0, Jdk8Compat.listOf(0, 10, 100)))),
+                new NativeBatchCase("log_base", Jdk8Compat.listOf(
                         batchRow(8.0, 2.0, 1024.0),
                         batchRow(32.0, 2.0, 1024.0))),
-                new NativeBatchCase("slice_by_indices", List.of(
-                        batchRow(List.of("a", "b", "c"), List.of(0, 2)),
-                        batchRow(List.of("x", "y", "z"), List.of(1, 2)))),
-                new NativeBatchCase("get_seq_length", List.of(
-                        batchRow(List.of("a", "b")),
-                        batchRow(List.of("x", "y", "z")))));
+                new NativeBatchCase("slice_by_indices", Jdk8Compat.listOf(
+                        batchRow(Jdk8Compat.listOf("a", "b", "c"), Jdk8Compat.listOf(0, 2)),
+                        batchRow(Jdk8Compat.listOf("x", "y", "z"), Jdk8Compat.listOf(1, 2)))),
+                new NativeBatchCase("get_seq_length", Jdk8Compat.listOf(
+                        batchRow(Jdk8Compat.listOf("a", "b")),
+                        batchRow(Jdk8Compat.listOf("x", "y", "z")))));
 
         OperatorRegistry registry = OperatorRegistry.standard();
         for (NativeBatchCase batchCase : nativeCases) {
@@ -213,10 +228,10 @@ public final class DagEngineSelfTest {
     private static void testNativeBatchFailureRow() {
         OperatorRegistry registry = OperatorRegistry.standard();
         // calc_delta_seq 保留原生 Batch，第 2 行 base 非有限数触发失败行定位
-        BatchOperatorCall call = batchCall(List.of(
-                batchRow(List.of(2.0, 5.0), 10.0),
-                batchRow(List.of(1.0), Double.NaN),
-                batchRow(List.of(10.0, 8.0), 5.0)), BatchDomain.OFFLINE_ROW);
+        BatchOperatorCall call = batchCall(Jdk8Compat.listOf(
+                batchRow(Jdk8Compat.listOf(2.0, 5.0), 10.0),
+                batchRow(Jdk8Compat.listOf(1.0), Double.NaN),
+                batchRow(Jdk8Compat.listOf(10.0, 8.0), 5.0)), BatchDomain.OFFLINE_ROW);
         BatchOperatorEvaluationException failure = expectThrows(
                 BatchOperatorEvaluationException.class,
                 () -> registry.evaluateBatch(
@@ -226,8 +241,8 @@ public final class DagEngineSelfTest {
     }
 
     private static void testFindIndicesNativeBatchReusesSequenceScan() {
-        CountingList<String> sequence = new CountingList<>(List.of("a", "b", "a", "c"));
-        BatchOperatorCall call = batchCall(List.of(
+        CountingList<String> sequence = new CountingList<>(Jdk8Compat.listOf("a", "b", "a", "c"));
+        BatchOperatorCall call = batchCall(Jdk8Compat.listOf(
                 batchRow(sequence, "a"),
                 batchRow(sequence, "b"),
                 batchRow(sequence, "a"),
@@ -235,8 +250,11 @@ public final class DagEngineSelfTest {
 
         BatchOperatorResult result = OperatorRegistry.standard().evaluateBatch(
                 "find_indices", call, BatchKernelKind.NATIVE);
-        List<List<Integer>> expected = List.of(
-                List.of(0, 2), List.of(1), List.of(0, 2), List.of(3));
+        List<List<Integer>> expected = Jdk8Compat.listOf(
+                Jdk8Compat.listOf(0, 2),
+                Jdk8Compat.listOf(1),
+                Jdk8Compat.listOf(0, 2),
+                Jdk8Compat.listOf(3));
         for (int row = 0; row < expected.size(); row++) {
             assert expected.get(row).equals(result.values().valueAt(row)) : row;
         }
@@ -267,25 +285,29 @@ public final class DagEngineSelfTest {
 
         IllegalArgumentException invalidBase = expectThrows(
                 IllegalArgumentException.class,
-                () -> registry.evaluate("log_base", List.of(8, 1, 1000)));
+                () -> registry.evaluate("log_base", Jdk8Compat.<Object>listOf(8, 1, 1000)));
         assert invalidBase.getMessage().contains("base") : invalidBase.getMessage();
 
         IllegalArgumentException unorderedBoundaries = expectThrows(
                 IllegalArgumentException.class,
-                () -> registry.evaluate("discrete", List.of(16, List.of(1, 100, 10))));
+                () -> registry.evaluate(
+                        "discrete",
+                        Jdk8Compat.<Object>listOf(16, Jdk8Compat.listOf(1, 100, 10))));
         assert unorderedBoundaries.getMessage().contains("strictly increasing")
                 : unorderedBoundaries.getMessage();
 
         IllegalArgumentException unequalZipLengths = expectThrows(
                 IllegalArgumentException.class,
                 () -> registry.evaluate(
-                        "zip_concat", List.of(List.of("a1"), List.of("b1", "b2"))));
+                        "zip_concat",
+                        Jdk8Compat.<Object>listOf(
+                                Jdk8Compat.listOf("a1"), Jdk8Compat.listOf("b1", "b2"))));
         assert unequalZipLengths.getMessage().contains("equal length")
                 : unequalZipLengths.getMessage();
     }
 
     private static void testInitialOperatorExpressionsBuildAndInfer() {
-        List<OperatorCase> cases = List.of(
+        List<OperatorCase> cases = Jdk8Compat.listOf(
                 new OperatorCase("discrete", "discrete(a, [1, 10, 100])",
                         DataType.INT, ValueShape.SCALAR),
                 new OperatorCase("log_base", "log_base(a, 2, 1000)",
@@ -305,7 +327,7 @@ public final class DagEngineSelfTest {
 
         OperatorRegistry registry = OperatorRegistry.standard();
         ExpressionParser parser = new ExpressionParser();
-        List<FeatureDefinition> definitions = new ArrayList<>(List.of(
+        List<FeatureDefinition> definitions = new ArrayList<>(Jdk8Compat.listOf(
                 FeatureDefinition.raw("a", DataType.DOUBLE, EntityScope.ITEM, 1.0),
                 FeatureDefinition.raw("seq", DataType.EVENT_SEQUENCE, EntityScope.USER, null),
                 FeatureDefinition.builder()
@@ -429,19 +451,100 @@ public final class DagEngineSelfTest {
         throw new AssertionError("Expected " + expectedType.getName());
     }
 
-    private record OperatorCase(
-            String operatorName,
-            String expression,
-            DataType outputType,
-            ValueShape valueShape) {}
+    private static final class OperatorCase {
+        private final String operatorName;
+        private final String expression;
+        private final DataType outputType;
+        private final ValueShape valueShape;
 
-    private record NativeBatchCase(
-            String operatorName,
-            List<List<Object>> rows) {}
+        private OperatorCase(
+                String operatorName,
+                String expression,
+                DataType outputType,
+                ValueShape valueShape) {
+            this.operatorName = operatorName;
+            this.expression = expression;
+            this.outputType = outputType;
+            this.valueShape = valueShape;
+        }
 
-    private record FixedBatchLayout(
-            BatchDomain domain,
-            int rowCount) implements BatchLayout {
+        private String operatorName() { return operatorName; }
+        private String expression() { return expression; }
+        private DataType outputType() { return outputType; }
+        private ValueShape valueShape() { return valueShape; }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof OperatorCase)) return false;
+            OperatorCase that = (OperatorCase) other;
+            return Objects.equals(operatorName, that.operatorName)
+                    && Objects.equals(expression, that.expression)
+                    && outputType == that.outputType
+                    && valueShape == that.valueShape;
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(operatorName, expression, outputType, valueShape);
+        }
+
+        @Override
+        public String toString() {
+            return "OperatorCase[operatorName=" + operatorName
+                    + ", expression=" + expression
+                    + ", outputType=" + outputType
+                    + ", valueShape=" + valueShape + "]";
+        }
+    }
+
+    private static final class NativeBatchCase {
+        private final String operatorName;
+        private final List<List<Object>> rows;
+
+        private NativeBatchCase(String operatorName, List<List<Object>> rows) {
+            this.operatorName = operatorName;
+            this.rows = rows;
+        }
+
+        private String operatorName() { return operatorName; }
+        private List<List<Object>> rows() { return rows; }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof NativeBatchCase)) return false;
+            NativeBatchCase that = (NativeBatchCase) other;
+            return Objects.equals(operatorName, that.operatorName)
+                    && Objects.equals(rows, that.rows);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(operatorName, rows);
+        }
+
+        @Override
+        public String toString() {
+            return "NativeBatchCase[operatorName=" + operatorName + ", rows=" + rows + "]";
+        }
+    }
+
+    private static final class FixedBatchLayout implements BatchLayout {
+        private final BatchDomain domain;
+        private final int rowCount;
+
+        private FixedBatchLayout(BatchDomain domain, int rowCount) {
+            this.domain = domain;
+            this.rowCount = rowCount;
+        }
+
+        @Override
+        public BatchDomain domain() { return domain; }
+
+        @Override
+        public int rowCount() { return rowCount; }
+
         @Override
         public int groupIndexAt(int rowIndex) {
             return domain == BatchDomain.ONLINE_CANDIDATE ? rowIndex / 2 : -1;
@@ -450,6 +553,24 @@ public final class DagEngineSelfTest {
         @Override
         public int indexInGroupAt(int rowIndex) {
             return domain == BatchDomain.ONLINE_CANDIDATE ? rowIndex % 2 : rowIndex;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof FixedBatchLayout)) return false;
+            FixedBatchLayout that = (FixedBatchLayout) other;
+            return domain == that.domain && rowCount == that.rowCount;
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(domain, rowCount);
+        }
+
+        @Override
+        public String toString() {
+            return "FixedBatchLayout[domain=" + domain + ", rowCount=" + rowCount + "]";
         }
     }
 

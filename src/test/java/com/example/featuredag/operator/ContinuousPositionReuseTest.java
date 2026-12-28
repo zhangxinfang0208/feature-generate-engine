@@ -258,4 +258,267 @@ public class ContinuousPositionReuseTest {
             pool.shutdownNow();
         }
     }
+
+    @Test public void sparseFocusScenarioCoversFrontBackNormalAndSwappedForDeltaAndZip() {
+        List<Integer> timeData = new ArrayList<Integer>(1000);
+        List<String> idData = new ArrayList<String>(1000);
+        List<Long> tagData = new ArrayList<Long>(1000);
+        for (int i = 0; i < 1000; i++) {
+            timeData.add(i * 10);
+            idData.add("id" + i);
+            tagData.add(Long.valueOf(i % 4));
+        }
+        SequenceList<?> times = SequenceList.copyOf(timeData);
+        SequenceList<?> ids = SequenceList.copyOf(idData);
+        SequenceList<?> tags = SequenceList.copyOf(tagData);
+        SequenceList.Positions[] sharedPositions = new SequenceList.Positions[4];
+        for (int t = 0; t < 4; t++) {
+            final int offset = t * 16;
+            sharedPositions[t] = SequenceList.Positions.matching(1000, p -> p >= offset && p < offset + 16);
+        }
+        Map<String, Object> deltaConfig = new HashMap<String, Object>();
+        deltaConfig.put("divisor", 3600);
+        deltaConfig.put("need_ceil", 1);
+        OperatorRegistry disabled = OperatorRegistry.standard(false);
+
+        for (int start : new int[]{0, 160}) {
+            for (boolean swapSecondAndFifth : new boolean[]{false, true}) {
+                for (boolean sharedIndices : new boolean[]{true, false}) {
+                    Object[] timeRows = new Object[200];
+                    Object[] idRows = new Object[200];
+                    Object[] tagRows = new Object[200];
+                    Arrays.fill(timeRows, Collections.emptyList());
+                    Arrays.fill(idRows, Collections.emptyList());
+                    Arrays.fill(tagRows, Collections.emptyList());
+                    for (int i = 0; i < 40; i++) {
+                        int tag = (swapSecondAndFifth ? (i == 1 ? 4 : i == 4 ? 1 : i) : i) % 4;
+                        final int offset = tag * 16;
+                        if (sharedIndices) {
+                            SequenceList.Positions pos = sharedPositions[tag];
+                            timeRows[start + i] = times.select(pos, 16, j -> { throw new AssertionError(); });
+                            idRows[start + i] = ids.select(pos, 16, j -> { throw new AssertionError(); });
+                            tagRows[start + i] = tags.select(pos, 16, j -> { throw new AssertionError(); });
+                        } else {
+                            timeRows[start + i] = times.select(null, 16, j -> offset + j);
+                            idRows[start + i] = ids.select(null, 16, j -> offset + j);
+                            tagRows[start + i] = tags.select(null, 16, j -> offset + j);
+                        }
+                    }
+
+                    BatchColumn timeColumn = column(timeRows);
+                    BatchColumn idColumn = column(idRows);
+                    BatchColumn tagColumn = column(tagRows);
+                    BatchColumn baseColumn = repeat(Double.valueOf(20000.0), 200);
+                    BatchColumn configColumn = repeat(deltaConfig, 200);
+
+                    BatchOperatorResult delta = check("calc_delta_seq", 200, timeColumn, baseColumn, configColumn);
+                    PositionReuseStats deltaStats = delta.positionReuseStats();
+                    assertNotNull(deltaStats);
+                    assertEquals(0, deltaStats.tables());
+                    assertEquals(0, deltaStats.lookups());
+                    assertEquals(40 * 16, deltaStats.visits());
+                    assertEquals(4 * 16, deltaStats.computed());
+                    assertEquals(36 * 16, deltaStats.rowHits());
+
+                    BatchOperatorResult zip = check("zip_concat", 200, idColumn, tagColumn);
+                    PositionReuseStats zipStats = zip.positionReuseStats();
+                    assertNotNull(zipStats);
+                    assertEquals(0, zipStats.tables());
+                    assertEquals(0, zipStats.lookups());
+                    assertEquals(40 * 16, zipStats.visits());
+                    assertEquals(4 * 16, zipStats.computed());
+                    assertEquals(36 * 16, zipStats.rowHits());
+
+                    // 开关默认关闭时保持等价结果且不输出位置复用统计。
+                    BatchOperatorResult disabledDelta = disabled.evaluateBatch("calc_delta_seq",
+                            call(BatchDomain.ONLINE_CANDIDATE, 200, timeColumn, baseColumn, configColumn));
+                    assertNull(disabledDelta.positionReuseStats());
+                    BatchOperatorResult disabledZip = disabled.evaluateBatch("zip_concat",
+                            call(BatchDomain.ONLINE_CANDIDATE, 200, idColumn, tagColumn));
+                    assertNull(disabledZip.positionReuseStats());
+                    for (int row = 0; row < 200; row++) {
+                        assertEquals(disabledDelta.values().valueAt(row), delta.values().valueAt(row));
+                        assertEquals(disabledZip.values().valueAt(row), zip.values().valueAt(row));
+                    }
+                }
+            }
+        }
+    }
+
+    @Test public void sparseZipAndDeltaIsolateGroupsParametersAndFailures() {
+        List<Object> timeData = new ArrayList<Object>(1000);
+        List<Object> idData = new ArrayList<Object>(1000);
+        List<Object> tagData = new ArrayList<Object>(1000);
+        for (int i = 0; i < 1000; i++) {
+            timeData.add(Double.valueOf(i));
+            idData.add("id" + i);
+            tagData.add("t" + i);
+        }
+        timeData.set(999, Double.NaN);
+        tagData.set(999, Collections.emptyMap());
+        SequenceList<?> times = SequenceList.copyOf(timeData);
+        SequenceList<?> ids = SequenceList.copyOf(idData);
+        SequenceList<?> tags = SequenceList.copyOf(tagData);
+
+        Object[] timeRows = new Object[400];
+        Object[] idRows = new Object[400];
+        Object[] tagRows = new Object[400];
+        Object[] baseRows = new Object[400];
+        Object[] delimiterRows = new Object[400];
+        Arrays.fill(timeRows, Collections.emptyList());
+        Arrays.fill(idRows, Collections.emptyList());
+        Arrays.fill(tagRows, Collections.emptyList());
+        Arrays.fill(baseRows, Double.valueOf(5000.0));
+        Map<String, Object> defaultDelim = Collections.<String, Object>singletonMap("delimiter", "#");
+        Map<String, Object> altDelim = Collections.<String, Object>singletonMap("delimiter", "|");
+        Arrays.fill(delimiterRows, defaultDelim);
+
+        // 两组各 200 候选、40 非空（第一组在组首，第二组在组尾），包含参数切换（含同对象原生缓存复用）与重复失败行。
+        int[] starts = {0, 360};
+        for (int g = 0; g < starts.length; g++) {
+            int start = starts[g];
+            for (int i = 0; i < 40; i++) {
+                final int offset = i % 4 * 16;
+                timeRows[start + i] = times.select(null, 16, j -> offset + j);
+                idRows[start + i] = ids.select(null, 16, j -> offset + j);
+                tagRows[start + i] = tags.select(null, 16, j -> offset + j);
+            }
+            // 同一个切片对象配不同参数出现两次，走原生整行缓存且不污染稀疏索引。
+            Object altTime = times.select(null, 16, j -> j);
+            Object altId = ids.select(null, 16, j -> j);
+            Object altTag = tags.select(null, 16, j -> j);
+            timeRows[start + 10] = altTime;
+            timeRows[start + 11] = altTime;
+            baseRows[start + 10] = Double.valueOf(9000.0);
+            baseRows[start + 11] = Double.valueOf(9000.0);
+            idRows[start + 10] = altId;
+            idRows[start + 11] = altId;
+            tagRows[start + 10] = altTag;
+            tagRows[start + 11] = altTag;
+            delimiterRows[start + 10] = altDelim;
+            delimiterRows[start + 11] = altDelim;
+
+            // 失败行连续出现两次，均需按切片内下标报错且不污染稀疏索引。
+            for (int badRow : new int[]{start + 20, start + 21}) {
+                timeRows[badRow] = times.select(null, 16, j -> j == 3 ? 999 : j);
+                idRows[badRow] = ids.select(null, 16, j -> j == 3 ? 999 : j);
+                tagRows[badRow] = tags.select(null, 16, j -> j == 3 ? 999 : j);
+            }
+        }
+
+        BatchOperatorResult delta = check("calc_delta_seq", 200, column(timeRows), column(baseRows));
+        assertEquals(4, delta.rowFailures().size());
+        assertEquals(0, delta.positionReuseStats().tables());
+        // 每组 38 个健康非空行：4 个基础映射 + 1 个异参切片计算，共 5 * 16 = 80；其余 33 行均命中（含 1 行原生缓存命中）。
+        assertEquals(2 * 38 * 16, delta.positionReuseStats().visits());
+        assertEquals(2 * 5 * 16, delta.positionReuseStats().computed());
+        assertEquals(2 * 33 * 16, delta.positionReuseStats().rowHits());
+
+        BatchOperatorResult zip = check("zip_concat", 200,
+                column(idRows), column(tagRows), column(delimiterRows));
+        assertEquals(4, zip.rowFailures().size());
+        assertEquals(0, zip.positionReuseStats().tables());
+        assertEquals(2 * 38 * 16, zip.positionReuseStats().visits());
+        assertEquals(2 * 5 * 16, zip.positionReuseStats().computed());
+        assertEquals(2 * 33 * 16, zip.positionReuseStats().rowHits());
+    }
+
+    @Test public void consecutiveNativeCacheReusesRepeatsAndDetectsEveryKeyChange() {
+        List<?> empty = Collections.emptyList();
+        List<String> a = Arrays.asList("a1", "a2");
+        List<String> aCopy = Arrays.asList("a1", "a2");
+        List<String> b = Arrays.asList("b1", "b2");
+        List<String> bCopy = Arrays.asList("b1", "b2");
+        List<String> c = Arrays.asList("c1", "c2");
+        List<String> cOther = Arrays.asList("x1", "x2");
+        Map<String, Object> hash = Collections.<String, Object>singletonMap("delimiter", "#");
+        Map<String, Object> pipe1 = Collections.<String, Object>singletonMap("delimiter", "|");
+        Map<String, Object> pipe2 = Collections.<String, Object>singletonMap("delimiter", "|");
+
+        BatchColumn zipLeft = column(
+                empty, empty, empty, empty, a, a, a, aCopy, a, a, a, a, a, a, a, a);
+        BatchColumn zipRight = column(
+                empty, empty, empty, empty, b, b, b, b, bCopy, b, b, b, b, b, b, b);
+        BatchColumn zipThird = column(
+                hash, hash, c, hash, pipe1, pipe2, hash, hash, hash, c, c, cOther, hash, hash, hash, hash);
+        BatchOperatorResult zip = check("zip_concat", 14, zipLeft, zipRight, zipThird);
+        assertEquals(Collections.singleton(2), zip.rowFailures().keySet());
+        BatchColumn zipOut = zip.values();
+        assertSame(zipOut.valueAt(4), zipOut.valueAt(5));
+        assertNotSame(zipOut.valueAt(6), zipOut.valueAt(7));
+        assertNotSame(zipOut.valueAt(6), zipOut.valueAt(8));
+        assertSame(zipOut.valueAt(9), zipOut.valueAt(10));
+        assertSame(zipOut.valueAt(6), zipOut.valueAt(12));
+        assertSame(zipOut.valueAt(6), zipOut.valueAt(13));
+        assertNotSame(zipOut.valueAt(6), zipOut.valueAt(14));
+        assertSame(zipOut.valueAt(14), zipOut.valueAt(15));
+        assertEquals(0, zip.positionReuseStats().tables());
+        assertEquals(0, zip.positionReuseStats().lookups());
+        assertEquals(24, zip.positionReuseStats().visits());
+        assertEquals(14, zip.positionReuseStats().computed());
+        assertEquals(10, zip.positionReuseStats().rowHits());
+
+        BatchOperatorResult emptyZip = check("zip_concat", 4, repeat(empty, 4), repeat(empty, 4));
+        assertFalse(emptyZip.hasFailures());
+        assertNull(emptyZip.positionReuseStats());
+
+        List<Double> nums = Arrays.asList(0.0, 2.0);
+        List<Double> numsCopy = Arrays.asList(0.0, 2.0);
+        Map<String, Object> div2 = Collections.<String, Object>singletonMap("divisor", 2);
+        Map<String, Object> div2Copy = Collections.<String, Object>singletonMap("divisor", 2.0);
+        Map<String, Object> div4 = Collections.<String, Object>singletonMap("divisor", 4);
+        Map<String, Object> badCfg = Collections.<String, Object>singletonMap("divisor", 0);
+
+        BatchColumn deltaSeq = column(
+                empty, empty, empty, empty, empty, nums, nums, nums, nums, nums, numsCopy, nums, nums, nums, nums);
+        BatchColumn deltaBase = column(
+                0.0, 0.0, Double.NaN, 0.0, 0.0, 0.0, 0.0, -0.0, -0.0, -0.0, -0.0, 0.0, 0.0, 0.0, 0.0);
+        BatchColumn deltaCfg = column(
+                div2, div2, div2, badCfg, div2, div2, div2Copy, div2, div2, div4, div4, div2, div2, div2, div2);
+        BatchOperatorResult delta = check("calc_delta_seq", 13, deltaSeq, deltaBase, deltaCfg);
+        assertEquals(2, delta.rowFailures().size());
+        assertTrue(delta.rowFailures().containsKey(2));
+        assertTrue(delta.rowFailures().containsKey(3));
+        BatchColumn deltaOut = delta.values();
+        assertEquals(Double.doubleToRawLongBits(0.0),
+                Double.doubleToRawLongBits(((Double) ((List<?>) deltaOut.valueAt(5)).get(0)).doubleValue()));
+        assertSame(deltaOut.valueAt(5), deltaOut.valueAt(6));
+        assertNotSame(deltaOut.valueAt(5), deltaOut.valueAt(7));
+        assertEquals(Double.doubleToRawLongBits(-0.0),
+                Double.doubleToRawLongBits(((Double) ((List<?>) deltaOut.valueAt(7)).get(0)).doubleValue()));
+        assertSame(deltaOut.valueAt(7), deltaOut.valueAt(8));
+        assertNotSame(deltaOut.valueAt(9), deltaOut.valueAt(10));
+        assertSame(deltaOut.valueAt(5), deltaOut.valueAt(11));
+        assertSame(deltaOut.valueAt(5), deltaOut.valueAt(12));
+        assertNotSame(deltaOut.valueAt(5), deltaOut.valueAt(13));
+        assertSame(deltaOut.valueAt(13), deltaOut.valueAt(14));
+        assertEquals(0, delta.positionReuseStats().tables());
+        assertEquals(0, delta.positionReuseStats().lookups());
+        assertEquals(20, delta.positionReuseStats().visits());
+        assertEquals(10, delta.positionReuseStats().computed());
+        assertEquals(10, delta.positionReuseStats().rowHits());
+
+        BatchOperatorResult emptyDelta = check("calc_delta_seq", 4,
+                repeat(empty, 4), repeat(0.0, 4), repeat(div2, 4));
+        assertFalse(emptyDelta.hasFailures());
+        assertNull(emptyDelta.positionReuseStats());
+
+        OperatorRegistry disabled = OperatorRegistry.standard(false);
+        BatchOperatorResult disabledZip = disabled.evaluateBatchRecovering("zip_concat",
+                call(BatchDomain.ONLINE_CANDIDATE, 14, zipLeft, zipRight, zipThird));
+        assertNull(disabledZip.positionReuseStats());
+        assertEquals(zip.rowFailures().keySet(), disabledZip.rowFailures().keySet());
+        for (int i = 0; i < zipLeft.size(); i++) {
+            if (!zip.rowFailures().containsKey(i)) assertEquals(disabledZip.values().valueAt(i), zipOut.valueAt(i));
+        }
+        BatchOperatorResult disabledDelta = disabled.evaluateBatchRecovering("calc_delta_seq",
+                call(BatchDomain.ONLINE_CANDIDATE, 13, deltaSeq, deltaBase, deltaCfg));
+        assertNull(disabledDelta.positionReuseStats());
+        assertEquals(delta.rowFailures().keySet(), disabledDelta.rowFailures().keySet());
+        for (int i = 0; i < deltaSeq.size(); i++) {
+            if (!delta.rowFailures().containsKey(i)) {
+                assertEquals(disabledDelta.values().valueAt(i), deltaOut.valueAt(i));
+            }
+        }
+    }
 }

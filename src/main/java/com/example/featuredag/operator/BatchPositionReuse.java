@@ -59,6 +59,7 @@ public final class BatchPositionReuse {
         final List<?> result;
         final Probe previous;
         final long visits;
+        final int count;
 
         Probe(int row, SequenceList.Selection<?> input, List<?> result, Probe previous) {
             this.row = row;
@@ -66,11 +67,14 @@ public final class BatchPositionReuse {
             this.result = result;
             this.previous = previous;
             this.visits = (previous == null ? 0L : previous.visits) + input.size();
+            this.count = (previous == null ? 0 : previous.count) + 1;
         }
     }
 
     // 64 个位置以内用一个 long 表示已计算位置，可直接处理首行内的重复下标。
     private static final int SMALL_LENGTH = Long.SIZE;
+    // 稀疏模式下少量映射直接扫描探测链，避免分配哈希表与反复计算整段下标哈希。
+    private static final int SPARSE_INLINE = 8;
     private final Rows operator;
     private final BatchLayout layout;
     private final List<BatchColumn> inputs;
@@ -167,7 +171,7 @@ public final class BatchPositionReuse {
         // 只在普通内核成功返回后登记。行号确保上一行失败不会误存下一行的结果。
         if (row == sparseMissRow) {
             SequenceList.Selection<?> input = (SequenceList.Selection<?>) args.get(port);
-            sparseRows.put(input.indexKey(), result);
+            rememberSparse(row, input, result);
             sparseRemaining -= input.size();
             return;
         }
@@ -261,25 +265,50 @@ public final class BatchPositionReuse {
 
     private List<?> reuseSparse(int row, SequenceList.Selection<?> input) {
         List<?> result;
+        // 优先比对探测链头部，命中直接复用（不触发建表或查表）；未命中再查哈希或扫描剩余链。
         if (pending.input.sameIndices(input)) {
             result = pending.result;
-        } else {
-            // 只有一种切片时无需哈希表。第二种映射出现后，索引更早的探测行和后续成功行。
-            if (sparseRows == null) {
-                sparseRows = new HashMap<SequenceList.IndexKey, List<?>>();
-                for (Probe probe = pending.previous; probe != null; probe = probe.previous) {
-                    sparseRows.put(probe.input.indexKey(), probe.result);
-                }
-            }
+        } else if (sparseRows != null) {
             result = sparseRows.get(input.indexKey());
-            if (result == null) {
-                if (input.size() <= sparseRemaining) sparseMissRow = row;
-                return null;
-            }
+        } else if (pending.count > SPARSE_INLINE) {
+            sparseRows = indexProbes();
+            result = sparseRows.get(input.indexKey());
+        } else {
+            result = findPending(pending.previous, input);
+        }
+        if (result == null) {
+            if (input.size() <= sparseRemaining) sparseMissRow = row;
+            return null;
         }
         directVisits += input.size();
         rowHits += input.size();
         return result;
+    }
+
+    private static List<?> findPending(Probe probe, SequenceList.Selection<?> input) {
+        for (; probe != null; probe = probe.previous) {
+            if (probe.input.sameIndices(input)) return probe.result;
+        }
+        return null;
+    }
+
+    private void rememberSparse(int row, SequenceList.Selection<?> input, List<?> result) {
+        if (sparseRows == null) {
+            if (pending.count < SPARSE_INLINE) {
+                pending = new Probe(row, input, result, pending);
+                return;
+            }
+            sparseRows = indexProbes();
+        }
+        sparseRows.put(input.indexKey(), result);
+    }
+
+    private Map<SequenceList.IndexKey, List<?>> indexProbes() {
+        Map<SequenceList.IndexKey, List<?>> index = new HashMap<SequenceList.IndexKey, List<?>>();
+        for (Probe probe = pending; probe != null; probe = probe.previous) {
+            index.put(probe.input.indexKey(), probe.result);
+        }
+        return index;
     }
 
     // 只读取已生成的同源切片长度，累计超过底表长度即可停止。绑定和对齐仍需逐行检查。
@@ -297,6 +326,7 @@ public final class BatchPositionReuse {
         pending = null;
         pendingArgs = null;
         sparseRows = null;
+        sparseMissRow = -1;
     }
 
     private boolean overlaps(SequenceList.Selection<?> input, int length) {

@@ -72,6 +72,9 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
         BatchPositionReuse reuse = BatchPositionReuse.forNative(call, result, reuseEnabled, new ZipRows());
         // 同组、同序列身份、同分隔符的组合只拼接一次，随后按 Batch 原行序复用结果。
         Map<ZipBatchKey, List<?>> values = new HashMap<ZipBatchKey, List<?>>();
+        // 复用路径保留最近一次成功的原生键与结果，连续重复命中时跳过新建键与哈希查找。
+        ZipBatchKey lastKey = null;
+        List<?> lastValue = null;
         // 临时行只在本次同步求值中借用。缓存键和输出都不能保留这个可变数组。
         Object[] rowArguments = new Object[call.arguments().size()];
         List<Object> arguments = Arrays.asList(rowArguments);
@@ -109,14 +112,27 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
                         continue;
                     }
                 }
-                ZipBatchKey key = new ZipBatchKey(groupIndex, rowArguments, sequenceCount, delimiter);
-                List<?> value = values.get(key);
+                ZipBatchKey key = null;
+                List<?> value;
+                if (reuse != null && lastKey != null
+                        && lastKey.matches(groupIndex, rowArguments, sequenceCount, delimiter)) {
+                    value = lastValue;
+                } else {
+                    key = new ZipBatchKey(groupIndex, rowArguments, sequenceCount, delimiter);
+                    value = values.get(key);
+                }
                 boolean cached = value != null;
                 if (!cached) {
                     value = zipSequences(arguments, sequenceCount, delimiter);
                     values.put(key, value);
                 }
-                if (reuse != null) reuse.recordNativeRow(rowIndex, row, sequenceCount, value, cached);
+                if (reuse != null) {
+                    if (key != null) {
+                        lastKey = key;
+                        lastValue = value;
+                    }
+                    reuse.recordNativeRow(rowIndex, row, sequenceCount, value, cached);
+                }
                 result.addValue(value);
             } catch (RuntimeException error) {
                 result.addFailure(error);
@@ -331,21 +347,38 @@ public final class ZipConcatOperator extends AbstractBuiltinOperator
             this.hashCode = hash;
         }
 
+        private boolean matches(int groupIndex, Object[] sequences, int sequenceCount, String delimiter) {
+            return matchesPrefix(groupIndex, sequences[0], sequences[1], delimiter)
+                    && matchesRemaining(sequences, 2, sequenceCount - 2);
+        }
+
+        private boolean matchesPrefix(int groupIndex, Object first, Object second, String delimiter) {
+            return this.groupIndex == groupIndex
+                    && this.first == first
+                    && this.second == second
+                    && this.delimiter.equals(delimiter);
+        }
+
+        private boolean matchesRemaining(Object[] sequences, int offset, int length) {
+            if (remaining == null) return length == 0;
+            if (remaining.length != length) return false;
+            for (int index = 0; index < length; index++) {
+                if (remaining[index] != sequences[offset + index]) return false;
+            }
+            return true;
+        }
+
         @Override
         public boolean equals(Object value) {
             if (this == value) return true;
             if (!(value instanceof ZipBatchKey)) return false;
             ZipBatchKey other = (ZipBatchKey) value;
-            if (groupIndex != other.groupIndex || first != other.first || second != other.second
-                    || !delimiter.equals(other.delimiter)) {
+            if (!matchesPrefix(other.groupIndex, other.first, other.second, other.delimiter)) {
                 return false;
             }
-            if (remaining == null || other.remaining == null) return remaining == other.remaining;
-            if (remaining.length != other.remaining.length) return false;
-            for (int index = 0; index < remaining.length; index++) {
-                if (remaining[index] != other.remaining[index]) return false;
-            }
-            return true;
+            return other.remaining == null
+                    ? remaining == null
+                    : matchesRemaining(other.remaining, 0, other.remaining.length);
         }
 
         @Override

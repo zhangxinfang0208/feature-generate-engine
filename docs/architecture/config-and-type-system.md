@@ -104,7 +104,18 @@ flowchart LR
 
 > **举例（宽化与默认值各司其职）**：
 > - **宽化**：`add(1, 2)` 推断为 `INT`/`Long` 整数结果，若目标衍生特征声明为 `DOUBLE`，输出边界会自动宽化为 `3.0`；反之若把 `log_base(...)`（推断 `DOUBLE`）声明为 `INT`，构图期直接报错。
-> - **默认值**：源特征 `price`（`BASE`）配置 `dft = 0`，请求里**漏传 `price`** 时回填 `0`；衍生特征 `ratio`（`DERIVED`）配置 `dft = -1.0`，算子执行抛出异常时才回退 `-1.0`。
+> - **默认值**：源特征 `price`（`BASE`）的 `dft` 用于源输入缺失回填（默认模式下）；衍生特征 `ratio`（`DERIVED`）的 `dft` 不仅在算子异常时回退，在默认模式下遇到空值或合法空序列（如 `find_indices` 未命中）也会回退。
+
+### 3.1 默认值 `dft` 完整处理矩阵
+
+`propagateMissingInputs`（默认 `false`）直接影响输入缺失与合法空序列是否触发 `dft` 回退：
+
+| 场景 | 实测示例 | `propagateMissingInputs = false`（默认） | `propagateMissingInputs = true` |
+| --- | --- | --- | --- |
+| **BASE 输入缺失** | `price.dft = 0`，`result = add(price, 1)`，`result.dft = -1`，请求未传 `price` | 先回填 `price.dft = 0` 再计算，结果 **`1`** | 跳过源 `dft` 并传播缺失短路 `add`，在输出边界回退 `result.dft = -1`（无输出 `dft` 则报缺源错误） |
+| **合法空序列** | `find_indices(["a"], "b")` 未命中产出 `[]`，衍生特征配 `dft = -1` | 空序列被 `dft` 替换为 **`[-1]`**（离线/在线一致） | 保留合法空序列 **`[]`**（不被 `dft` 覆盖） |
+| **算子运行期异常** | `first_element([])` 抛异常 | 在所属衍生特征边界回退非空 `dft`；无 `dft` 则报错 | 同左 |
+| **正常非空结果** | 正常标量或非空序列 | 原样输出（标量 `null` 或空字符串按空值规则受 `dft` 替换） | 同左（若来源为缺失则按缺失分支回退） |
 
 ## 4. JSON 配置规范与防呆校验
 

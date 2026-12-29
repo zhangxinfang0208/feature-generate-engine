@@ -29,7 +29,7 @@ flowchart TD
     Next -->|"否"| Out["收集根输出并返回 ExecutionResult"]
 ```
 
-> **举例（槽位数组逐步走查）**：1 笔 2 候选在线请求在 `BoundOnlinePlan` 里分配 `slots[0..3]`：`slots[0]` 写入共享 `user_tags`，`slots[1]` 写入候选 `item_tag` 列，`slots[2]` 由融合节点读 `slots[0], slots[1]` 产出计数列并**当场清空 `slots[0], slots[1]`**，`slots[3]` 经根输出边界返回最终结果。整个过程零 Map 查找。
+> **举例（融合 `hit_count` 的 6 槽数组走查）**：1 笔 2 候选在线请求在 `BoundOnlinePlan` 里分配 `slots[0..5]`：`slots[0]` 为 `source:user_tags`，`slots[1]` 为源输出边界 `feature:user_tags`，`slots[2]` 为 `source:item_tag`，`slots[3]` 为源输出边界 `feature:item_tag`，`slots[4]` 由融合节点 `SPECIALIZED/sequence-match` 读取 `slots[1]`、`slots[3]` 产出计数列并释放到期中间槽，`slots[5]` 为根输出 `feature:hit_count`。整个过程零 Map 查找。
 
 ## 2. `ValueHandle` 密封值模型与事件序列零拷贝视图
 
@@ -154,7 +154,16 @@ flowchart TD
 | `SequenceFirstMatchExecutor` | `sequence-first-match` | 首行扫描保留越界语义，后续行懒建位置索引，末项越界校验后只读第一个命中元素 |
 | `SequenceTransformExecutor` | `sequence-transform` | 统一承载有序交集、逐元素融合链、无 `#` 双列分组拼接、切片时间差与多列拼接；对「2 条同下标共享字符串切片列 + 1 条时间分桶位置结果」提供字符串拼接缓存快捷路径 |
 
-> **举例（365 条历史 × 200 个候选）**：某用户有 365 条历史类目，200 个候选商品其实只涉及 **15 个**去重类目。通用路径要扫 200×365 = **73,000** 次元素；`SequenceKeyCountExecutor` / `SequenceMatchExecutor` 只建 **1 次**索引、查 **15 次**去重计数，其余 185 个重复候选直接命中缓存或查表返回。
+> **举例（365 条历史 × 200 个候选的实际元素读取对比）**：某用户有 365 条历史类目，200 个候选商品涉及 15 个去重类目。不同路径的实际行为如下：
+>
+> | 执行路径 | 历史元素读取次数 | 关键差异 |
+> | --- | ---: | --- |
+> | 概念上的朴素逐行扫描 | 73,000（200×365） | 无索引复用时的理论上限 |
+> | **关闭融合**：`FindIndicesOperator` 原生 Batch | **365** | 同组相邻行共享字符串序列时，首行直接调用 `tryStringPositions` 建位置索引；但仍需产出 200 份中间下标列表并再调度 `get_seq_length` |
+> | **开启融合**：`SequenceMatchExecutor` | **730** | 首行完整线性扫描 365 个元素（保留尾错语义），第 2 行建立计数索引再读 365 个元素；后续 199 个候选仍**逐候选查表**（不做组内 key 去重） |
+>
+> - **与 `SequenceKeyCountExecutor` 的区别**：组内 key 去重并仅按 15 个唯一键缓存计数结果的是 `SequenceKeyCountExecutor`（索引 + 计数两级缓存），不是 `SequenceMatchExecutor`。
+> - **收益口径**：`SequenceMatchExecutor` 融合的主要潜在收益在于省去 200 份中间下标列表、对象分配与额外节点调度；元素读取次数本身不等同于最终耗时优劣，须按基准实测判断。
 
 ### 5.3 外部物化与序列视图适配
 

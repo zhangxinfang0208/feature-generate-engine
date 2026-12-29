@@ -4,7 +4,7 @@
 
 ## 1. C3：目标驱动逆向构图
 
-构建器从配置或请求指定的 `targetFeatures` 出发**逆向追踪依赖**，未被任何目标可达的特征完全不解析表达式、不创建节点、也不进入后续解码与执行。
+构建器从配置或请求指定的 `targetFeatures` 出发**逆向追踪依赖**；不可达特征不会进入逻辑 DAG 或物理计划，也不会参与请求解码与执行。（注意：在更早的配置映射阶段，`FeatureConfigMapper` 仍会解析全部启用的衍生表达式，以检查是否引用了禁用特征。）
 
 ```mermaid
 flowchart LR
@@ -14,7 +14,7 @@ flowchart LR
         OP --> S2["源特征: item_tag"]
     end
 
-    subgraph Unreachable["不可达死特征（跳过，不解析不入图）"]
+    subgraph Unreachable["不可达特征（不入逻辑图、不解码、不执行）"]
         D1["特征 unused_f"] --> D2["源特征: unused_raw"]
     end
 
@@ -24,7 +24,7 @@ flowchart LR
 
 引擎启动时还会直接遍历这张已裁剪的逻辑图，预先算出 `requiredInputNames`、`requiredSharedInputNames`（不含 `ITEM` 域）与 `requiredCandidateInputNames`（含 `ITEM` 域），供调用侧在输入转换前过滤无关字段。详见 [按目标图过滤输入与开启诊断](input-filtering-and-diagnostics.md)。
 
-> **举例（大幅裁剪无效依赖）**：假设模型特征集有 100 个特征，本次只请求 `targetFeatures = ["hit_count"]`。构建器只解析 `hit_count` 及其依赖的 `user_tags` 与 `item_tag`，其余 97 个特征连表达式都不会解析，请求层也不需要准备它们的原始字段。
+> **举例（大幅裁剪运行期依赖）**：假设模型特征集有 100 个启用特征，本次只请求 `targetFeatures = ["hit_count"]`。配置映射期仍会检查全部 100 个启用衍生表达式的语法与禁用特征引用（若某未请求特征写了 `add(1,)` 会直接初始化失败）；但逻辑构图只构建 `hit_count` 及依赖的 `user_tags`、`item_tag`，其余 97 个特征不建逻辑/物理节点，请求层也不需要准备它们的原始字段。
 
 ## 2. C4：双重环检测与确定性拓扑序
 

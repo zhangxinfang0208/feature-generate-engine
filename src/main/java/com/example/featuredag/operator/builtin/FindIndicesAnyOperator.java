@@ -65,11 +65,15 @@ public final class FindIndicesAnyOperator extends AbstractBuiltinOperator
                 int count = OperatorSupport.sequenceSize(targets, name(), "targets");
                 if (run.index == null) {
                     run.index = SequenceMatchIndex.positions(size, i ->
-                            OperatorSupport.sequenceElementAt(source, i, name(), "sequence"));
+                            OperatorSupport.normalizeMatchKey(
+                                    OperatorSupport.sequenceElementAt(source, i, name(), "sequence")));
                 }
                 selected.clear();
                 for (int i = 0; i < count; i++) {
-                    run.index.markPositions(OperatorSupport.sequenceElementAt(targets, i, name(), "targets"), selected);
+                    run.index.markPositions(
+                            OperatorSupport.normalizeMatchKey(
+                                    OperatorSupport.sequenceElementAt(targets, i, name(), "targets")),
+                            selected);
                 }
                 if (selected.isEmpty()) {
                     result.addValue(Collections.emptyList());
@@ -95,12 +99,13 @@ public final class FindIndicesAnyOperator extends AbstractBuiltinOperator
         int count = OperatorSupport.sequenceSize(rawTargets, name(), "targets");
         Set<Object> targets = new HashSet<Object>();
         for (int i = 0; i < count; i++) {
-            targets.add(OperatorSupport.sequenceElementAt(rawTargets, i, name(), "targets"));
+            targets.add(OperatorSupport.normalizeMatchKey(
+                    OperatorSupport.sequenceElementAt(rawTargets, i, name(), "targets")));
         }
         List<Integer> result = new ArrayList<Integer>();
         for (int i = 0; i < size; i++) {
             Object value = OperatorSupport.sequenceElementAt(source, i, name(), "sequence");
-            if (targets.contains(value)) result.add(i);
+            if (targets.contains(OperatorSupport.normalizeMatchKey(value))) result.add(i);
         }
         return OperatorSupport.freezeOwnedList(result);
     }

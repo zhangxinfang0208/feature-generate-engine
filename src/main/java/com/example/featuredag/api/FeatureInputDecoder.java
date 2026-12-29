@@ -197,50 +197,68 @@ final class FeatureInputDecoder {
             // C1/C6：同步在线共享源与 ITEM 单元均可借用，保留事件解码和 BIGINT 逐项校验。
             if (mode == InputMode.ONLINE_VIEW) {
                 if (source.dataType() == DataType.BIGINT) {
-                    List<?> input = values instanceof RandomAccess ? values : SequenceList.copyOf(values);
-                    return SequenceList.borrowed(decodeBigintValues(source.sourceBinding(), input, true));
+                    return SequenceList.borrowed(decodeBigintValues(source.sourceBinding(), values, true));
                 }
                 return SequenceList.borrowed(values);
             }
             if (source.dataType() == DataType.BIGINT) {
                 return decodeBigintValues(source.sourceBinding(), values, readOnlyInputs);
             }
-            // C1/C6：保留快照身份。借用的普通列表不具备跨边界复用的所有权。
+            // C1/C6：保留快照身份。借用的普通列表不具备跨边界复用的所有权；非随机访问列表转一次快照。
             if (values instanceof SequenceList<?>) return SequenceList.copyOf(values);
-            return readOnlyInputs ? Collections.unmodifiableList(values) : FeatureValueCollections.immutableList(values);
+            if (readOnlyInputs && values instanceof RandomAccess) {
+                return Collections.unmodifiableList(values);
+            }
+            return FeatureValueCollections.immutableList(values);
         }
         if (source.shape() == ValueShape.CANDIDATE_VECTOR) {
             // 向量保持全部元素；标量则遵循公共 API 的单元素 List 契约，只读取首项。
             if (source.dataType() == DataType.BIGINT) {
                 return decodeBigintValues(source.sourceBinding(), values, readOnlyInputs);
             }
-            return readOnlyInputs ? Collections.unmodifiableList(values) : FeatureValueCollections.immutableList(values);
+            if (readOnlyInputs && values instanceof RandomAccess) {
+                return Collections.unmodifiableList(values);
+            }
+            return FeatureValueCollections.immutableList(values);
         }
         if (values.isEmpty()) {
             throw new IllegalArgumentException(
                     "Feature " + source.sourceBinding()
                             + " expects a non-empty List for " + source.shape());
         }
-        Object value = values.getFirst();
+        Object value = values.get(0);
         return source.dataType() == DataType.BIGINT
                 ? decodeBigintValue(source.sourceBinding(), value, 0)
                 : value;
     }
 
     private static List<?> decodeBigintValues(String sourceBinding, List<?> values, boolean readOnlyInputs) {
-        List<Long> decoded = readOnlyInputs ? null : new ArrayList<>(values.size());
-        for (int index = 0; index < values.size(); index++) {
-            Object original = values.get(index);
-            Long converted = decodeBigintValue(sourceBinding, original, index);
-            if (decoded == null && converted != original) {
-                decoded = new ArrayList<>(values.size());
-                for (int prefix = 0; prefix < index; prefix++) decoded.add((Long) values.get(prefix));
+        if (readOnlyInputs && values instanceof RandomAccess) {
+            List<Long> decoded = null;
+            int size = values.size();
+            for (int index = 0; index < size; index++) {
+                Object original = values.get(index);
+                Long converted = decodeBigintValue(sourceBinding, original, index);
+                if (decoded == null && converted != original) {
+                    decoded = new ArrayList<Long>(size);
+                    for (int prefix = 0; prefix < index; prefix++) {
+                        decoded.add((Long) values.get(prefix));
+                    }
+                }
+                if (decoded != null) decoded.add(converted);
             }
-            if (decoded != null) decoded.add(converted);
+            // 已是 Long 的稳定随机访问序列只校验，不分配引用数组；确需转换时才写时复制（C6）。
+            if (decoded == null) return Collections.unmodifiableList(values);
+            // 此列表为解码器独占，冻结后直接交给运行时，避免再复制一份引用数组。
+            return Collections.unmodifiableList(decoded);
         }
-        // 已是 Long 的稳定序列只校验，不分配引用数组；确需转换时才写时复制（C6）。
-        if (decoded == null) return Collections.unmodifiableList(values);
-        // 此列表为解码器独占，冻结后直接交给运行时，避免再复制一份引用数组。
+        // 非 RandomAccess（如 LinkedList）或需要快照复制时单遍迭代，避免逐下标 O(n²) 并在解码后提供随机访问。
+        List<Long> decoded = new ArrayList<Long>(values.size());
+        int index = 0;
+        for (Object original : values) {
+            decoded.add(decodeBigintValue(sourceBinding, original, index));
+            index++;
+        }
         return Collections.unmodifiableList(decoded);
     }
 
@@ -275,9 +293,9 @@ final class FeatureInputDecoder {
      * 深度防御复制与不可变化由 SequenceBlock 统一完成。
      */
     private static SequenceBlock decodeEventSequence(String sourceBinding, List<?> values) {
-        List<Map<String, Object>> events = new ArrayList<>(values.size());
-        for (int index = 0; index < values.size(); index++) {
-            Object value = values.get(index);
+        List<Map<String, Object>> events = new ArrayList<Map<String, Object>>(values.size());
+        int index = 0;
+        for (Object value : values) {
             if (!(value instanceof Map<?, ?>)) {
                 throw invalidEvent(
                         sourceBinding,
@@ -296,6 +314,7 @@ final class FeatureInputDecoder {
             @SuppressWarnings("unchecked")
             Map<String, Object> stringKeyed = (Map<String, Object>) event;
             events.add(stringKeyed);
+            index++;
         }
         String sequenceId = sourceBinding + "#"
                 + Integer.toUnsignedString(System.identityHashCode(values));

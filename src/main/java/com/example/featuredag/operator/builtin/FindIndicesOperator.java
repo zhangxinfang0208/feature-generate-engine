@@ -80,14 +80,15 @@ public final class FindIndicesOperator extends AbstractBuiltinOperator
                     } else if (index == UNINDEXED) {
                         int size = OperatorSupport.sequenceSize(sequence, name(), "sequence");
                         index = SequenceMatchIndex.positions(size, i ->
-                                OperatorSupport.sequenceElementAt(sequence, i, name(), "sequence"));
+                                OperatorSupport.normalizeMatchKey(
+                                        OperatorSupport.sequenceElementAt(sequence, i, name(), "sequence")));
                         indexes.put(key, index);
                     }
                     cachedGroupIndex = groupIndex;
                     cachedSequence = sequence;
                     cachedIndex = index;
                 }
-                result.addValue(index.positionsOf(target));
+                result.addValue(index.positionsOf(OperatorSupport.normalizeMatchKey(target)));
             } catch (RuntimeException error) {
                 result.addFailure(error);
             }
@@ -103,7 +104,14 @@ public final class FindIndicesOperator extends AbstractBuiltinOperator
 
     private List<Integer> find(Object rawSequence, Object target) {
         int sequenceSize = OperatorSupport.sequenceSize(rawSequence, name(), "sequence");
-        // 首行扫描与批内索引均返回有序下标，保留 null 键的匹配语义。
+        // 首行扫描与批内索引均返回有序下标，保留字符串快路径、null 及整型载体间精确等值。
+        if (OperatorSupport.isLongValueIntegral(target)) {
+            final long expected = ((Number) target).longValue();
+            return SequenceList.Positions.matching(sequenceSize, index ->
+                    OperatorSupport.matchesIntegralLong(
+                            OperatorSupport.sequenceElementAt(rawSequence, index, name(), "sequence"),
+                            expected));
+        }
         return SequenceList.Positions.matching(sequenceSize, index -> Objects.equals(
                 OperatorSupport.sequenceElementAt(rawSequence, index, name(), "sequence"), target));
     }

@@ -40,8 +40,11 @@ public final class InitOptions {
         this.standalonePositionReuseEnabled = builder.standalonePositionReuseEnabled;
         this.environment = Objects.requireNonNull(builder.environment, "environment");
         this.planId = blankToNull(builder.planId);
-        this.targetFeatures = Collections.unmodifiableSet(
-                new LinkedHashSet<>(builder.targetFeatures));
+        Set<String> normalizedTargets = new LinkedHashSet<String>();
+        for (String target : builder.targetFeatures) {
+            normalizedTargets.add(target == null ? null : target.trim());
+        }
+        this.targetFeatures = Collections.unmodifiableSet(normalizedTargets);
         Map<String, Set<EntityScope>> scopes = new LinkedHashMap<>();
         for (Map.Entry<String, Set<EntityScope>> entry : builder.rawFeatureScopes.entrySet()) {
             String name = requireText(entry.getKey(), "raw feature scope name");

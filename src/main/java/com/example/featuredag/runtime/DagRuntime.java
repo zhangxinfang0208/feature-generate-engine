@@ -68,10 +68,13 @@ public final class DagRuntime {
     private record BoundNode(int output, int[] inputs, PhysicalExecutor executor,
             OperatorRegistry.BoundKernels kernels, BatchKernelKind kind, SequenceViewInputMode sequenceMode) {}
 
+    private static final int[] EMPTY_RELEASES = new int[0];
+
     public final class BoundOnlinePlan {
         private final PhysicalPlan plan;
         private final Map<String, Integer> indexes;
         private final BoundNode[] nodes;
+        private final int[][] releaseIndexes;
 
         private BoundOnlinePlan(PhysicalPlan plan) {
             if (plan.environment() != ExecutionEnvironment.ONLINE) {
@@ -81,7 +84,8 @@ public final class DagRuntime {
             executorRegistry.validate(plan);
             validateExecutionStages(plan);
             nodes = new BoundNode[plan.nodes().size()];
-            Map<String, Integer> outputs = LinkedHashMap.newLinkedHashMap(nodes.length);
+            int mapCapacity = (int) Math.min(Integer.MAX_VALUE, (long) nodes.length * 4L / 3L + 1L);
+            Map<String, Integer> outputs = new LinkedHashMap<String, Integer>(mapCapacity);
             for (int i = 0; i < nodes.length; i++) {
                 PhysicalNode node = plan.nodes().get(i);
                 int[] inputs = new int[node.inputSlots().size()];
@@ -89,9 +93,9 @@ public final class DagRuntime {
                     String slot = node.inputSlots().get(j);
                     Integer index = outputs.get(slot);
                     if (index == null) throw new IllegalArgumentException("Input slot not available: " + slot);
-                    inputs[j] = index;
+                    inputs[j] = index.intValue();
                 }
-                if (outputs.putIfAbsent(node.outputSlot(), i) != null) {
+                if (outputs.putIfAbsent(node.outputSlot(), Integer.valueOf(i)) != null) {
                     throw new IllegalArgumentException("Duplicate output slot: " + node.outputSlot());
                 }
                 nodes[i] = bindNode(node, i, inputs);
@@ -99,11 +103,26 @@ public final class DagRuntime {
             for (String slot : plan.outputFeatureSlots().values()) {
                 if (!outputs.containsKey(slot)) throw new IllegalArgumentException("Missing root slot: " + slot);
             }
+            // 输出槽下标就是生产节点在计划中的位置。每个槽只保存一个整数即可定位释放所需的信息。
+            releaseIndexes = new int[nodes.length][];
+            for (int i = 0; i < nodes.length; i++) {
+                List<PhysicalPlan.SlotRelease> releases = plan.releasesAfterNode(i);
+                int[] slots = releases.isEmpty() ? EMPTY_RELEASES : new int[releases.size()];
+                for (int r = 0; r < slots.length; r++) {
+                    slots[r] = outputs.get(releases.get(r).slot());
+                }
+                releaseIndexes[i] = slots;
+            }
             indexes = Collections.unmodifiableMap(outputs);
         }
 
         public ExecutionResult execute(ExecutionContext context) {
             return DagRuntime.this.execute(plan, context, true, this);
+        }
+
+        /** retainIntermediateValues=false 仅用于无需观测或值追踪的执行；低层单参入口默认保留。 */
+        public ExecutionResult execute(ExecutionContext context, boolean retainIntermediateValues) {
+            return DagRuntime.this.execute(plan, context, retainIntermediateValues, this);
         }
     }
 
@@ -138,19 +157,27 @@ public final class DagRuntime {
                     "Plan environment " + plan.environment() + " does not match context " + context.environment());
         }
         int nodes = plan.nodes().size();
+        int liveSlots = retainIntermediateValues ? nodes : plan.peakLiveSlots();
         if (bound == null) {
             executorRegistry.validate(plan);
             validateExecutionStages(plan);
-            context.prepareStorage(nodes, retainIntermediateValues ? nodes : plan.peakLiveSlots());
+            context.prepareStorage(nodes, liveSlots);
         } else {
-            context.prepareIndexedStorage(bound.indexes);
+            context.prepareIndexedStorage(bound.indexes, liveSlots);
         }
         // C9：按物理拓扑序逐节点执行，每个节点只写入计划分配的唯一输出槽（slot:N）。
         for (int index = 0; index < plan.nodes().size(); index++) {
             executeNode(plan.nodes().get(index), context, bound == null ? null : bound.nodes[index]);
             if (!retainIntermediateValues) {
-                for (PhysicalPlan.SlotRelease release : plan.releasesAfterNode(index)) {
-                    context.releaseIntermediate(release.slot(), release.physicalNodeId());
+                if (bound != null) {
+                    for (int slot : bound.releaseIndexes[index]) {
+                        PhysicalNode producer = plan.nodes().get(slot);
+                        context.releaseIntermediate(producer.outputSlot(), slot, producer.physicalNodeId());
+                    }
+                } else {
+                    for (PhysicalPlan.SlotRelease release : plan.releasesAfterNode(index)) {
+                        context.releaseIntermediate(release.slot(), release.physicalNodeId());
+                    }
                 }
             }
         }
@@ -992,17 +1019,20 @@ public final class DagRuntime {
             RuntimeNodeState state,
             BoundNode bound) {
         String name = (String) node.executorConfig().get("featureName");
-        Object defaultValue = node.executorConfig().get("defaultValue");
+        Object derivedDefault = node.executorConfig().get("defaultValue");
+        boolean hasMissingDefault = node.executorConfig().containsKey("missingDefault");
+        Object missingDefault = hasMissingDefault
+                ? node.executorConfig().get("missingDefault")
+                : derivedDefault;
         MissingRows missing = context.missingRows(node.outputSlot());
         if (node.inputSlots().size() != 1) {
             throw new IllegalStateException("Feature output must have exactly one input");
         }
         ValueHandle input = requireInput(node, context, bound, 0);
         if (missing != null) {
-            defaultValue = node.executorConfig().getOrDefault("missingDefault", defaultValue);
-            if (defaultValue == null && Boolean.TRUE.equals(node.executorConfig().get("isRoot"))) {
+            if (missingDefault == null && Boolean.TRUE.equals(node.executorConfig().get("isRoot"))) {
                 int row = missing.first();
-                EvaluationDomain domain = evaluationDomain(List.of(input));
+                EvaluationDomain domain = evaluationDomain(Collections.singletonList(input));
                 String location = evaluationLocation(domain, row, context);
                 throw new FeatureEvaluationException(name, node.physicalNodeId(), location,
                         new IllegalArgumentException("Missing BASE input and no output dft for " + name));
@@ -1014,22 +1044,25 @@ public final class DagRuntime {
                 state.setFallbackUsed(true);
                 state.addFallbacks(size);
                 ValueHandle fallback = normalizeFeatureOutput(node,
-                        defaultHandle(defaultValue, node.logicalValueShape(), context.executionId()));
+                        defaultHandle(missingDefault, node.logicalValueShape(), context.executionId()));
                 return domainValue(node, context, Collections.nCopies(size, fallback.raw()));
             }
         }
-        ValueHandle value = applyFeatureDefault(input, name, defaultValue, node.logicalValueShape(),
-                context.executionId(), state, context, missing, propagateMissingInputs);
+        ValueHandle value = applyFeatureDefault(input, name, derivedDefault, missingDefault,
+                node.logicalValueShape(), context.executionId(), state, context, missing, propagateMissingInputs);
         return normalizeFeatureOutput(node, value);
     }
 
     private static ValueHandle normalizeFeatureOutput(PhysicalNode node, ValueHandle value) {
+        ValueShape logicalValueShape = node.logicalValueShape();
         value = normalizeIntegralFeatureOutput(
                 value,
+                logicalValueShape,
                 node.executorConfig().get("widenIntegralToBigint"),
                 DagRuntime::widenIntegralToBigint);
         return normalizeIntegralFeatureOutput(
                 value,
+                logicalValueShape,
                 node.executorConfig().get("widenIntegralToDouble"),
                 DagRuntime::widenIntegralToDouble);
     }
@@ -1037,120 +1070,128 @@ public final class DagRuntime {
     private static ValueHandle applyFeatureDefault(
             ValueHandle handle,
             String featureName,
-            Object defaultValue,
+            Object derivedDefault,
+            Object missingDefault,
             ValueShape logicalValueShape,
             String alignmentId,
             RuntimeNodeState state,
-            ExecutionContext context, MissingRows missing, boolean preserveEmptySequences) {
-        if (handle instanceof FailedValueHandle failed) {
+            ExecutionContext context,
+            MissingRows missing,
+            boolean preserveEmptySequences) {
+        if (handle instanceof FailedValueHandle) {
+            FailedValueHandle failed = (FailedValueHandle) handle;
             EvaluationFailure failure = failed.failure();
-            if (defaultValue == null) {
+            if (derivedDefault == null) {
                 throw failure.toFeatureException(featureName);
             }
             state.setFallbackUsed(true);
             state.addFallbacks(1);
-            return defaultHandle(defaultValue, logicalValueShape, alignmentId);
+            return defaultHandle(derivedDefault, logicalValueShape, alignmentId);
         }
         EvaluationFailure batchFailure = context.firstBatchFailure(handle);
-        if (batchFailure != null && defaultValue == null) {
+        if (batchFailure != null && derivedDefault == null) {
             throw batchFailure.toFeatureException(featureName);
         }
-        if (defaultValue == null) return handle;
+        boolean applyMissing = missing != null && missingDefault != null;
+        if (derivedDefault == null && !applyMissing) return handle;
 
-        DefaultApplication application = switch (handle) {
-            case ScalarValue scalar -> missing != null || isEmptyFeatureValue(scalar.value())
-                    ? new DefaultApplication(
-                            defaultHandle(defaultValue, logicalValueShape, alignmentId), 1)
-                    : new DefaultApplication(handle, 0);
-            case ListSequenceValue sequence -> missing != null || (!preserveEmptySequences && sequence.size() == 0)
-                    ? new DefaultApplication(
-                            defaultHandle(
-                                    defaultValue,
-                                    ValueShape.SEQUENCE,
-                                    sequence.alignmentId()),
-                            1)
-                    : new DefaultApplication(handle, 0);
-            case SequenceValue sequence -> missing != null || (!preserveEmptySequences && sequence.size() == 0)
-                    ? new DefaultApplication(
-                            defaultHandle(defaultValue, ValueShape.SEQUENCE, alignmentId), 1)
-                    : new DefaultApplication(handle, 0);
-            case CandidateVectorValue vector -> {
-                ElementReplacement replaced = replaceEmptyElements(
-                        vector.values(), defaultValue, logicalValueShape, missing, preserveEmptySequences);
-                if (replaced.replacementCount() == 0) {
-                    yield new DefaultApplication(handle, 0);
-                }
-                @SuppressWarnings("unchecked")
-                List<Object> objectValues = (List<Object>) replaced.values();
-                yield new DefaultApplication(
-                        CandidateVectorValue.owned(objectValues),
-                        replaced.replacementCount());
-            }
-            case OfflineBatchValue batch -> {
-                ElementReplacement replaced = replaceEmptyElements(
-                        batch.values(), defaultValue, batch.elementShape(), missing, preserveEmptySequences);
-                if (replaced.replacementCount() == 0) {
-                    yield new DefaultApplication(handle, 0);
-                }
-                @SuppressWarnings("unchecked")
-                List<Object> objectValues = (List<Object>) replaced.values();
-                yield new DefaultApplication(
-                        OfflineBatchValue.owned(objectValues, batch.elementShape()),
-                        replaced.replacementCount());
-            }
-            case RequestBatchValue batch -> {
-                ElementReplacement replaced = replaceEmptyElements(
-                        batch.values(), defaultValue, batch.elementShape(), missing, preserveEmptySequences);
-                if (replaced.replacementCount() == 0) {
-                    yield new DefaultApplication(handle, 0);
-                }
-                @SuppressWarnings("unchecked")
-                List<Object> objectValues = (List<Object>) replaced.values();
-                yield new DefaultApplication(
-                        RequestBatchValue.owned(objectValues, batch.elementShape()),
-                        replaced.replacementCount());
-            }
-            case CandidateBatchValue batch -> {
-                ElementReplacement replaced = replaceEmptyElements(
-                        batch.values(), defaultValue, batch.elementShape(), missing, preserveEmptySequences);
-                if (replaced.replacementCount() == 0) {
-                    yield new DefaultApplication(handle, 0);
-                }
-                @SuppressWarnings("unchecked")
-                List<Object> objectValues = (List<Object>) replaced.values();
-                yield new DefaultApplication(
-                        CandidateBatchValue.owned(objectValues, batch.elementShape()),
-                        replaced.replacementCount());
-            }
-            default -> new DefaultApplication(handle, 0);
-        };
-        if (application.replacementCount() > 0) {
+        List<?> rows = featureRows(handle);
+        if (rows != null) {
+            ElementReplacement replaced = replaceEmptyElements(
+                    rows, derivedDefault, missingDefault, featureRowShape(handle, logicalValueShape),
+                    missing, preserveEmptySequences);
+            if (replaced.replacementCount() == 0) return handle;
             state.setFallbackUsed(true);
-            state.addFallbacks(application.replacementCount());
+            state.addFallbacks(replaced.replacementCount());
+            return withFeatureRows(handle, replaced.values());
         }
-        return application.handle();
+
+        Object fallback = missing != null ? missingDefault : derivedDefault;
+        if (fallback == null) return handle;
+        if (handle instanceof ScalarValue) {
+            if (missing == null && !isEmptyFeatureValue(((ScalarValue) handle).value())) return handle;
+        } else if (handle instanceof ListSequenceValue) {
+            ListSequenceValue sequence = (ListSequenceValue) handle;
+            if (missing == null && (preserveEmptySequences || sequence.size() != 0)) return handle;
+            logicalValueShape = ValueShape.SEQUENCE;
+            alignmentId = sequence.alignmentId();
+        } else if (handle instanceof SequenceValue) {
+            if (missing == null && (preserveEmptySequences || ((SequenceValue) handle).size() != 0)) return handle;
+            logicalValueShape = ValueShape.SEQUENCE;
+        } else {
+            return handle;
+        }
+        state.setFallbackUsed(true);
+        state.addFallbacks(1);
+        return defaultHandle(fallback, logicalValueShape, alignmentId);
     }
 
-    /** Copy-on-write：批/候选中没有空元素时保持原容器引用。 */
+    // 默认值替换和数值定宽必须使用相同的行边界，不能把单行序列当成批列。
+    private static List<?> featureRows(ValueHandle handle) {
+        if (handle instanceof CandidateVectorValue) return ((CandidateVectorValue) handle).values();
+        if (handle instanceof OfflineBatchValue) return ((OfflineBatchValue) handle).values();
+        if (handle instanceof RequestBatchValue) return ((RequestBatchValue) handle).values();
+        if (handle instanceof CandidateBatchValue) return ((CandidateBatchValue) handle).values();
+        return null;
+    }
+
+    private static ValueShape featureRowShape(ValueHandle handle, ValueShape logicalValueShape) {
+        // 只有候选向量的 shape() 描述外层容器。其余批句柄直接声明单行形状。
+        return handle instanceof CandidateVectorValue ? logicalValueShape : handle.shape();
+    }
+
+    /** 仅用于上述四种列句柄，且调用方已确认写时复制产生了新列。 */
+    @SuppressWarnings("unchecked")
+    private static ValueHandle withFeatureRows(ValueHandle handle, List<?> rows) {
+        List<Object> values = (List<Object>) rows;
+        if (handle instanceof CandidateVectorValue) return CandidateVectorValue.owned(values);
+        if (handle instanceof OfflineBatchValue) return OfflineBatchValue.owned(values, handle.shape());
+        if (handle instanceof RequestBatchValue) return RequestBatchValue.owned(values, handle.shape());
+        if (handle instanceof CandidateBatchValue) return CandidateBatchValue.owned(values, handle.shape());
+        throw new IllegalArgumentException("Expected a batch or candidate vector");
+    }
+
+    /** Copy-on-write：批/候选中没有需要替换的元素时保持原容器引用；RAW 缺失默认值仅作用于缺失行。 */
     private static ElementReplacement replaceEmptyElements(
             List<?> values,
-            Object defaultValue,
-            ValueShape elementShape, MissingRows missing, boolean preserveEmptySequences) {
+            Object derivedDefault,
+            Object missingDefault,
+            ValueShape elementShape,
+            MissingRows missing,
+            boolean preserveEmptySequences) {
         List<Object> replaced = null;
-        Object replacement = null;
+        Object derivedReplacement = null;
+        Object missingReplacement = null;
         int replacementCount = 0;
         for (int index = 0; index < values.size(); index++) {
             Object value = values.get(index);
-            boolean empty = (missing != null && missing.contains(index)) || value instanceof EvaluationFailure
-                    || value == null || ((!preserveEmptySequences || elementShape != ValueShape.SEQUENCE)
-                            && isEmptyFeatureValue(value));
-            if (empty && replacement == null) {
-                replacement = defaultRawValue(defaultValue, elementShape);
+            boolean isMissing = missing != null && missing.contains(index);
+            boolean replace = false;
+            Object normalized = value;
+            if (isMissing) {
+                if (missingDefault != null) {
+                    if (missingReplacement == null) {
+                        missingReplacement = defaultRawValue(missingDefault, elementShape);
+                    }
+                    normalized = missingReplacement;
+                    replace = true;
+                }
+            } else if (derivedDefault != null) {
+                boolean empty = value instanceof EvaluationFailure
+                        || value == null
+                        || ((!preserveEmptySequences || elementShape != ValueShape.SEQUENCE)
+                                && isEmptyFeatureValue(value));
+                if (empty) {
+                    if (derivedReplacement == null) {
+                        derivedReplacement = defaultRawValue(derivedDefault, elementShape);
+                    }
+                    normalized = derivedReplacement;
+                    replace = true;
+                }
             }
-            if (empty) replacementCount++;
-            Object normalized = empty ? replacement : value;
-            if (replaced == null && empty) {
-                replaced = new ArrayList<>(values.size());
+            if (replace) replacementCount++;
+            if (replaced == null && replace) {
+                replaced = new ArrayList<Object>(values.size());
                 for (int prefix = 0; prefix < index; prefix++) {
                     replaced.add(values.get(prefix));
                 }
@@ -1160,9 +1201,6 @@ public final class DagRuntime {
         if (replaced == null) return new ElementReplacement(values, 0);
         return new ElementReplacement(
                 Collections.unmodifiableList(replaced), replacementCount);
-    }
-
-    private record DefaultApplication(ValueHandle handle, int replacementCount) {
     }
 
     private record ElementReplacement(List<?> values, int replacementCount) {
@@ -1210,55 +1248,27 @@ public final class DagRuntime {
      */
     private static ValueHandle normalizeIntegralFeatureOutput(
             ValueHandle handle,
+            ValueShape logicalValueShape,
             Object enabled,
             UnaryOperator<Object> normalizer) {
         if (!Boolean.TRUE.equals(enabled)) return handle;
 
-        return switch (handle) {
-            case ScalarValue scalar -> {
-                Object widened = normalizer.apply(scalar.value());
-                yield widened == scalar.value() ? handle : new ScalarValue(widened);
-            }
-            case ListSequenceValue sequence -> {
-                List<?> widened = normalizeScalars(sequence.values(), normalizer);
-                yield widened != sequence.values()
-                        ? new ListSequenceValue(sequence.alignmentId(), widened)
-                        : handle;
-            }
-            case CandidateVectorValue vector -> {
-                List<?> widened = normalizeScalars(vector.values(), normalizer);
-                if (widened == vector.values()) yield handle;
-                // normalizeScalars 发生改写时返回新建的只读列。
-                @SuppressWarnings("unchecked")
-                List<Object> objectValues = (List<Object>) widened;
-                yield CandidateVectorValue.owned(objectValues);
-            }
-            case OfflineBatchValue batch -> {
-                List<?> widened = normalizeBatchValues(
-                        batch.values(), batch.elementShape(), normalizer);
-                if (widened == batch.values()) yield handle;
-                @SuppressWarnings("unchecked")
-                List<Object> objectValues = (List<Object>) widened;
-                yield OfflineBatchValue.owned(objectValues, batch.elementShape());
-            }
-            case RequestBatchValue batch -> {
-                List<?> widened = normalizeBatchValues(
-                        batch.values(), batch.elementShape(), normalizer);
-                if (widened == batch.values()) yield handle;
-                @SuppressWarnings("unchecked")
-                List<Object> objectValues = (List<Object>) widened;
-                yield RequestBatchValue.owned(objectValues, batch.elementShape());
-            }
-            case CandidateBatchValue batch -> {
-                List<?> widened = normalizeBatchValues(
-                        batch.values(), batch.elementShape(), normalizer);
-                if (widened == batch.values()) yield handle;
-                @SuppressWarnings("unchecked")
-                List<Object> objectValues = (List<Object>) widened;
-                yield CandidateBatchValue.owned(objectValues, batch.elementShape());
-            }
-            default -> handle;
-        };
+        if (handle instanceof ScalarValue) {
+            ScalarValue scalar = (ScalarValue) handle;
+            Object widened = normalizer.apply(scalar.value());
+            return widened == scalar.value() ? handle : new ScalarValue(widened);
+        }
+        if (handle instanceof ListSequenceValue) {
+            ListSequenceValue sequence = (ListSequenceValue) handle;
+            List<?> widened = normalizeScalars(sequence.values(), normalizer);
+            return widened != sequence.values()
+                    ? new ListSequenceValue(sequence.alignmentId(), widened)
+                    : handle;
+        }
+        List<?> rows = featureRows(handle);
+        if (rows == null) return handle;
+        List<?> widened = normalizeBatchValues(rows, featureRowShape(handle, logicalValueShape), normalizer);
+        return widened == rows ? handle : withFeatureRows(handle, widened);
     }
 
     /** Copy-on-write：没有整型载体时沿用原列表；首次发现后才复制已扫描前缀。 */

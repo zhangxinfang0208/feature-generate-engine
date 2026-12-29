@@ -165,6 +165,24 @@ final class OperatorSupport {
         return isLongCarrier(value) || value instanceof BigInteger;
     }
 
+    /**
+     * 仅归一化整型载体（Byte/Short/Integer/Long 与 64 位范围内的 BigInteger）到 Long，
+     * 保留 String 快路径、null 及浮点与整型之间的原有区别。
+     */
+    static Object normalizeMatchKey(Object value) {
+        if (value instanceof Long || value instanceof String) return value;
+        return isLongValueIntegral(value) ? Long.valueOf(((Number) value).longValue()) : value;
+    }
+
+    static boolean isLongValueIntegral(Object value) {
+        return isLongCarrier(value)
+                || (value instanceof BigInteger && ((BigInteger) value).bitLength() <= 63);
+    }
+
+    static boolean matchesIntegralLong(Object element, long expected) {
+        return isLongValueIntegral(element) && ((Number) element).longValue() == expected;
+    }
+
     static double finiteQuotient(BigDecimal dividend, BigDecimal divisor, String operator) {
         // DECIMAL64（16 位有效数字）与 double 精度对齐；商超出 double 表示范围视为溢出。
         double result = dividend.divide(divisor, MathContext.DECIMAL64).doubleValue();

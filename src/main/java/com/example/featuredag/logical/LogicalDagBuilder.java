@@ -47,6 +47,17 @@ public final class LogicalDagBuilder {
     }
 
     public LogicalDag build(List<FeatureDefinition> definitions, Set<String> targetFeatures) {
+        return build(definitions, targetFeatures, Collections.<String, AstNode>emptyMap());
+    }
+
+    /**
+     * 可选复用初始化期已解析的表达式 AST（键为去空白后的表达式文本），避免对同一表达式重复解析；
+     * AST 仅在本次构建内临时使用，不进入产出的不可变 LogicalDag（C3）。
+     */
+    public LogicalDag build(
+            List<FeatureDefinition> definitions,
+            Set<String> targetFeatures,
+            Map<String, AstNode> parsedExpressions) {
         if (definitions == null || definitions.isEmpty()) {
             throw new DagBuildException("Feature definitions must not be empty");
         }
@@ -54,8 +65,8 @@ public final class LogicalDagBuilder {
             throw new DagBuildException("Target feature set must not be empty");
         }
         // C3：目标驱动构建——只展开目标特征及其依赖的可达子图，其余特征不进入 DAG
-        BuildContext context = new BuildContext(definitions);
-        Set<String> roots = new LinkedHashSet<>();
+        BuildContext context = new BuildContext(definitions, parsedExpressions);
+        Set<String> roots = new LinkedHashSet<String>();
         for (String target : targetFeatures) {
             roots.add(buildFeature(target, context));
         }
@@ -67,19 +78,58 @@ public final class LogicalDagBuilder {
     }
 
     /**
-     * 构建单个特征的输出节点（DFS 展开）：
+     * 构建单个特征的输出节点（显式栈迭代 DFS 展开，避免深跨特征链耗尽调用栈）：
      * ① 查输出映射/访问状态，已构建则复用，VISITING 说明出现依赖环（C4）；
-     * ② RAW 特征直接落为源节点，DERIVED 特征先解析表达式再递归构建子树；
+     * ② RAW 特征直接落为源节点，DERIVED 特征按左到右后序展开 AST；
      * ③ 对生成节点做声明/推断一致性校验（C6），最后包一层 FEATURE_OUTPUT 边界节点（C3/C5）。
      */
-    private String buildFeature(String featureName, BuildContext context) {
+    private String buildFeature(String targetFeatureName, BuildContext context) {
+        Deque<BuildFrame> frames = new ArrayDeque<BuildFrame>();
+        String lastResult = startFeature(targetFeatureName, context, frames);
+        while (!frames.isEmpty()) {
+            BuildFrame top = frames.peek();
+            if (top instanceof FeatureFrame) {
+                FeatureFrame frame = (FeatureFrame) top;
+                if (frame.pendingAst != null) {
+                    AstNode ast = frame.pendingAst;
+                    frame.pendingAst = null;
+                    lastResult = startAst(ast, frame.definition, context, frames);
+                } else {
+                    frames.pop();
+                    try {
+                        lastResult = finishFeature(frame.definition, lastResult, context);
+                    } finally {
+                        context.featureStack.pop();
+                    }
+                }
+            } else {
+                CallFrame frame = (CallFrame) top;
+                if (lastResult != null) {
+                    frame.inputIds.add(lastResult);
+                    lastResult = null;
+                }
+                if (frame.nextArgIndex < frame.arguments.size()) {
+                    AstNode argument = frame.arguments.get(frame.nextArgIndex++);
+                    lastResult = startAst(argument, frame.owner, context, frames);
+                } else {
+                    frames.pop();
+                    lastResult = createOperatorNode(
+                            frame.functionName, frame.inputIds, frame.owner, context);
+                }
+            }
+        }
+        return lastResult;
+    }
+
+    private String startFeature(
+            String featureName, BuildContext context, Deque<BuildFrame> frames) {
         String existing = context.featureOutputIds.get(featureName);
         if (existing != null) return existing;
 
         // C4：DFS 三色标记检测特征依赖环——VISITING 表示该特征还在当前展开栈内
         VisitState state = context.states.get(featureName);
         if (state == VisitState.VISITING) {
-            List<String> cycle = new ArrayList<>(context.featureStack);
+            List<String> cycle = new ArrayList<String>(context.featureStack);
             Collections.reverse(cycle);
             cycle.add(featureName);
             throw new DagBuildException("Feature dependency cycle detected: " + String.join(" -> ", cycle));
@@ -95,55 +145,70 @@ public final class LogicalDagBuilder {
 
         context.states.put(featureName, VisitState.VISITING);
         context.featureStack.push(featureName);
-        try {
-            String producerId;
-            if (definition.isRaw()) {
-                producerId = createSourceNode(definition, context);
-            } else {
-                AstNode ast;
-                try {
-                    ast = expressionParser.parse(definition.expressionContent());
-                } catch (RuntimeException ex) {
-                    throw new DagBuildException(
-                            "Failed to parse expression for feature " + featureName + ": " + ex.getMessage(), ex);
-                }
-                producerId = buildAst(ast, definition, context);
+        if (definition.isRaw()) {
+            try {
+                String producerId = createSourceNode(definition, context);
+                return finishFeature(definition, producerId, context);
+            } finally {
+                context.featureStack.pop();
             }
-
-            LogicalNode producer = context.nodes.get(producerId);
-            validateDeclaredType(definition, producer.outputType());
-            validateDeclaredShapeAndScopes(definition, producer);
-            OutputRole role = switch (definition.role()) {
-                case MODEL_INPUT -> OutputRole.MODEL_INPUT;
-                case INTERMEDIATE -> OutputRole.INTERNAL;
-                default -> definition.outputPolicy() == OutputPolicy.OUTPUT
-                        ? OutputRole.TRANSFORM_OUTPUT : OutputRole.INTERNAL;
-            };
-            // 边界类型优先取声明类型：C6 的安全数值提升场景下，特征输出节点仍需对外
-            // 承诺声明类型（供运行时定宽、下游算子按声明类型推断）。
-            DataType boundaryType = definition.dataType() != DataType.UNKNOWN
-                    ? definition.dataType()
-                    : producer.outputType();
-            // C3/C5：每个特征对应唯一 FEATURE_OUTPUT 边界节点（ID 前缀 feature:）
-            String outputId = "feature:" + featureName;
-            FeatureOutputNode outputNode = new FeatureOutputNode(
-                    outputId,
-                    featureName,
-                    producerId,
-                    boundaryType,
-                    producer.entityScopes(),
-                    producer.valueShape(),
-                    role,
-                    // RAW 的 dft 仍只处理“源字段缺失”；衍生 dft 才处理成功计算出的空结果。
-                    definition.isRaw() ? null : definition.defaultValue(),
-                    definition.expressionContent());
-            context.nodes.put(outputId, outputNode);
-            context.featureOutputIds.put(featureName, outputId);
-            context.states.put(featureName, VisitState.VISITED);
-            return outputId;
-        } finally {
-            context.featureStack.pop();
         }
+
+        AstNode ast = context.parsedExpressions.get(definition.expressionContent());
+        if (ast == null) {
+            try {
+                ast = expressionParser.parse(definition.expressionContent());
+            } catch (RuntimeException ex) {
+                context.featureStack.pop();
+                throw new DagBuildException(
+                        "Failed to parse expression for feature " + featureName + ": " + ex.getMessage(), ex);
+            }
+        }
+        frames.push(new FeatureFrame(definition, ast));
+        return null;
+    }
+
+    private String finishFeature(
+            FeatureDefinition definition, String producerId, BuildContext context) {
+        LogicalNode producer = context.nodes.get(producerId);
+        validateDeclaredType(definition, producer.outputType());
+        validateDeclaredShapeAndScopes(definition, producer);
+        OutputRole role;
+        switch (definition.role()) {
+            case MODEL_INPUT:
+                role = OutputRole.MODEL_INPUT;
+                break;
+            case INTERMEDIATE:
+                role = OutputRole.INTERNAL;
+                break;
+            default:
+                role = definition.outputPolicy() == OutputPolicy.OUTPUT
+                        ? OutputRole.TRANSFORM_OUTPUT
+                        : OutputRole.INTERNAL;
+                break;
+        }
+        // 边界类型优先取声明类型：C6 的安全数值提升场景下，特征输出节点仍需对外
+        // 承诺声明类型（供运行时定宽、下游算子按声明类型推断）。
+        DataType boundaryType = definition.dataType() != DataType.UNKNOWN
+                ? definition.dataType()
+                : producer.outputType();
+        // C3/C5：每个特征对应唯一 FEATURE_OUTPUT 边界节点（ID 前缀 feature:）
+        String outputId = "feature:" + definition.name();
+        FeatureOutputNode outputNode = new FeatureOutputNode(
+                outputId,
+                definition.name(),
+                producerId,
+                boundaryType,
+                producer.entityScopes(),
+                producer.valueShape(),
+                role,
+                // RAW 的 dft 仍只处理“源字段缺失”；衍生 dft 才处理成功计算出的空结果。
+                definition.isRaw() ? null : definition.defaultValue(),
+                definition.expressionContent());
+        context.nodes.put(outputId, outputNode);
+        context.featureOutputIds.put(definition.name(), outputId);
+        context.states.put(definition.name(), VisitState.VISITED);
+        return outputId;
     }
 
     /**
@@ -173,39 +238,44 @@ public final class LogicalDagBuilder {
     }
 
     /**
-     * AST → 逻辑节点 的递归转换（C3）：
-     * 特征引用展开为对应特征的输出节点；字面量（含数组/对象折叠为字面量值）落为 LiteralNode；
-     * 函数调用先递归构建参数子树，再落为 OperatorNode。
+     * AST → 逻辑节点 的显式栈单步展开（C3）：
+     * 特征引用入栈展开对应特征；字面量（含数组/对象折叠为字面量值）直接落为 LiteralNode；
+     * 函数调用先校验调用形式并绑定命名参数，再入栈按顺序展开参数并落为 OperatorNode。
      */
-    private String buildAst(AstNode ast, FeatureDefinition owner, BuildContext context) {
-        if (ast instanceof AstFeatureRef featureRef) {
-            return buildFeature(featureRef.featureName(), context);
+    private String startAst(
+            AstNode ast, FeatureDefinition owner, BuildContext context, Deque<BuildFrame> frames) {
+        if (ast instanceof AstFeatureRef) {
+            return startFeature(((AstFeatureRef) ast).featureName(), context, frames);
         }
-        if (ast instanceof AstLiteral literal) {
-            return createLiteralNode(literal.value(), owner, context);
+        if (ast instanceof AstLiteral) {
+            return createLiteralNode(((AstLiteral) ast).value(), owner, context);
         }
-        if (ast instanceof AstArrayLiteral arrayLiteral) {
-            List<Object> values = new ArrayList<>();
+        if (ast instanceof AstArrayLiteral) {
+            AstArrayLiteral arrayLiteral = (AstArrayLiteral) ast;
+            List<Object> values = new ArrayList<Object>();
             for (AstNode element : arrayLiteral.elements()) {
                 values.add(toLiteralValue(element));
             }
             return createLiteralNode(immutableLiteralList(values), owner, context);
         }
-        if (ast instanceof AstObjectLiteral objectLiteral) {
-            Map<String, Object> value = new LinkedHashMap<>();
+        if (ast instanceof AstObjectLiteral) {
+            AstObjectLiteral objectLiteral = (AstObjectLiteral) ast;
+            Map<String, Object> value = new LinkedHashMap<String, Object>();
             for (Map.Entry<String, AstNode> entry : objectLiteral.fields().entrySet()) {
                 value.put(entry.getKey(), toLiteralValue(entry.getValue()));
             }
             return createLiteralNode(immutableLiteralMap(value), owner, context);
         }
-        if (ast instanceof AstCall call) {
+        if (ast instanceof AstCall) {
+            AstCall call = (AstCall) ast;
             validateInvocationStyle(call, owner);
             List<AstNode> arguments = bindNamedArguments(call, owner);
-            List<String> inputIds = new ArrayList<>();
-            for (AstNode argument : arguments) {
-                inputIds.add(buildAst(argument, owner, context));
+            if (arguments.isEmpty()) {
+                return createOperatorNode(
+                        call.functionName(), Collections.<String>emptyList(), owner, context);
             }
-            return createOperatorNode(call.functionName(), inputIds, owner, context);
+            frames.push(new CallFrame(call.functionName(), arguments, owner));
+            return null;
         }
         throw new DagBuildException("Unsupported AST node: " + ast.getClass().getName());
     }
@@ -385,7 +455,10 @@ public final class LogicalDagBuilder {
             List<String> inputIds,
             FeatureDefinition owner,
             BuildContext context) {
-        List<LogicalNode> inputs = inputIds.stream().map(context.nodes::get).toList();
+        List<LogicalNode> inputs = new ArrayList<LogicalNode>(inputIds.size());
+        for (String inputId : inputIds) {
+            inputs.add(context.nodes.get(inputId));
+        }
         // C6：输出类型/实体域/值形状由算子注册表基于输入节点推断
         OperatorDefinition definition;
         OperatorInference inference;
@@ -397,12 +470,16 @@ public final class LogicalDagBuilder {
                     "Invalid operator " + operatorName + " in feature " + owner.name() + ": " + ex.getMessage(), ex);
         }
 
-        // C5：相同算子名 + 相同输入集合的调用合并为同一个算子节点
-        String signature = "operator|" + operatorName + "|" + String.join(",", inputIds);
-        String existing = context.canonicalNodeIds.get(signature);
-        if (existing != null) return existing;
+        // C5：仅对确定且无副作用的算子按「算子名 + 输入集合」合并公共子表达式
+        boolean deduplicatable = definition.deterministic() && definition.sideEffectFree();
+        String signature = null;
+        if (deduplicatable) {
+            signature = "operator|" + operatorName + "|" + String.join(",", inputIds);
+            String existing = context.canonicalNodeIds.get(signature);
+            if (existing != null) return existing;
+        }
 
-        List<NodeInput> nodeInputs = new ArrayList<>();
+        List<NodeInput> nodeInputs = new ArrayList<NodeInput>(inputIds.size());
         for (int i = 0; i < inputIds.size(); i++) {
             nodeInputs.add(NodeInput.positional(inputIds.get(i), i));
         }
@@ -414,12 +491,14 @@ public final class LogicalDagBuilder {
                 inference.outputType(),
                 inference.entityScopes(),
                 inference.valueShape(),
-                Map.of(),
+                Collections.<String, Object>emptyMap(),
                 definition.deterministic(),
                 owner.name(),
                 owner.expressionContent());
         context.nodes.put(nodeId, node);
-        context.canonicalNodeIds.put(signature, nodeId);
+        if (deduplicatable) {
+            context.canonicalNodeIds.put(signature, nodeId);
+        }
         return nodeId;
     }
 
@@ -573,6 +652,33 @@ public final class LogicalDagBuilder {
 
     private record CanonicalMapEntry(String key, String value) {}
 
+    private interface BuildFrame {}
+
+    private static final class FeatureFrame implements BuildFrame {
+        private final FeatureDefinition definition;
+        private AstNode pendingAst;
+
+        private FeatureFrame(FeatureDefinition definition, AstNode pendingAst) {
+            this.definition = definition;
+            this.pendingAst = pendingAst;
+        }
+    }
+
+    private static final class CallFrame implements BuildFrame {
+        private final String functionName;
+        private final List<AstNode> arguments;
+        private final FeatureDefinition owner;
+        private final List<String> inputIds;
+        private int nextArgIndex;
+
+        private CallFrame(String functionName, List<AstNode> arguments, FeatureDefinition owner) {
+            this.functionName = functionName;
+            this.arguments = arguments;
+            this.owner = owner;
+            this.inputIds = new ArrayList<String>(arguments.size());
+        }
+    }
+
     private enum VisitState { VISITING, VISITED }
 
     /**
@@ -581,15 +687,21 @@ public final class LogicalDagBuilder {
      */
     private static final class BuildContext {
         private final Map<String, FeatureDefinition> definitions;
-        private final Map<String, LogicalNode> nodes = new LinkedHashMap<>();
-        private final Map<String, String> featureOutputIds = new LinkedHashMap<>();
-        private final Map<String, String> canonicalNodeIds = new HashMap<>();
-        private final Map<String, VisitState> states = new HashMap<>();
-        private final Deque<String> featureStack = new ArrayDeque<>();
+        private final Map<String, AstNode> parsedExpressions;
+        private final Map<String, LogicalNode> nodes = new LinkedHashMap<String, LogicalNode>();
+        private final Map<String, String> featureOutputIds = new LinkedHashMap<String, String>();
+        private final Map<String, String> canonicalNodeIds = new HashMap<String, String>();
+        private final Map<String, VisitState> states = new HashMap<String, VisitState>();
+        private final Deque<String> featureStack = new ArrayDeque<String>();
         private final AtomicInteger sequence = new AtomicInteger();
 
-        private BuildContext(List<FeatureDefinition> definitions) {
-            this.definitions = new LinkedHashMap<>();
+        private BuildContext(
+                List<FeatureDefinition> definitions,
+                Map<String, AstNode> parsedExpressions) {
+            this.definitions = new LinkedHashMap<String, FeatureDefinition>();
+            this.parsedExpressions = parsedExpressions == null
+                    ? Collections.<String, AstNode>emptyMap()
+                    : parsedExpressions;
             for (FeatureDefinition definition : definitions) {
                 FeatureDefinition previous = this.definitions.putIfAbsent(definition.name(), definition);
                 if (previous != null) {

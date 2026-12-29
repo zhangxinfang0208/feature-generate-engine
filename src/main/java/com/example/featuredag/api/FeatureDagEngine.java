@@ -7,6 +7,7 @@ import com.example.featuredag.config.FeatureSetConfig;
 import com.example.featuredag.config.MappedFeatureSet;
 import com.example.featuredag.definition.ValueShape;
 import com.example.featuredag.definition.EntityScope;
+import com.example.featuredag.expression.AstNode;
 import com.example.featuredag.expression.ExpressionParser;
 import com.example.featuredag.logical.LogicalDag;
 import com.example.featuredag.logical.LogicalDagBuilder;
@@ -49,6 +50,7 @@ import com.example.featuredag.runtime.ValueHandle;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -614,12 +616,14 @@ public final class FeatureDagEngine {
             ExecutionContext context,
             ExecutionObservation observation) {
         try {
+            boolean retainIntermediateValues = observation != null
+                    || runtimeTraceObserver != RuntimeTraceObserver.NOOP;
             ExecutionResult result = measure(
                     observation,
                     ExecutionPhase.RUNTIME,
-                    () -> onlinePlan != null ? onlinePlan.execute(context)
-                            : runtime.execute(plan, context,
-                                    observation != null || runtimeTraceObserver != RuntimeTraceObserver.NOOP));
+                    () -> onlinePlan != null
+                            ? onlinePlan.execute(context, retainIntermediateValues)
+                            : runtime.execute(plan, context, retainIntermediateValues));
             publishRuntimeTrace(context.executionId(), result);
             return result;
         } catch (RuntimeException error) {
@@ -768,11 +772,14 @@ public final class FeatureDagEngine {
         String version = config.version();
         String configuredPlanId = options.planId();
         try {
+            // C3：表达式 AST 仅作为本次初始化的局部临时缓存，在逻辑构图结束后即释放，不进入计划或引擎。
+            Map<String, AstNode> parsedExpressions = new HashMap<String, AstNode>();
             MappedFeatureSet mapped = FeatureConfigMapper.map(
                     config,
                     options.targetFeatures(),
                     options.rawFeatureScopes(),
-                    options.defaultRawFeatureScopes());
+                    options.defaultRawFeatureScopes(),
+                    parsedExpressions);
             String planId = configuredPlanId == null
                     ? mapped.featureSetName() + "-" + mapped.version() + "-"
                             + options.environment().name().toLowerCase(Locale.ROOT)
@@ -791,7 +798,7 @@ public final class FeatureDagEngine {
             // 各扩展点共用同一组注册实例，保证逻辑推断、物理改写和运行执行看到一致能力集合。
             // C1：按「定义 → 逻辑 → 规划 → 物理 → 运行时」逐层构建，各层产物依次作为下一层的输入
             LogicalDag dag = new LogicalDagBuilder(new ExpressionParser(), operators)
-                    .build(mapped.definitions(), mapped.targetFeatures());
+                    .build(mapped.definitions(), mapped.targetFeatures(), parsedExpressions);
             // 原值追踪需要完整的中间结果，保持输出编码器独立截断。
             Map<String, Integer> limits = new LinkedHashMap<String, Integer>();
             if (options.environment() == ExecutionEnvironment.ONLINE

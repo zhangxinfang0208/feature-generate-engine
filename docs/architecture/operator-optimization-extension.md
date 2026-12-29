@@ -3,13 +3,12 @@
 本文规定特征 DAG 引擎新增算子优化、专用执行器、序列索引和缓存策略时必须遵守的扩展方式。
 目标是让核心 `planning`、`physical`、`runtime` 只依赖稳定协议，不再按业务算子名称增加分支。
 
-当前标准注册表包含首期的 `discrete`、`log_base`、`slice_by_indices`、`find_indices`、
-`get_seq_length`、`count_distinct`、`zip_concat`、`calc_delta_seq`，多目标匹配算子
-`find_indices_any`，拼接/过滤/聚合算子 `concat`、`list_concat`、`hit`、`group_count_concat`，数值转换/极值算子
-`to_int`、`to_bigint`、`min`、`max`，以及算术算子 `add`、`sub`、`mul`、`div`
-（`div` 固定产出 DOUBLE，分母为 0 时防除 0 返回 0.0）。每个算子必须拥有独立实现类；
-注册清单不得承载推断或求值逻辑。首期 `operator.builtin` 源码还必须保持 JDK 1.8 语法/API 兼容，
-但项目整体构建基线仍为 Java 21。
+当前标准注册表由 `InitialBusinessOperators.definitions()` 显式装配全部 **32 个**标准内置算子，
+完整能力矩阵与逐项规格见 [算子体系架构与 32 个标准内置算子完整规格](standard-operators-reference.md)。
+每个算子必须拥有独立实现类；注册清单不得承载推断或求值逻辑。`operator.builtin` 源码保持
+JDK 1.8 语法/API 兼容，项目整体构建基线仍为 Java 21。物理规划、全部 11 条改写规则与槽位生命周期见
+[只读规划分析、物理计划生成与槽位生命周期设计](planning-and-physical-plan.md)，批内位置复用与
+序列加速组件见 [位置复用、序列容器与批内加速子系统设计](position-reuse-and-sequence-acceleration.md)。
 
 ## 1. 基本原则
 

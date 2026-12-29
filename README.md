@@ -167,13 +167,25 @@ Demo 源码本身只使用 JDK 1.8 语法/API，但运行完整项目仍需要 J
 - 物理优化依赖注册的算子语义和改写规则，核心规划与运行时代码不按业务算子名分支。
 - 单值语义由 `SingleOperatorKernel` 定义；未实现 Native Batch 的算子由框架逐行适配。
 
-详细设计见：
+详细设计见（完整导航索引见 [`docs/architecture/system-architecture-overview.md`](docs/architecture/system-architecture-overview.md#7-全仓设计文档导航索引)）：
 
-- [`docs/architecture/calc-delta-seq.md`](docs/architecture/calc-delta-seq.md)
-- [`docs/architecture/append-and-join.md`](docs/architecture/append-and-join.md)
-- [`docs/architecture/operator-optimization-extension.md`](docs/architecture/operator-optimization-extension.md)
-- [`docs/architecture/operator-single-batch-execution.md`](docs/architecture/operator-single-batch-execution.md)
-- [`docs/architecture/operator-failure-default-fallback.md`](docs/architecture/operator-failure-default-fallback.md)
-- [`docs/architecture/online-grouped-batch-execution.md`](docs/architecture/online-grouped-batch-execution.md)
-- [`docs/architecture/runtime-observability.md`](docs/architecture/runtime-observability.md)
-- [`docs/architecture/physical-node-fusion.md`](docs/architecture/physical-node-fusion.md)
+- **总体与前端**：
+  - [`docs/architecture/system-architecture-overview.md`](docs/architecture/system-architecture-overview.md)（系统总体架构、C1–C10 契约与全仓文档索引）
+  - [`docs/architecture/config-and-type-system.md`](docs/architecture/config-and-type-system.md)（特征定义模型、类型系统、JSON 配置与 `dft` 解析）
+  - [`docs/architecture/expression-parser-and-ast.md`](docs/architecture/expression-parser-and-ast.md)（表达式词法/语法、AST 与降级规则）
+- **编译、规划与优化**：
+  - [`docs/architecture/logical-dag-design.md`](docs/architecture/logical-dag-design.md)（逻辑 DAG 构建、环检测、CSE 去重与静态推断校验）
+  - [`docs/architecture/planning-and-physical-plan.md`](docs/architecture/planning-and-physical-plan.md)（只读规划、物理计划、槽位释放与全部 11 条改写规则）
+  - [`docs/architecture/physical-node-fusion.md`](docs/architecture/physical-node-fusion.md)（融合机制讲解）
+  - [`docs/architecture/operator-optimization-extension.md`](docs/architecture/operator-optimization-extension.md)（算子语义与融合扩展规范）
+- **公共 API、运行时与观测**：
+  - [`docs/architecture/public-api-and-io-protocol.md`](docs/architecture/public-api-and-io-protocol.md)（`InitOptions`、五种执行模式、借用契约、解码与编码协议）
+  - [`docs/architecture/runtime-execution-and-value-model.md`](docs/architecture/runtime-execution-and-value-model.md)（`DagRuntime`、`BoundOnlinePlan`、`ValueHandle`、缺失传播与缓存）
+  - [`docs/architecture/position-reuse-and-sequence-acceleration.md`](docs/architecture/position-reuse-and-sequence-acceleration.md)（位置复用状态机、`SequenceList`、`SequenceMatchIndex` 与加速组件）
+  - [`docs/architecture/operator-single-batch-execution.md`](docs/architecture/operator-single-batch-execution.md)
+  - [`docs/architecture/operator-failure-default-fallback.md`](docs/architecture/operator-failure-default-fallback.md)
+  - [`docs/architecture/online-grouped-batch-execution.md`](docs/architecture/online-grouped-batch-execution.md)
+  - [`docs/architecture/runtime-observability.md`](docs/architecture/runtime-observability.md)
+- **算子体系**：
+  - [`docs/architecture/standard-operators-reference.md`](docs/architecture/standard-operators-reference.md)（算子核心协议与 32 个标准内置算子完整规格）
+  - [`docs/architecture/calc-delta-seq.md`](docs/architecture/calc-delta-seq.md) / [`append-and-join.md`](docs/architecture/append-and-join.md) / [`list-concat-and-hit.md`](docs/architecture/list-concat-and-hit.md) / [`intersection.md`](docs/architecture/intersection.md) / [`find-indices-any-and-group-count-order.md`](docs/architecture/find-indices-any-and-group-count-order.md) / [`sequence-comparison-and-statistics.md`](docs/architecture/sequence-comparison-and-statistics.md) / [`numeric-sequence-operators.md`](docs/architecture/numeric-sequence-operators.md)

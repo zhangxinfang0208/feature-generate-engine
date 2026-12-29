@@ -11,6 +11,16 @@ import java.util.stream.IntStream;
 import static org.junit.Assert.*;
 
 public class PositionIntersectionTest {
+    @Test public void disjointInputsReturnZeroOrEmptyPositionsByMode() {
+        List<Integer> left = Arrays.asList(0, 2);
+        List<Integer> right = Arrays.asList(1, 3);
+
+        assertEquals(0, PositionIntersection.merge(left, right, IntersectionMode.COUNT));
+        Object positions = PositionIntersection.merge(left, right, IntersectionMode.POSITIONS);
+        assertTrue(positions instanceof SequenceList.Positions);
+        assertTrue(((SequenceList.Positions) positions).isEmpty());
+    }
+
     @Test public void positionsGrowBeyondInitialCapacityWithoutDroppingOrPaddingMatches() {
         List<Integer> left = IntStream.range(0, 20).boxed().collect(Collectors.toList());
         for (int hits : new int[] {0, 1, 7, 8, 9, 16, 17, 19, 20}) {

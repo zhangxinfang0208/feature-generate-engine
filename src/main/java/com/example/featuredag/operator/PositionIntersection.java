@@ -26,7 +26,10 @@ public final class PositionIntersection {
             if (a <= b) i++;
             if (a >= b) j++;
         }
-        return matches == null ? Integer.valueOf(count) : matches.build();
+        if (matches == null) {
+            return count;
+        }
+        return matches.build();
     }
 
     private static int size(Object input) {

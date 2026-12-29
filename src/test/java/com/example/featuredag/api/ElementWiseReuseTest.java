@@ -358,9 +358,9 @@ public class ElementWiseReuseTest {
         Probe p = new Probe();
         List<Map<String,List<?>>> rows = compare(out("x",String.format(pattern,A)) + ","
                 + out("y",String.format(pattern,B)),request(),p);
-        // min/max 保留胜出的数值载体，这里是 INT 字面量。
-        assertEquals(Arrays.asList(4,3,4),rows.get(0).get("x"));
-        assertEquals(Arrays.asList(3,3),rows.get(0).get("y"));
+        // min/max 内部保留胜出的 INT 字面量，输出边界按声明提升为 BIGINT。
+        assertEquals(Arrays.asList(4L,3L,4L),rows.get(0).get("x"));
+        assertEquals(Arrays.asList(3L,3L),rows.get(0).get("y"));
         assertEquals(10,p.visits);
         assertEquals(3,p.computed);
         assertEquals(1,p.tables);

@@ -45,16 +45,25 @@ public final class ExecutionContext {
         if (nodeStates == null) nodeStates = LinkedHashMap.newLinkedHashMap(nodes);
     }
 
-    /** C9：仅计划的地址表可并发共享，实际槽数组随请求创建。 */
-    void prepareIndexedStorage(Map<String, Integer> indexes) {
+    /** C9：仅计划的地址表可并发共享，实际槽数组随请求创建；liveSlots 控制缺失映射初始容量。 */
+    void prepareIndexedStorage(Map<String, Integer> indexes, int liveSlots) {
         if (resultSlots != null || indexedSlots != null) {
-            prepareStorage(indexes.size(), indexes.size());
+            prepareStorage(indexes.size(), liveSlots);
             return;
         }
-        expectedLiveSlots = indexes.size();
+        expectedLiveSlots = liveSlots;
         slotIndexes = indexes;
         indexedSlots = new ValueHandle[indexes.size()];
-        if (nodeStates == null) nodeStates = LinkedHashMap.newLinkedHashMap(indexes.size());
+        if (nodeStates == null) {
+            int capacity = (int) Math.min(Integer.MAX_VALUE, (long) indexes.size() * 4L / 3L + 1L);
+            nodeStates = new LinkedHashMap<String, RuntimeNodeState>(capacity);
+        }
+    }
+
+    boolean usesIndexedStorage() { return indexedSlots != null; }
+
+    int batchFailureCheckCount() {
+        return batchFailureChecks == null ? 0 : batchFailureChecks.size();
     }
 
     void storeResult(String slot, int index, ValueHandle value) {
@@ -350,9 +359,31 @@ public final class ExecutionContext {
 
     /** 同时清除槽、状态和失败检查缓存持有的引用，保留状态元数据。 */
     void releaseIntermediate(String slot, String physicalNodeId) {
+        int slotIndex = -1;
+        if (indexedSlots != null && slotIndexes != null) {
+            Integer index = slotIndexes.get(slot);
+            if (index != null) slotIndex = index.intValue();
+        }
+        releaseIntermediate(slot, slotIndex, physicalNodeId);
+    }
+
+    /** 预绑定在线路径按稠密下标直接清空槽位，不触发 resultSlots() 的 Map 物化。 */
+    void releaseIntermediate(String slot, int slotIndex, String physicalNodeId) {
         if (missingSlots != null) missingSlots.remove(slot);
-        ValueHandle value = resultSlots().remove(slot);
-        RuntimeNodeState state = nodeStates().get(physicalNodeId);
+        ValueHandle value;
+        if (indexedSlots != null) {
+            if (slotIndex >= 0 && slotIndex < indexedSlots.length) {
+                value = indexedSlots[slotIndex];
+                indexedSlots[slotIndex] = null;
+            } else {
+                value = null;
+            }
+        } else if (resultSlots != null) {
+            value = resultSlots.remove(slot);
+        } else {
+            value = null;
+        }
+        RuntimeNodeState state = nodeStates == null ? null : nodeStates.get(physicalNodeId);
         if (state != null) state.releaseResult();
         if (batchFailureChecks != null && value != null) batchFailureChecks.remove(value);
     }

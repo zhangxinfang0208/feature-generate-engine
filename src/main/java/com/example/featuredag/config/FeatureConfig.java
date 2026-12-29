@@ -33,6 +33,7 @@ public final class FeatureConfig {
     private String outputPolicy;
 
     @JsonProperty("dft")
+    @JsonDeserialize(using = ExactDefaultValueDeserializer.class)
     private Object defaultValue;
 
     @JsonProperty("to_use")

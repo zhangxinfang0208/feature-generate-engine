@@ -24,9 +24,11 @@ public final class SequenceBlock implements SequenceValue {
             List<? extends Map<?, ?>> events) {
         this.sequenceId = Objects.requireNonNull(sequenceId, "sequenceId");
         this.version = version;
-        List<Map<String, Object>> copied = new ArrayList<>(events.size());
-        for (int index = 0; index < events.size(); index++) {
-            copied.add(immutableEvent(events.get(index), index));
+        List<Map<String, Object>> copied = new ArrayList<Map<String, Object>>(events.size());
+        int index = 0;
+        for (Map<?, ?> event : events) {
+            copied.add(immutableEvent(event, index));
+            index++;
         }
         this.events = Collections.unmodifiableList(copied);
     }

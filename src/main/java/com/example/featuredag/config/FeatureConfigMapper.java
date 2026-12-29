@@ -50,10 +50,23 @@ public final class FeatureConfigMapper {
             Set<String> requestedTargets,
             Map<String, Set<EntityScope>> scopeOverrides,
             Set<EntityScope> defaultBaseScopes) {
+        return map(config, requestedTargets, scopeOverrides, defaultBaseScopes, null);
+    }
+
+    /**
+     * 可传入本次初始化专用的空 Map 接收已解析的表达式 AST，供逻辑构图直接复用，
+     * 避免对同一批启用表达式重复解析；AST 仅在本次初始化调用期间存活，不进入 MappedFeatureSet 或计划（C3）。
+     */
+    public static MappedFeatureSet map(
+            FeatureSetConfig config,
+            Set<String> requestedTargets,
+            Map<String, Set<EntityScope>> scopeOverrides,
+            Set<EntityScope> defaultBaseScopes,
+            Map<String, AstNode> parsedExpressions) {
         // 第一阶段：统一可选参数和集合默认值，后续代码只处理非 null 的规范化输入。
         Objects.requireNonNull(config, "config");
-        requestedTargets = requestedTargets == null ? Set.of() : requestedTargets;
-        scopeOverrides = scopeOverrides == null ? Map.of() : scopeOverrides;
+        requestedTargets = requestedTargets == null ? Collections.<String>emptySet() : requestedTargets;
+        scopeOverrides = scopeOverrides == null ? Collections.<String, Set<EntityScope>>emptyMap() : scopeOverrides;
         defaultBaseScopes = immutableNonEmptyScopes(defaultBaseScopes, "defaultBaseScopes");
 
         String featureSetName = requireText(config.featureSetName(), "feature_set_name");
@@ -156,7 +169,7 @@ public final class FeatureConfigMapper {
         }
 
         // 在目标裁剪前检查所有启用派生特征，避免禁用依赖因“暂未选为目标”而潜伏到后续初始化。
-        validateDisabledReferences(disabledFeatureNames, enabledDerived);
+        validateDisabledReferences(disabledFeatureNames, enabledDerived, parsedExpressions);
 
         // 第三阶段：确定真正需要构图的根，并生成稳定排序的外部输出描述。
         Set<String> targets = selectTargets(
@@ -261,6 +274,7 @@ public final class FeatureConfigMapper {
             return result;
         }
         // 显式目标必须同时满足“存在、派生、启用、可输出”，尽量在构图前给出配置级错误。
+        Set<String> normalizedTargets = new LinkedHashSet<String>();
         for (String requested : requestedTargets) {
             String name = requireText(requested, "target feature");
             if (disabledFeatureNames.contains(name)) {
@@ -272,19 +286,29 @@ public final class FeatureConfigMapper {
             if (entry.outputPolicy() != OutputPolicy.OUTPUT) {
                 throw new IllegalArgumentException("Target feature is INTERNAL_ONLY: " + name);
             }
+            normalizedTargets.add(name);
         }
-        return new LinkedHashSet<>(requestedTargets);
+        return normalizedTargets;
     }
 
     private static void validateDisabledReferences(
             Set<String> disabledFeatureNames,
-            List<DerivedEntry> enabledDerived) {
+            List<DerivedEntry> enabledDerived,
+            Map<String, AstNode> parsedExpressions) {
         ExpressionParser parser = new ExpressionParser();
+        if (parsedExpressions != null && !parsedExpressions.isEmpty()) {
+            throw new IllegalArgumentException("Expected an empty expression cache for this initialization");
+        }
         for (DerivedEntry entry : enabledDerived) {
             // 此处只遍历 AST 收集引用，不生成或持久化逻辑节点；AST 生命周期仍止于构建阶段（C3）。
-            Set<String> references = new LinkedHashSet<>();
-            collectFeatureReferences(
-                    parser.parse(entry.definition().expressionContent()), references);
+            String expression = entry.definition().expressionContent();
+            AstNode ast = parsedExpressions == null ? null : parsedExpressions.get(expression);
+            if (ast == null) {
+                ast = parser.parse(expression);
+                if (parsedExpressions != null) parsedExpressions.put(expression, ast);
+            }
+            Set<String> references = new LinkedHashSet<String>();
+            collectFeatureReferences(ast, references);
             for (String reference : references) {
                 if (disabledFeatureNames.contains(reference)) {
                     throw new IllegalArgumentException(
@@ -375,57 +399,34 @@ public final class FeatureConfigMapper {
     private static Object convertDefault(Object value, DataType type, String featureName) {
         // 默认值在配置边界完成类型收窄，运行时命中默认分支时无需再次猜测或转换类型。
         if (value == null || type == DataType.UNKNOWN) return value;
-        if (value instanceof String
-                && (type == DataType.INT || type == DataType.BIGINT || type == DataType.DOUBLE)) {
-            // C1/C6：前台字符串 dft 仅在配置边界适配；空白按数值零处理，整数须精确转换。
-            try {
-                String text = ((String) value).trim();
-                BigDecimal number = text.isEmpty() ? BigDecimal.ZERO : new BigDecimal(text);
-                switch (type) {
-                    case INT:
-                        return number.intValueExact();
-                    case BIGINT:
-                        return number.longValueExact();
-                    case DOUBLE:
-                        double result = number.doubleValue();
-                        if (!Double.isFinite(result)) throw invalidDefault(featureName, type, value);
-                        return result;
-                    default:
-                        throw new IllegalStateException("Unexpected numeric type: " + type);
-                }
-            } catch (ArithmeticException | NumberFormatException error) {
-                throw invalidDefault(featureName, type, value);
-            }
-        }
         switch (type) {
             case STRING: {
                 if (!(value instanceof String)) throw invalidDefault(featureName, type, value);
                 return value;
             }
-            case INT: {
-                if (!(value instanceof Number)) throw invalidDefault(featureName, type, value);
-                Number number = (Number) value;
-                double doubleValue = number.doubleValue();
-                long longValue = number.longValue();
-                // 同时拒绝小数和超出 int 范围的整数，避免静默截断改变特征语义。
-                if (doubleValue != longValue || longValue < Integer.MIN_VALUE || longValue > Integer.MAX_VALUE) {
+            case INT:
+            case BIGINT:
+            case DOUBLE: {
+                if (!(value instanceof Number) && !(value instanceof String)) {
                     throw invalidDefault(featureName, type, value);
                 }
-                return (int) longValue;
-            }
-            case BIGINT: {
-                if (!(value instanceof Number)) throw invalidDefault(featureName, type, value);
-                Number number = (Number) value;
+                // 数字与字符串使用同一精度规则。空白字符串仍表示零。
                 try {
-                    // 配置默认值必须是 long 范围内的精确整数，禁止小数截断或溢出回绕。
-                    return Long.valueOf(new BigDecimal(number.toString()).longValueExact());
+                    BigDecimal number;
+                    if (value instanceof BigDecimal) {
+                        number = (BigDecimal) value;
+                    } else {
+                        String text = value.toString().trim();
+                        number = text.isEmpty() ? BigDecimal.ZERO : new BigDecimal(text);
+                    }
+                    if (type == DataType.INT) return Integer.valueOf(number.intValueExact());
+                    if (type == DataType.BIGINT) return Long.valueOf(number.longValueExact());
+                    double result = number.doubleValue();
+                    if (!Double.isFinite(result)) throw invalidDefault(featureName, type, value);
+                    return Double.valueOf(result);
                 } catch (ArithmeticException | NumberFormatException error) {
                     throw invalidDefault(featureName, type, value);
                 }
-            }
-            case DOUBLE: {
-                if (!(value instanceof Number)) throw invalidDefault(featureName, type, value);
-                return ((Number) value).doubleValue();
             }
             case BOOLEAN: {
                 if (!(value instanceof Boolean)) throw invalidDefault(featureName, type, value);

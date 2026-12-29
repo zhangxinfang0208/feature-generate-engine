@@ -53,7 +53,8 @@ list_concat(seq1, seq2, {"delimiter":"|"})
 `seq_kv` 必须推断为 `EVENT_SEQUENCE / SEQUENCE`，每个事件必须是包含字符串字段
 `key` 的对象；`seq_key` 必须为 `STRING / SEQUENCE`。输出透传主输入的
 `EVENT_SEQUENCE / SEQUENCE`，实体域取两个输入实体域的并集。实现复杂度为
-`O(seq_key.size + seq_kv.size)`，没有原生 Batch Kernel。
+`O(seq_key.size + seq_kv.size)`，并提供可恢复的原生 `BatchOperatorKernel`：
+对同组连续至少 4 行共享且长度至少为 32 的事件序列启用 `SharedSequenceRun` 位置索引（详见 [位置复用与序列加速](position-reuse-and-sequence-acceleration.md)）。
 
 ## 模型特征集与中间态
 

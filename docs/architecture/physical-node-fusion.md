@@ -4,7 +4,9 @@
 物理节点如何生成、运行时如何执行，以及如何扩展一条新的融合。目标读者是第一次接触本模块的开发者。
 
 关联文档：`docs/architecture/operator-optimization-extension.md` 是扩展规范（本文的「怎么做」），
-本文侧重「为什么这样设计、代码怎么走通」。
+本文以可选规则 `CountAfterKeyedSequenceFilterRule` 为教学样例侧重「为什么这样设计、代码怎么走通」。
+全部 11 条物理改写规则（含 `FusionExtension.standard()` 默认装配的 10 条标准规则）的完整优先级、
+守卫条件与槽位释放设计见 [只读规划分析、物理计划生成与槽位生命周期设计](planning-and-physical-plan.md)。
 
 ## 1. 融合是什么、解决什么问题
 
@@ -105,6 +107,8 @@ sequenceCardinality(上述结果)               // 统计过滤后的元素个�
 - `PhysicalRewriteRegistry`（`physical/rewrite/PhysicalRewriteRegistry.java:17`）：规则注册表，
   `standard()` 默认不注册任何规则；`CountAfterKeyedSequenceFilterRule` 保留为可选规则，
   按需 `register` 后经 `PhysicalPlanner` 的 (operators, rewriteRegistry) 构造器启用。
+  全部 11 条改写规则（含 `FusionExtension.standard()` 注册的 10 条标准规则）的完整优先级与守卫条件见
+  [只读规划分析、物理计划生成与槽位生命周期设计](planning-and-physical-plan.md#5-物理改写注册冲突仲裁与-11-条规则全集)。
 
 ### 4.2 一个具体规则：CountAfterKeyedSequenceFilterRule（默认不注册）
 
@@ -288,3 +292,5 @@ feature:matching_count → slot:5
 | 物理节点 | `physical/PhysicalNode.java` | :16 |
 | 执行器路由 | `runtime/DagRuntime.java` | :82 |
 | 融合执行器 | `runtime/SequenceKeyCountExecutor.java` | :15 |
+
+全部 11 条改写规则、标准 `FusionExtension` 装配与 `PhysicalPlan` 槽位释放分析见 [只读规划分析、物理计划生成与槽位生命周期设计](planning-and-physical-plan.md)。

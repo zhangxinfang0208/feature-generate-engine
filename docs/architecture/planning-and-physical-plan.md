@@ -90,7 +90,7 @@ flowchart LR
 
 ## 4. 典型多节点融合前后对比
 
-以线上高频的「时间分桶」表达链 `to_bigint(log_base(add(calc_delta_seq(slice_by_indices(ts, pos), base), inc), logBase, upper))` 为例：
+以线上高频的「时间分桶」表达链 `to_bigint(log_base(add(calc_delta_seq(slice_by_indices(ts, pos), base, {"divisor":3600,"need_ceil":1}), 1), 2, 64))` 为例：
 
 ```mermaid
 flowchart LR
@@ -107,9 +107,10 @@ flowchart LR
     style F fill:#eef3fb,stroke:#3b6ea5
 ```
 
-> **举例（时间分桶实际数值）**：假设 `ts = [1000, 6400]`、`pos = [0, 1]`、`base = 10000`、`divisor = 3600`、`need_ceil = 1`、`inc = 1`、`logBase = 2`、`upper = 64`：
-> - **融合前**需依次产出 4 条中间序列：`[1000, 6400]` → `delta ceil: [3.0, 1.0]` → `add: [4.0, 2.0]` → `log_base: [2.0, 1.0]` → 最终 `[2, 1]`。
-> - **融合后**在 `TimeBucketKernel` 内按位置一次算完直接得到 **`[2, 1]`**，不仅省掉 4 个中间槽，重叠候选位置还可直接复用缓存结果。
+> **举例（时间分桶实际数值）**：假设 `ts = [1000, 6400]`、`pos = [0, 1]`、`base = 10000`、`inc = 1`、`logBase = 2`、`upper = 64`：
+> - **带配置 `{"divisor":3600,"need_ceil":1}`**：`[1000, 6400]` → `delta ceil: [3.0, 1.0]` → `add: [4.0, 2.0]` → `log_base: [2.0, 1.0]` → 最终 **`[2, 1]`**；
+> - **省略第 3 个配置参数**（按默认 `BASE_MINUS_ELEMENT`、`divisor = 1.0`、`need_ceil = false` 计算）：`delta: [9000.0, 3600.0]` → `add: [9001.0, 3601.0]` → `log_base: [6.0, 6.0]`（受上限 `64` 截断）→ 最终 **`[6, 6]`**。
+> - 两种写法均命中 `sequence-time-bucket` 融合；融合后在 `TimeBucketKernel` 内按位置一次算完，省掉 4 个中间槽且重叠候选位置可复用缓存。
 
 诊断技巧：调用 `engine.describePhysicalPlan()` 查看每个节点；命中融合的节点会显示 `executor=SPECIALIZED/...`、消费的逻辑节点列表 `logical=[...]` 以及规则名 `rewriteRuleId`。
 
@@ -153,7 +154,7 @@ flowchart LR
 - **域与类型限定**：
   - `sequence-first-match`、`sequence-presence`、`sequence-frequency` 要求标签序列为非 `ITEM` 共享字符串序列源，查询键为 `ITEM` 域字符串标量源；
   - `sequence-presence` 严格要求右操作数是 `INT` 常量 `1`（若为 `2` 或计数节点被多处共享，则回退为只融合计数根）；
-  - `sequence-time-bucket` 要求增量、对数底、上限均为数值字面量且能通过常量折叠校验；
+  - `sequence-time-bucket` 要求处于 `ONLINE` 环境；`times` 为不含 `ITEM` 域的共享数值序列，`clock` 为不含 `ITEM` 域的共享数值标量；`positions` 为含 `ITEM` 域的 `POSITIONS` 算子或受支持的 `PositionIntersection` 节点；中间 `slice`/`delta`/`add`/`log_base` 均为 `ITEM` 域、可缓存、独占非根节点；`increment`/`base`/`upper` 为数值字面量（若 `delta` 传 3 参则第 3 参须为 `OBJECT` 字面量），且能通过 `TimeBucketKernel` 常量折叠校验；
   - `position-intersection*` 保留两侧位置匹配节点作为外部输入，以便多个特征共享同一份匹配结果；单节点交集替换（`position-intersection`）不计入多节点融合数；
   - `group-count-zip` 仅限非 `ITEM` 共享域的双字符串序列源；
   - `sequence-zip` 仅折叠纯序列拼接（不含显式分隔符标量），且至少消费一个嵌套拼接或叶切片；按消费节点数作为仲裁收益，优先选更大融合。

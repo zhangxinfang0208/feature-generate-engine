@@ -146,7 +146,7 @@ flowchart LR
 - **最左平手极值**：`min`、`max` 使用精确比较，数值相等时保留最左侧输入及其原始数值载体。
 - **标准语义标签（12 个 `SequenceMatchSemantic`）**：`POSITIONS`、`LENGTH`、`MINIMUM`、`SLICE`、`FIRST`、`INTERSECTION`、`ZIP`、`DELTA`、`ADD`、`LOG_BASE`、`TO_BIGINT`、`GROUP_COUNT_CONCAT`，全部由对应标准算子注册，供物理改写规则识别。
 
-> **举例（数值契约实测）**：`add(10, 20) → 30L`（`Long`），`add(10, 0.5) → 10.5`（`Double`），`div(5, 0) → 0.0`（不抛异常），`to_int(-3.9) → -3`（向零截断），`min(2, 2.0) → 2`（相等保留最左整型载体）。
+> **举例（数值契约实测）**：`add(10, 20) → 30L`（`Long`），`add(10, 0.5) → 10.5`（`Double`），`div(5, 0) → 0.0`（不抛异常），`to_int(-3.9) → -3`（向零截断）；`min(2, 2.0)` 直接调用 `MinOperator.evaluate` 返回最左原始载体 `Integer(2)`，但在 `FeatureDagEngine` 中因推断类型为 `DOUBLE`，输出边界宽化后最终返回 **`2.0`**（`Double`）。
 
 ## 5. 32 个标准内置算子能力总览矩阵
 
@@ -191,8 +191,11 @@ flowchart LR
 
 ## 6. 分域算子设计要点与专项文档索引
 
+> [!NOTE]
+> **构图表达式 vs 直接算子求值**：表达式里的数组字面量 `[...]` 在逻辑层推断为 `OBJECT`（不携带元素类型），因此 `lower`、`to_int` 等要求明确元素类型的序列入参在 `FeatureDagEngine` 中须传带类型的序列特征（标量字面量则可直接传入）。下文注明「示例」且含序列特征名的表达式均可直接构图执行；括号内列出该特征某组输入对应的预期输出。
+
 ### 组 A：定位、比较与过滤
-- **`find_indices(sequence, target)`**：按相等性（支持 `null`）返回全部严格升序下标，无命中返回空列表。批内同组同序列若相邻行查询字符串键则直接建字符串位置索引，否则首行扫描、二次命中建表。示例：`find_indices(["a","b","a"], "a") → [0, 2]`。
+- **`find_indices(sequence, target)`**：按相等性（支持 `null`）返回全部严格升序下标，无命中返回空列表。批内同组同序列若相邻行查询字符串键则直接建字符串位置索引，否则首行扫描、二次命中建表。示例：`find_indices(["a","b","a"], "a") → [0, 2]`（直接调用或传入 `STRING/SEQUENCE` 特征）。
 - **`find_indices_any`** → [多目标下标匹配与频次排序](find-indices-any-and-group-count-order.md)
 - **`compare_smaller` / `compare_greater`** → [序列比较、连接、相邻差与均值](sequence-comparison-and-statistics.md)
 - **`hit`** → [`list_concat` 与 `hit` 算子](list-concat-and-hit.md)
@@ -219,9 +222,9 @@ flowchart LR
 - **`add` / `sub` / `mul` / `div` / `min` / `max`** → [数值算子序列逐元素语义](numeric-sequence-operators.md)（`add` 额外对绝对值不超过 2 的 52 次方的整数与原生 double 列走快速精确加法）。
 
 ### 组 E：类型转换、字符串与时间格式化
-- **`to_int(value)`**：数值或前后带空白的十进制字符串向零截断为 32 位整数；溢出、非有限数或非法串报错。使用原生 Batch 按列转换，但**未启用独立位置复用**。示例：`to_int([" 3.9 ", -2.7]) → [3, -2]`。
+- **`to_int(value)`**：数值或前后带空白的十进制字符串向零截断为 32 位整数；溢出、非有限数或非法串报错。使用原生 Batch 按列转换，但**未启用独立位置复用**。示例：标量 `to_int(" 3.9 ") → 3`、`to_int(-2.7) → -2`；序列特征 `to_int(raw_strs)`（当 `STRING/SEQUENCE` 输入为 `[" 3.9 ", "-2.7"]` 时输出 `[3, -2]`；直接传数组字面量 `to_int([" 3.9 ", -2.7])` 会因推断为 `OBJECT` 在构图期报错）。
 - **`to_bigint(value)`**：同上但输出 64 位整数；`Long` 直通、原生 `double` 列直出 `long[]` 列，**支持独立位置复用**并注册 `TO_BIGINT` 语义。示例：`to_bigint("3000000000") → 3000000000L`。
-- **`lower(x)`**：固定使用 `Locale.ROOT` 将字符串标量或序列逐元素转小写，不受服务器默认语言影响；遇到 `null` 或非字符串报错。示例：`lower(["COM.WA.YY", "AbC"]) → ["com.wa.yy", "abc"]`。
+- **`lower(x)`**：固定使用 `Locale.ROOT` 将字符串标量或序列逐元素转小写，不受服务器默认语言影响；遇到 `null` 或非字符串报错。示例：标量 `lower("COM.WA.YY") → "com.wa.yy"`；序列特征 `lower(pkg_names)`（当 `STRING/SEQUENCE` 输入为 `["COM.WA.YY", "AbC"]` 时输出 `["com.wa.yy", "abc"]`；直接传数组字面量 `lower(["COM.WA.YY", "AbC"])` 会因推断为 `OBJECT` 在构图期报错）。
 - **`concat(v1, v2, ..., config?)`**：至少 2 个标量值按分隔符（默认 `#`）拼接为字符串，拒绝序列与事件对象；对最多 8 个 0/1 二值标记且分隔符为 `#` 或 `_` 的组合命中预计算查表。示例：`concat(1, 0, {"delimiter":"_"}) → "1_0"`。
 - **`date_format(timestamp, pattern, zone?)`**：将 32/64 位 Unix 毫秒时间戳按 `DateTimeFormatter` 模式格式化为字符串，默认时区 `Asia/Shanghai`；非法模式/时区/时间戳直接报错。示例：`date_format(1700000000000, "yyyyMMdd", "UTC") → "20231114"`，省略时区（默认 `Asia/Shanghai`）→ `"20231115"`。
 

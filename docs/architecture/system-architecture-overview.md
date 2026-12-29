@@ -115,7 +115,7 @@ sequenceDiagram
     participant Engine as "FeatureDagEngine"
     participant Config as "config 前端"
     participant Logic as "LogicalDagBuilder"
-    participant Opt as "LogicalDagOptimizer"
+    participant Optimizer as "LogicalDagOptimizer"
     participant Phys as "PhysicalPlanner"
     participant RT as "DagRuntime"
 
@@ -125,8 +125,8 @@ sequenceDiagram
     Engine->>Engine: "装配算子注册表（含扩展）与融合扩展"
     Engine->>Logic: "从目标特征逆向构建逻辑 DAG（去重/环检测/类型校验）"
     Logic-->>Engine: "返回不可变 LogicalDag（不保留 AST）"
-    Engine->>Opt: "只读分析 5 项规划事实"
-    Opt-->>Engine: "返回 OptimizedLogicalPlan"
+    Engine->>Optimizer: "只读分析 5 项规划事实"
+    Optimizer-->>Engine: "返回 OptimizedLogicalPlan"
     Engine->>Phys: "仲裁融合规则、分配物理槽、计算槽位释放点"
     Phys-->>Engine: "返回不可变 PhysicalPlan"
     alt "ONLINE 环境"
@@ -222,7 +222,7 @@ flowchart LR
 | --- | --- | --- |
 | **C1** | 单向分层依赖；算子语义不依赖物理层与运行时 | 算子定义与 `operator.builtin` 可独立抽取复用 |
 | **C2** | 特征定义构造后不可变；`RAW` 必有实体域且无表达式，衍生必有表达式 | 杜绝运行期配置篡改与源/衍生职责混淆 |
-| **C3** | 从目标特征逆向构建可达子图，计划不保留 AST | 未引用的死特征零解析、零解码、零计算 |
+| **C3** | 从目标特征逆向构建可达子图，计划不保留 AST | 不可达特征不建逻辑/物理节点，不参与解码与执行 |
 | **C4** | 双重环检测（特征级 DFS 路径 + 节点级 Kahn 排序） | 启动期杜绝死循环与不可调度图 |
 | **C5** | 按 canonical 签名合并等价节点（公共子表达式去重） | 消除重复构建与重复求值，同时保留独立输出边界 |
 | **C6** | 静态校验类型、形状与实体域；数值提升仅限 `INT → BIGINT → DOUBLE` | 编译期拦截非法表达式与隐式转换风险 |
@@ -232,7 +232,7 @@ flowchart LR
 | **C10** | 按语义、环境、域与注册能力固化执行策略，核心层不按算子名分支 | 决策确定、可解释、可复现，无热路径临时判断 |
 
 > **举例（典型契约如何帮你拦错/省钱）**：
-> - **C3**：模型配置有 100 个特征，本次只请求 `targetFeatures = ["hit_count"]`，引擎只解析 `hit_count`，必备源输入自动裁剪为 `user_tags` 与 `item_tag` 2 个字段；
+> - **C3**：模型配置有 100 个启用特征，本次只请求 `targetFeatures = ["hit_count"]`。配置映射阶段（`FeatureConfigMapper`）仍会解析全部 100 个启用衍生表达式以检查禁用特征引用；随后逻辑构图阶段（`LogicalDagBuilder`）仅从 `hit_count` 逆向展开可达子图，不可达的 97 个特征不构建逻辑/物理节点，也不参与请求解码与执行，必备源输入自动裁剪为 `user_tags` 与 `item_tag` 2 个字段；
 > - **C6**：把 `log_base(...)`（推断 `DOUBLE`）声明为 `INT` 特征，启动时直接报错，防止精度静默丢失；
 > - **C9**：若 `pos = find_indices(user_tags, item_tag)` 同时被 `hit_count` 和 `slice_by_indices` 两个特征使用，融合器会保护 `pos` 不被 `hit_count` 单方吞掉。
 
@@ -242,7 +242,7 @@ flowchart LR
 - **测试体系**：`scripts/run-self-test.sh` 先用 `java -ea` 运行存量自测，再执行 Maven 下的 JUnit 4 单测与端到端回归。
 - **JDK 1.8 抽取约束**：`operator.builtin` 全部源码及首期 Demo 刻意只使用 Java 8 语法与标准库 API，仓库内新增和修改的 Java 代码（含测试）也遵守该约束，便于后续平滑迁移或独立抽取。
 
-> **举例（打包选型与抽取）**：宿主服务自己已依赖旧版 Jackson 时，直接引入 `-all.jar`（内部已把 Jackson 重定位到 `com.example.featuredag.internal.jackson`），可彻底避免依赖冲突；若后续只需把 32 个标准算子搬进一个 JDK 8 离线任务，直接拷走 `operator.builtin` 即可编译，无需改动语法。
+> **举例（打包选型与抽取）**：宿主服务自己已依赖旧版 Jackson 时，直接引入 `-all.jar`（内部已把 Jackson 重定位到 `com.example.featuredag.internal.jackson`），可彻底避免依赖冲突；`operator.builtin` 源码本身仅使用 Java 8 语法与标准库 API，但它仍依赖 `operator`、`definition` 等协议包（当前 JDK 21 仓中部分协议类使用了 `record` 等特性），因此迁往 JDK 8 环境时需同步提供或适配对应协议接口，不能单独复制 `operator.builtin` 直接用 JDK 8 编译。
 
 ## 7. 全仓设计文档导航索引
 

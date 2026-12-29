@@ -27,8 +27,8 @@ flowchart LR
 | 离线行批 | 多行宽表列表，一次调用共享物理计划调度 | 按原行序一一对应返回 |
 | 在线行式 | 共享特征 Map + 逐候选 Map 列表（支持 `borrowed`） | 共享输出 + 按候选顺序对齐的结果列表 |
 | 在线列式 → 行式 | 共享 Map + 候选 ID 列表 + 特征列 Map（支持 `borrowed`） | 与在线行式相同的 `GenerateResult`，兼容旧下游 |
-| 在线列式 → 列式 | 同上（详见 [单请求列式在线输入](online-columnar-input.md)） | 非序列单元直接返回标量，省去逐候选 Map 与单元素包装 |
-| 在线分组批 | 多个相互独立的请求组（详见 [在线分组 Batch 执行设计](online-grouped-batch-execution.md)） | 按组序一一对应返回，组间缓存与异常完全隔离 |
+| 在线列式 → 列式 | 同上（详见 [单请求列式在线输入](online-columnar-input.md)） | **仅候选特征列**的标量直接返回（省去逐候选 Map 与单元素 List 包装）；共享输出 `sharedFeatureValues` 仍包装为单元素 List |
+| 在线分组批 | 多个相互独立的请求组（详见 [在线分组 Batch 执行设计](online-grouped-batch-execution.md)） | 数据与缓存严格按组隔离；算子异常且配置非空 `dft` 时可局部恢复，若无 `dft` 或输入解码失败则整批抛出 `FeatureGenerationException`（携带组索引与组级 `executionId`），正常组不返回部分结果 |
 
 > 注意：`OnlineColumnarGenerateRequest` 是独立入口类型，未改动原有密封接口 `GenerateRequest`；所有入口均要求 `executionId` 非空白。
 
@@ -130,7 +130,7 @@ flowchart LR
 
 > **举例（缺失、空序列、拆分与截断）**：
 > - **列式缺失 vs 空序列**：`price: [99, null]` 表示第 2 个候选缺失 `price`（按源默认值或缺失传播处理）；`tags: [[], ["热卖"]]` 表示第 1 个候选显式传入了**合法空序列** `[]`。
-> - **原始字段拆分**：`BaseInputAdapter`（分隔符 `^`）把 `"数码^鞋服"` 拆成 `["数码", "鞋服"]`；遇到 `"missing"` 返回 `null`（省略该字段）。
+> - **原始字段拆分**：`BaseInputAdapter`（分隔符 `^`）把 `"数码^鞋服"` 拆成 `["数码", "鞋服"]`；仅当扩展属性显式配置 `missing_value: "missing"`，或未配置 `missing_value` 且特征 `dft` 为 `"missing"` 时，遇到 `"missing"` 才返回 `null`（省略该字段）。
 > - **输出截断**：序列输出配置 `seq_max_length = 2` 时，`[10, 20, 30]` 截断返回 `[10, 20]`，`[10]` 保持 `[10]`（永不补齐）。
 
 ## 4. 异常体系与四阶段失败归因

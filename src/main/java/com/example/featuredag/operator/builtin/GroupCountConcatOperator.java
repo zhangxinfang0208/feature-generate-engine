@@ -95,7 +95,7 @@ public final class GroupCountConcatOperator extends AbstractBuiltinOperator impl
             String delimiter,
             String order) {
         int size = OperatorSupport.sequenceSize(rawSequence, name(), "sequence");
-        Map<Object, Integer> counts = new LinkedHashMap<Object, Integer>();
+        Map<Object, GroupEntry> counts = new LinkedHashMap<Object, GroupEntry>();
         for (int index = 0; index < size; index++) {
             Object value = OperatorSupport.sequenceElementAt(
                     rawSequence, index, name(), "sequence");
@@ -104,28 +104,39 @@ public final class GroupCountConcatOperator extends AbstractBuiltinOperator impl
                         "group_count_concat does not support event sequence elements"
                                 + " (index " + index + ")");
             }
-            Integer count = counts.get(value);
-            counts.put(value, count == null ? 1 : count + 1);
+            Object key = OperatorSupport.normalizeMatchKey(value);
+            GroupEntry entry = counts.get(key);
+            if (entry == null) {
+                counts.put(key, new GroupEntry(value));
+            } else {
+                entry.count++;
+            }
         }
 
-        List<Map.Entry<Object, Integer>> ordered =
-                new ArrayList<Map.Entry<Object, Integer>>(counts.entrySet());
+        List<GroupEntry> ordered = new ArrayList<GroupEntry>(counts.values());
         if (COUNT_DESC.equals(order)) {
             // Collections.sort 是稳定排序；同频元素保持 LinkedHashMap 的首次出现顺序。
-            Collections.sort(ordered, new Comparator<Map.Entry<Object, Integer>>() {
+            Collections.sort(ordered, new Comparator<GroupEntry>() {
                 @Override
-                public int compare(
-                        Map.Entry<Object, Integer> left,
-                        Map.Entry<Object, Integer> right) {
-                    return Integer.compare(right.getValue(), left.getValue());
+                public int compare(GroupEntry left, GroupEntry right) {
+                    return Integer.compare(right.count, left.count);
                 }
             });
         }
 
         List<String> result = new ArrayList<String>(ordered.size());
-        for (Map.Entry<Object, Integer> entry : ordered) {
-            result.add(String.valueOf(entry.getKey()) + delimiter + entry.getValue());
+        for (GroupEntry entry : ordered) {
+            result.add(String.valueOf(entry.value) + delimiter + entry.count);
         }
         return OperatorSupport.freezeOwnedList(result);
+    }
+
+    private static final class GroupEntry {
+        final Object value;
+        int count = 1;
+
+        GroupEntry(Object value) {
+            this.value = value;
+        }
     }
 }

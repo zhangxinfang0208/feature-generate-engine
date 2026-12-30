@@ -65,15 +65,18 @@ public final class CountDistinctOperator extends AbstractBuiltinOperator
         if (sequence instanceof OperatorSequence) {
             OperatorSequence value = (OperatorSequence) sequence;
             for (int index = 0; index < value.size(); index++) {
-                values.add(value.elementAt(index));
+                values.add(OperatorSupport.normalizeMatchKey(value.elementAt(index)));
             }
         } else if (sequence instanceof Collection<?>) {
-            values.addAll((Collection<?>) sequence);
+            for (Object element : (Collection<?>) sequence) {
+                values.add(OperatorSupport.normalizeMatchKey(element));
+            }
         } else if (sequence != null && sequence.getClass().isArray()) {
             // 与 get_seq_length 的数组口径对齐：数组序列同样按元素去重
             int length = java.lang.reflect.Array.getLength(sequence);
             for (int index = 0; index < length; index++) {
-                values.add(java.lang.reflect.Array.get(sequence, index));
+                values.add(OperatorSupport.normalizeMatchKey(
+                        java.lang.reflect.Array.get(sequence, index)));
             }
         } else {
             throw new IllegalArgumentException(

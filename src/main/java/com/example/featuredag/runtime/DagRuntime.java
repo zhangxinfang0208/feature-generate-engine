@@ -508,13 +508,14 @@ public final class DagRuntime {
             RuntimeNodeState state,
             ValueShape logicalValueShape,
             BoundNode bound) {
-        for (ValueHandle inputHandle : inputHandles) {
-            if (inputHandle instanceof FailedValueHandle failed && context.missingRows(node.outputSlot()) == null) {
-                return new FailedValueHandle(logicalValueShape, failed.failure());
-            }
-        }
         EvaluationDomain domain = evaluationDomain(inputHandles);
         if (domain == EvaluationDomain.NONE) {
+            for (ValueHandle inputHandle : inputHandles) {
+                if (inputHandle instanceof FailedValueHandle) {
+                    return new FailedValueHandle(
+                            logicalValueShape, ((FailedValueHandle) inputHandle).failure());
+                }
+            }
             state.recordOperatorInvocation(OperatorInvocationKind.SINGLE, null, 0);
             SequenceViewInputMode sequenceMode = bound == null ? sequenceViewInputMode(node) : bound.sequenceMode();
             IdentityHashMap<OperatorSequence, Object> materialized = new IdentityHashMap<>();

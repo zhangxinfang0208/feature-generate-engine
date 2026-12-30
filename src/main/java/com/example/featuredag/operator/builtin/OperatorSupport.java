@@ -337,6 +337,9 @@ final class OperatorSupport {
         return result;
     }
 
+    private static final int MAX_INT_DIGITS = 10;
+    private static final int MAX_LONG_DIGITS = 19;
+
     static int truncatedInt(Object value, String operator) {
         if (isLongCarrier(value)) {
             long integer = ((Number) value).longValue();
@@ -351,7 +354,7 @@ final class OperatorSupport {
             throw new IllegalArgumentException(operator + " overflow for value: " + value);
         }
         try {
-            return truncatedDecimal(value, operator).intValueExact();
+            return truncatedDecimal(value, operator, MAX_INT_DIGITS).intValueExact();
         } catch (ArithmeticException error) {
             throw new IllegalArgumentException(operator + " overflow for value: " + value);
         }
@@ -373,13 +376,13 @@ final class OperatorSupport {
     static long truncatedLong(Object value, String operator) {
         if (canTruncateAsBinary(value)) return ((Number) value).longValue();
         try {
-            return truncatedDecimal(value, operator).longValueExact();
+            return truncatedDecimal(value, operator, MAX_LONG_DIGITS).longValueExact();
         } catch (ArithmeticException error) {
             throw new IllegalArgumentException(operator + " overflow for value: " + value);
         }
     }
 
-    private static BigDecimal truncatedDecimal(Object value, String operator) {
+    private static BigDecimal truncatedDecimal(Object value, String operator, int maxIntegerDigits) {
         // 显式转换算子额外接受十进制字符串，供外部平台只能把数值字段声明为 STRING 时使用；
         // 其他数值算子仍只接受 Number，避免在通用算术链路中引入隐式字符串转换。
         BigDecimal decimal;
@@ -397,6 +400,11 @@ final class OperatorSupport {
             decimal = asPreciseDecimal(
                     asNumber(value), operator, " requires a finite numeric value");
         }
+        // 在 setScale 前按 precision 与 scale 判断数量级，避免大指数触发 10^|scale| 巨大分配。
+        if (decimal.signum() == 0) return BigDecimal.ZERO;
+        long integerDigits = (long) decimal.precision() - (long) decimal.scale();
+        if (integerDigits <= 0L) return BigDecimal.ZERO;
+        if (integerDigits > maxIntegerDigits) throw new ArithmeticException("Overflow");
         // 把小数部分向零截断（与 SQL CAST 语义一致），不做四舍五入。
         return decimal.setScale(0, RoundingMode.DOWN);
     }

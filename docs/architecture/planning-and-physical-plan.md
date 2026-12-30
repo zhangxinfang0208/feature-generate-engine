@@ -146,7 +146,7 @@ flowchart LR
 | 8 | `SequenceElementWiseRule`<br>`sequence-element-wise` | 175 | `sequence-transform` | 切片 + 任意长度线性逐元素算子链 | `SequenceTransformFusion` |
 | 9 | `SliceDeltaRule`<br>`slice-delta` | 170 | `sequence-transform` | 切片 → 时间差计算 | `SequenceTransformFusion` |
 | 10 | `SequenceZipRule`<br>`sequence-zip` | 170 | `sequence-transform` | 嵌套纯 `zip_concat` 与叶切片树 | `SequenceTransformFusion` |
-| 11 | `CountAfterKeyedSequenceFilterRule`<br>`count-after-keyed-sequence-filter` | 100 | `sequence-key-count` | 序列基数 ← 按 key 过滤（可穿透无 `dft` 输出层） | **未默认注册**（手动启用） |
+| 11 | `CountAfterKeyedSequenceFilterRule`<br>`count-after-keyed-sequence-filter` | 100 | `sequence-key-count` | 单参数计数直接接收双参数按键过滤的结果，输入为无默认值的共享事件序列 | **未默认注册**（手动启用） |
 
 ### 5.3 核心守卫与安全边界说明
 

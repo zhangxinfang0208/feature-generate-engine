@@ -54,11 +54,13 @@ public class SequenceTransformFailureRoutingTest {
     private final String rule;
     private final String config;
     private final Map<String, List<?>> fallback;
+    private final Object columnarFallback;
 
     public SequenceTransformFailureRoutingTest(String rule, String expression, String type, String shape, Object dft) {
         this.rule = rule;
         this.config = String.format(CONFIG, type, shape, dft instanceof String ? "\"" + dft + "\"" : dft, expression);
         this.fallback = Collections.singletonMap("z", Collections.singletonList(dft));
+        this.columnarFallback = "SEQUENCE".equals(shape) ? Collections.singletonList(dft) : dft;
     }
 
     private FeatureDagEngine engine(boolean fusion, boolean propagate) {
@@ -74,17 +76,24 @@ public class SequenceTransformFailureRoutingTest {
                 Collections.singletonMap("ia", Arrays.asList(ROWS.get(0).get("ia"), partial ? null : ROWS.get(1).get("ia"))));
     }
 
-    @Test public void singleRequestPreservesSharedFallbackAcrossAllEncoders() {
+    @Test public void singleRequestPreservesPerCandidateFallbackAcrossAllEncoders() {
+        OnlineBatchGenerateRequest singleGroup = new OnlineBatchGenerateRequest("bg",
+                Collections.singletonList(new OnlineRequestGroup("r", SHORT, ROWS)));
         for (boolean propagate : Arrays.asList(false, true)) {
             for (boolean fusion : Arrays.asList(false, true)) {
                 FeatureDagEngine engine = engine(fusion, propagate);
                 OnlineColumnarGenerateResult result = engine.generateColumnarResult(columns(false));
-                assertEquals(fallback, result.sharedFeatureValues());
-                assertTrue(result.candidateFeatureColumns().isEmpty());
-                for (GenerateResult rows : Arrays.asList(engine.generate(new OnlineGenerateRequest("r", SHORT, ROWS)),
-                        engine.generateColumnar(columns(false)))) {
-                    assertEquals(fallback, rows.featureValues());
-                    assertEquals(Arrays.asList(Collections.emptyMap(), Collections.emptyMap()), rows.candidateFeatureValues());
+                assertTrue(result.sharedFeatureValues().isEmpty());
+                assertEquals(
+                        Collections.singletonMap("z", Arrays.asList(columnarFallback, columnarFallback)),
+                        result.candidateFeatureColumns());
+                GenerateResult batchGroup = engine.generateBatch(singleGroup).groupResults().get(0);
+                for (GenerateResult rows : Arrays.asList(
+                        engine.generate(new OnlineGenerateRequest("r", SHORT, ROWS)),
+                        engine.generateColumnar(columns(false)),
+                        batchGroup)) {
+                    assertTrue(rows.featureValues().isEmpty());
+                    assertEquals(Arrays.asList(fallback, fallback), rows.candidateFeatureValues());
                 }
             }
         }

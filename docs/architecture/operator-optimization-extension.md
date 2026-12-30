@@ -197,8 +197,7 @@ SequenceCardinality(
 )
 ```
 
-并生成 `executorId=sequence-key-count` 的专用节点。它既支持直接嵌套，也允许中间经过一层
-`FeatureOutputNode`；可观察或共享的中间结果不会被融合。
+并生成 `executorId=sequence-key-count` 的专用节点。单参数基数算子须返回 `INT/SCALAR`，并直接消费双参数过滤算子的 `EVENT_SEQUENCE/SEQUENCE` 输出。序列输入须来自无默认值的请求级事件源或其过滤视图。若过滤结果先经过具名特征，规划器保留该特征的独立槽位，以便在其边界处理失败和默认值。
 
 多条规则发生冲突时，注册表按以下顺序选择：
 

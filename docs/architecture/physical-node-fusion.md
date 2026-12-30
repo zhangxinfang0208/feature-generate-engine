@@ -124,24 +124,20 @@ SequenceCardinality(              ← 根节点
 )
 ```
 
-匹配流程（`match()`，第 33-109 行）：
+匹配流程（`match()`）：
 
-1. **环境检查**：只接受 ONLINE（第 38 行）；
-2. **语义检查**：根节点必须声明 `SequenceCardinalitySemantic`（第 44-49 行）；
-3. **结构检查**：聚合输入要么直接是过滤算子，要么是包了一层 `FeatureOutputNode` 的过滤算子
-   （第 51-64 行）。允许「特征输出中转」意味着**可观察或共享的中间结果不会被融合**——如果一个
-   过滤序列被声明成独立特征且是根，`FeatureOutputNode` 会被排除；
-4. **过滤语义检查**：过滤算子必须声明 `KeyedSequenceFilterSemantic`，并给出序列输入下标、
-   key 输入下标（第 66-73 行）；
-5. **安全与资格检查**（第 75-82 行）：
+1. **环境检查**：只接受 ONLINE；
+2. **语义与参数检查**：根节点必须声明 `SequenceCardinalitySemantic`、精确单参（`sequenceInputIndex == 0`）且输出 `INT/SCALAR`；
+3. **直接结构检查**：聚合输入必须是直接的过滤 `OperatorNode`，禁止吞掉任何中间 `FeatureOutputNode`，避免破坏中间具名特征的失败边界或 `dft` 语义；
+4. **过滤语义与事件类型检查**：过滤算子必须声明 `KeyedSequenceFilterSemantic`、精确双参且输出 `EVENT_SEQUENCE/SEQUENCE`；
+5. **安全与资格检查**：
    - 聚合、过滤节点都必须 `cacheEligible`；
-   - `safeToConsume`（第 111-114 行）：被消费节点必须**非根**且**引用计数 == 1**；
-6. **实体域检查**：key 输入节点必须依赖 ITEM 实体域（第 86-88 行）——这是 ONLINE 候选批
-   语义的一部分；
-7. **产出合同**：consumed = [filter, (featureOutput), aggregate]，external inputs =
+   - `safeToConsume`：被消费过滤节点必须**非根**且**引用计数 == 1**；
+6. **实体域与序列源检查**：key 输入节点必须依赖 ITEM 实体域；序列输入必须是请求级共享、无默认值（排除非法列表默认值）且受支持的 `EVENT_SEQUENCE`（源或受支持的双参过滤视图）；
+7. **产出合同**：consumed = [filter, aggregate]，external inputs =
    [sequence, key]，executorId = `sequence-key-count`（`PhysicalExecutorIds`），
    stage=CANDIDATE_BATCH、mode=CANDIDATE_KEY、cache=CANDIDATE_KEY，
-   config 携带 `keyDomain`（第 89-108 行）。
+   config 携带 `keyDomain`。
 
 收益估算随 `estimatedCost` 一并移除，规则按固定收益参与冲突仲裁（`CountAfterKeyedSequenceFilterRule.java:94-99`）。
 

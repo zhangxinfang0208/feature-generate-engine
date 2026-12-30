@@ -225,9 +225,12 @@ public class FindIndicesIntegralEqualityTest {
         // 5 行共享 40 元素序列命中索引路径，整批仅建索引读取 1 遍源序列
         assertEquals(seq.size(), countedSeq.reads);
 
-        // 无关算子语义不受影响
-        assertEquals(Integer.valueOf(2), registry.evaluate("count_distinct",
+        // count_distinct 按精确整型等值归并 Integer/Long，并与浮点载体保持区分
+        assertEquals(Integer.valueOf(1), registry.evaluate("count_distinct",
                 Collections.<Object>singletonList(Arrays.<Object>asList(Integer.valueOf(1), Long.valueOf(1L)))));
+        assertEquals(Integer.valueOf(2), registry.evaluate("count_distinct",
+                Collections.<Object>singletonList(Arrays.<Object>asList(
+                        Integer.valueOf(1), Long.valueOf(1L), Double.valueOf(1.0)))));
     }
 
     private static final class SingleGroupLayout implements BatchLayout {

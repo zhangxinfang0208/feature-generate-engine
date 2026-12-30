@@ -66,12 +66,8 @@ public final class SequenceTransformExecutor implements PhysicalExecutor {
         MissingRows missing = context.missingRows(node.outputSlot());
         for (int i = 0; i < inputs.length; i++) {
             inputs[i] = context.requireSlot(node.inputSlots().get(i));
-            // 与 DagRuntime 的通用路径一致。单请求的共享失败只回退一次，部分缺失仍需逐行处理。
-            if (inputs[i] instanceof FailedValueHandle && !context.isOnlineBatch() && missing == null) {
-                FailedValueHandle failed = (FailedValueHandle) inputs[i];
-                return new FailedValueHandle(node.logicalValueShape(), failed.failure());
-            }
         }
+        // 与 DagRuntime 通用路径一致：保留候选/请求批执行域，由逐行求值按参数顺序传播上游失败。
         RowEvaluator evaluator = new RowEvaluator(transform, inputs, node, context, state);
         int size = candidate ? context.candidateCount() : context.onlineGroupCount();
         List<Object> output = new ArrayList<Object>(size);

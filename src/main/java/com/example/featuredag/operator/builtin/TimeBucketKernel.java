@@ -35,8 +35,20 @@ public final class TimeBucketKernel {
             double log = LogBaseOperator.logarithm(adjusted, logBase, upperBound);
             stage = 4;
             return Long.valueOf(OperatorSupport.truncatedLong(log, "to_bigint"));
-        } catch (IllegalArgumentException error) {
-            return new ElementFailure(stage, stage == 1 ? index : -1, error);
+        } catch (RuntimeException error) {
+            RuntimeException failure = stage == 1
+                    ? error
+                    : OperatorSupport.elementFailure(stageOperator(stage), index, error);
+            return new ElementFailure(stage, index, failure);
+        }
+    }
+
+    private static String stageOperator(int stage) {
+        switch (stage) {
+            case 2: return "add";
+            case 3: return "log_base";
+            case 4: return "to_bigint";
+            default: throw new IllegalStateException("Unexpected time bucket stage: " + stage);
         }
     }
 }

@@ -109,22 +109,24 @@ public final class FeatureConfigLoader {
         }
     }
 
-    private static String closestLikelyProperty(
+    static String closestLikelyProperty(
             String property,
             Set<String> knownProperties) {
-        if (property == null || property.isBlank()) return null;
+        if (property == null || property.trim().isEmpty()) return null;
         String closest = null;
         int closestDistance = Integer.MAX_VALUE;
         for (String known : knownProperties) {
             int distance = editDistance(property, known);
-            if (distance < closestDistance) {
+            int allowedDistance = known.length() >= 8 ? 2 : 1;
+            if (distance > allowedDistance) continue;
+            if (distance < closestDistance
+                    || (distance == closestDistance
+                            && (closest == null || known.compareTo(closest) < 0))) {
                 closest = known;
                 closestDistance = distance;
             }
         }
-        if (closest == null) return null;
-        int allowedDistance = closest.length() >= 8 ? 2 : 1;
-        return closestDistance <= allowedDistance ? closest : null;
+        return closest;
     }
 
     private static int editDistance(String left, String right) {

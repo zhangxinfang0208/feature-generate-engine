@@ -122,12 +122,24 @@ final class OperatorSupport {
         // 数值运算结果按 DOUBLE > BIGINT > INT 取宽度上界，与 C6 的安全提升方向一致。
         boolean hasBigint = false;
         for (OperatorInputMetadata input : inputs) {
-            if (input.outputType() == DataType.DOUBLE) {
+            DataType type = effectiveNumericType(input);
+            if (type == DataType.DOUBLE) {
                 return DataType.DOUBLE;
             }
-            if (input.outputType() == DataType.BIGINT) hasBigint = true;
+            if (type == DataType.BIGINT) hasBigint = true;
         }
         return hasBigint ? DataType.BIGINT : DataType.INT;
+    }
+
+    private static DataType effectiveNumericType(OperatorInputMetadata input) {
+        DataType type = input.outputType();
+        if (type == DataType.OBJECT && input.valueShape() == ValueShape.SEQUENCE) {
+            DataType hinted = input.numericLiteralElementType();
+            if (hinted != null && hinted.isNumeric()) {
+                return hinted;
+            }
+        }
+        return type;
     }
 
     static BigDecimal arithmeticOperand(Object value, String operator) {

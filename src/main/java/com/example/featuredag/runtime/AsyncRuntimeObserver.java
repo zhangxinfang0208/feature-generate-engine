@@ -2,11 +2,11 @@ package com.example.featuredag.runtime;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
@@ -18,15 +18,17 @@ public final class AsyncRuntimeObserver implements RuntimeObserver, AutoCloseabl
     private static final Duration DEFAULT_CLOSE_TIMEOUT = Duration.ofSeconds(5);
     private static final AtomicLong THREAD_SEQUENCE = new AtomicLong();
 
-    private final ArrayBlockingQueue<Entry> queue;
+    private final ArrayBlockingQueue<ExecutionDiagnostics> queue;
     private final int batchSize;
     private final long pollIntervalNanos;
     private final Consumer<List<ExecutionDiagnostics>> sink;
-    private final AtomicBoolean closed = new AtomicBoolean();
-    private final AtomicLong accepted = new AtomicLong();
-    private final AtomicLong dropped = new AtomicLong();
-    private final AtomicLong exported = new AtomicLong();
-    private final AtomicLong exportFailures = new AtomicLong();
+    // 短临界区仅协调 closed、非阻塞 offer+accepted/dropped 与统计快照，绝不在锁内调用 sink 或等待。
+    private final Object stateLock = new Object();
+    private volatile boolean closed;
+    private long accepted;
+    private long dropped;
+    private long exported;
+    private long exportFailures;
     private final Object drainMonitor = new Object();
     private final Thread worker;
 
@@ -41,7 +43,7 @@ public final class AsyncRuntimeObserver implements RuntimeObserver, AutoCloseabl
         if (batchSize <= 0) {
             throw new IllegalArgumentException("batchSize must be positive");
         }
-        this.queue = new ArrayBlockingQueue<>(queueCapacity);
+        this.queue = new ArrayBlockingQueue<ExecutionDiagnostics>(queueCapacity);
         this.batchSize = batchSize;
         this.pollIntervalNanos = requirePositiveNanos(pollInterval, "pollInterval");
         this.sink = Objects.requireNonNull(sink, "sink");
@@ -55,30 +57,32 @@ public final class AsyncRuntimeObserver implements RuntimeObserver, AutoCloseabl
     @Override
     public void onExecutionCompleted(ExecutionDiagnostics diagnostics) {
         Objects.requireNonNull(diagnostics, "diagnostics");
-        if (closed.get()) {
-            dropped.incrementAndGet();
-            return;
+        synchronized (stateLock) {
+            if (closed || !queue.offer(diagnostics)) {
+                dropped++;
+                return;
+            }
+            accepted++;
         }
-        Entry entry = new Entry(diagnostics);
-        if (!queue.offer(entry)) {
-            dropped.incrementAndGet();
-            return;
-        }
-        // 与 close 竞争时，要么 worker 接管该条数据，要么请求线程将其移除并计为丢弃。
-        if (closed.get() && queue.remove(entry)) {
-            dropped.incrementAndGet();
-            return;
-        }
-        accepted.incrementAndGet();
     }
 
     public AsyncObserverStats stats() {
-        long pending = Math.max(0, accepted.get() - exported.get() - exportFailures.get());
+        long acceptedSnapshot;
+        long droppedSnapshot;
+        long exportedSnapshot;
+        long exportFailuresSnapshot;
+        synchronized (stateLock) {
+            acceptedSnapshot = accepted;
+            droppedSnapshot = dropped;
+            exportedSnapshot = exported;
+            exportFailuresSnapshot = exportFailures;
+        }
+        long pending = acceptedSnapshot - exportedSnapshot - exportFailuresSnapshot;
         return new AsyncObserverStats(
-                accepted.get(),
-                dropped.get(),
-                exported.get(),
-                exportFailures.get(),
+                acceptedSnapshot,
+                droppedSnapshot,
+                exportedSnapshot,
+                exportFailuresSnapshot,
                 pending > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) pending);
     }
 
@@ -86,9 +90,9 @@ public final class AsyncRuntimeObserver implements RuntimeObserver, AutoCloseabl
     public boolean awaitDrained(Duration timeout) {
         long timeoutNanos = requireNonNegativeNanos(timeout, "timeout");
         long deadline = saturatedAdd(System.nanoTime(), timeoutNanos);
-        long target = accepted.get();
+        long target = acceptedCount();
         synchronized (drainMonitor) {
-            while (exported.get() + exportFailures.get() < target) {
+            while (completedCount() < target) {
                 long remaining = deadline - System.nanoTime();
                 if (remaining <= 0) return false;
                 try {
@@ -110,7 +114,9 @@ public final class AsyncRuntimeObserver implements RuntimeObserver, AutoCloseabl
     /** 停止接收新数据并在超时范围内尽量排空队列。 */
     public boolean close(Duration timeout) {
         long timeoutNanos = requireNonNegativeNanos(timeout, "timeout");
-        closed.set(true);
+        synchronized (stateLock) {
+            closed = true;
+        }
         worker.interrupt();
         long deadline = saturatedAdd(System.nanoTime(), timeoutNanos);
         while (worker.isAlive()) {
@@ -127,22 +133,34 @@ public final class AsyncRuntimeObserver implements RuntimeObserver, AutoCloseabl
     }
 
     private void runWorker() {
-        List<ExecutionDiagnostics> batch = new ArrayList<>(batchSize);
+        List<ExecutionDiagnostics> batch = new ArrayList<ExecutionDiagnostics>(batchSize);
         try {
-            while (!closed.get() || !queue.isEmpty()) {
-                try {
-                    Entry first = queue.poll(pollIntervalNanos, TimeUnit.NANOSECONDS);
-                    if (first == null) continue;
-                    batch.add(first.diagnostics);
-                    while (batch.size() < batchSize) {
-                        Entry next = queue.poll();
-                        if (next == null) break;
-                        batch.add(next.diagnostics);
+            while (true) {
+                ExecutionDiagnostics first;
+                if (closed) {
+                    // closed 后不再有新入队，清除 close 中断并直接非阻塞 poll 排空，避免整次空等。
+                    Thread.interrupted();
+                    first = queue.poll();
+                    if (first == null) break;
+                } else {
+                    try {
+                        first = queue.poll(pollIntervalNanos, TimeUnit.NANOSECONDS);
+                    } catch (InterruptedException ignored) {
+                        // close 通过中断唤醒空闲 worker；下一轮按 closed 状态非阻塞排空。
+                        continue;
                     }
-                    export(batch);
-                } catch (InterruptedException ignored) {
-                    // close 通过中断唤醒空闲 worker；循环会继续排空已接受的数据。
+                    if (first == null) continue;
                 }
+                batch.add(first);
+                while (batch.size() < batchSize) {
+                    ExecutionDiagnostics next = queue.poll();
+                    if (next == null) break;
+                    batch.add(next);
+                }
+                if (closed) {
+                    Thread.interrupted();
+                }
+                export(batch);
             }
         } finally {
             // 无论正常退出还是异常终止，都要唤醒等待排空的调用方
@@ -152,16 +170,35 @@ public final class AsyncRuntimeObserver implements RuntimeObserver, AutoCloseabl
 
     private void export(List<ExecutionDiagnostics> batch) {
         int size = batch.size();
+        boolean succeeded = false;
         try {
-            sink.accept(List.copyOf(batch));
-            exported.addAndGet(size);
+            sink.accept(Collections.unmodifiableList(new ArrayList<ExecutionDiagnostics>(batch)));
+            succeeded = true;
         } catch (Throwable ignored) {
             // 含 Error：sink 的 NoClassDefFoundError/OOM 等不得杀死唯一 worker 线程，
             // 否则队列满后所有数据静默丢弃且 awaitDrained 空等
-            exportFailures.addAndGet(size);
         } finally {
             batch.clear();
+            synchronized (stateLock) {
+                if (succeeded) {
+                    exported += size;
+                } else {
+                    exportFailures += size;
+                }
+            }
             signalDrainWaiters();
+        }
+    }
+
+    private long acceptedCount() {
+        synchronized (stateLock) {
+            return accepted;
+        }
+    }
+
+    private long completedCount() {
+        synchronized (stateLock) {
+            return exported + exportFailures;
         }
     }
 
@@ -191,13 +228,5 @@ public final class AsyncRuntimeObserver implements RuntimeObserver, AutoCloseabl
         long result = left + right;
         if (((left ^ result) & (right ^ result)) < 0) return Long.MAX_VALUE;
         return result;
-    }
-
-    private static final class Entry {
-        private final ExecutionDiagnostics diagnostics;
-
-        private Entry(ExecutionDiagnostics diagnostics) {
-            this.diagnostics = diagnostics;
-        }
     }
 }

@@ -255,13 +255,17 @@ public final class ExpressionParser {
             Object value;
             try {
                 if (token.text().contains(".")) {
-                    value = Double.parseDouble(token.text());
+                    double parsed = Double.parseDouble(token.text());
+                    if (!Double.isFinite(parsed)) {
+                        throw error("Invalid numeric literal '" + token.text() + "'", token.start());
+                    }
+                    value = Double.valueOf(parsed);
                 } else {
                     try {
-                        value = Integer.parseInt(token.text());
+                        value = Integer.valueOf(Integer.parseInt(token.text()));
                     } catch (NumberFormatException intOverflow) {
                         // 整数字面量先保持 32 位兼容；超过 int 后提升为独立 BIGINT/Long。
-                        value = Long.parseLong(token.text());
+                        value = Long.valueOf(Long.parseLong(token.text()));
                     }
                 }
             } catch (NumberFormatException ex) {

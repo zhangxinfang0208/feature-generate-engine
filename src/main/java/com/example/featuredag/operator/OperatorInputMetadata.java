@@ -15,4 +15,12 @@ public interface OperatorInputMetadata {
     Set<EntityScope> entityScopes();
     ValueShape valueShape();
     String sourceFeatureName();
+
+    /**
+     * 纯数值数组字面量的最宽数值元素类型提示（INT/BIGINT/DOUBLE）；
+     * 非纯数值数组字面量返回 {@code null}，不改变数组字面量本身的 {@link DataType#OBJECT} 语义。
+     */
+    default DataType numericLiteralElementType() {
+        return null;
+    }
 }
